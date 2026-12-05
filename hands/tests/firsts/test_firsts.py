@@ -199,6 +199,11 @@ class CalendarTest(Scratch):
         self.assertTrue(out["recorded"])
         self.assertEqual(calendar.due()["rounds"], [])
 
+    def test_a_round_number_crossed_long_ago_is_not_due(self):
+        # stats stopped after the crossing, so the latest row is not this week's
+        self.stats([("2026-08-24", "x", "followers", 96), ("2026-08-31", "x", "followers", 104)])
+        self.assertEqual(calendar.due()["rounds"], [])
+
     def test_a_body_names_exactly_one_thing(self):
         for body in ({"text": "x"}, {"text": "x", "first": "a", "round": "b"}, {"first": "a"}, "text"):
             with self.assertRaises(hand.HandError):
