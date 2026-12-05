@@ -156,6 +156,8 @@ def rounds_due(conn: sqlite3.Connection, announced: Mapping[str, Any]) -> list[J
         if not series:
             continue
         last_date, value = series[-1]
+        if (date.fromisoformat(today) - date.fromisoformat(last_date)).days > ROUND_WINDOW_DAYS:
+            continue  # stats stopped after the crossing: not crossed this week
         before_day = (date.fromisoformat(last_date) - timedelta(days=ROUND_WINDOW_DAYS)).isoformat()
         earlier = [v for d, v in series if d <= before_day]
         if not earlier:
