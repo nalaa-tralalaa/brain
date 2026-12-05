@@ -1222,6 +1222,27 @@ class DiaryDaysTest(ReceiptsCase):
         self.assertEqual(out["days"]["published"], [])
         self.assertEqual(receipts.diary_days.verify(self.clone(bare))[0], 3)
 
+    def test_an_undecodable_chain_or_page_refuses_instead_of_crashing(self):
+        # verify() promises Refused on any break, and add() catches only
+        # that: invalid bytes in the published chain or a page must not
+        # escape as UnicodeDecodeError and take the receipts run with it.
+        broken = self.root / "broken-days"
+        (broken / "days").mkdir(parents=True)
+        (broken / "days" / "chain.jsonl").write_bytes(b"\xff\n")
+        with self.assertRaises(hand.Refused):
+            receipts.diary_days.verify(broken)
+        page = "# a day\n"
+        entry = {"seq": 1, "date": "2026-09-13", "prev": receipts.diary_days.GENESIS,
+                 "sha256": receipts.diary_days.page_hash(page)}
+        line = receipts.diary_days.canonical(entry)
+        (broken / "days" / "chain.jsonl").write_text(line + "\n", encoding="ascii")
+        (broken / "days" / "head.json").write_text(
+            receipts.diary_days.canonical({"seq": 1, "hash": receipts.diary_days.line_hash(line)}) + "\n",
+            encoding="ascii")
+        (broken / "days" / "2026-09-13.md").write_bytes(b"# a day \xff\n")
+        with self.assertRaises(hand.Refused):
+            receipts.diary_days.verify(broken)
+
     def test_a_page_the_guard_holds_is_withheld_and_never_retried(self):
         bare = self.remote()
         self.page("2026-09-14", "# Monday\n\nwhat a retard.\n")
