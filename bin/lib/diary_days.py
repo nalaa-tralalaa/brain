@@ -95,7 +95,10 @@ def verify(root: Path) -> tuple[int, str, set[str]]:
     disagrees."""
     seq, prev, dates = 0, GENESIS, set()
     chain = root / CHAIN
-    lines = chain.read_text(encoding="ascii").splitlines() if chain.is_file() else []
+    try:
+        lines = chain.read_text(encoding="ascii").splitlines() if chain.is_file() else []
+    except (OSError, UnicodeDecodeError):
+        raise hand.Refused("the days chain does not verify", at="chain.jsonl") from None
     for number, line in enumerate(lines, 1):
         try:
             entry = json.loads(line)
@@ -105,7 +108,11 @@ def verify(root: Path) -> tuple[int, str, set[str]]:
                 or entry.get("prev") != prev or not DATE.fullmatch(str(entry.get("date")))):
             raise hand.Refused("the days chain does not verify", at=f"chain.jsonl:{number}")
         page = root / DAYS_DIR / f"{entry['date']}.md"
-        if not page.is_file() or page_hash(page.read_text(encoding="utf-8")) != entry.get("sha256"):
+        try:
+            digest = page_hash(page.read_text(encoding="utf-8")) if page.is_file() else None
+        except (OSError, UnicodeDecodeError):
+            digest = None
+        if digest != entry.get("sha256"):
             raise hand.Refused("the days chain does not verify", at=f"{entry['date']}.md")
         seq, prev = entry["seq"], line_hash(line)
         dates.add(entry["date"])
