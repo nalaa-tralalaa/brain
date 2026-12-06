@@ -26,6 +26,19 @@ class ScrubTest(unittest.TestCase):
         self.assertEqual(scrub("[::ffff:10.0.0.1]:80"), "[[host]]:80")
         self.assertEqual(scrub("plain 192.0.2.1:8080 stays one host"), "plain [host] stays one host")
 
+    def test_a_url_without_its_scheme_is_taken_out(self):
+        self.assertEqual(scrub("reset at example.com/reset?sig=short now"),
+                         "reset at [url] now")
+        self.assertEqual(scrub("see www.example.com/private here"),
+                         "see [url] here")
+        self.assertEqual(scrub("login user:pass@example.com/admin here"),
+                         "login [url] here")
+        self.assertEqual(scrub("local localhost:8080/admin?sig=short here"),
+                         "local [url] here")
+        # A dotted name with no path is prose, not a URL.
+        self.assertEqual(scrub("module os.path.join called"),
+                         "module os.path.join called")
+
     def test_clock_times_and_scope_separators_survive(self):
         self.assertEqual(scrub("meet at 12:34:56 today"),
                          "meet at 12:34:56 today")
