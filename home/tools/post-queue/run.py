@@ -308,6 +308,11 @@ def cmd_add(flags, pos, at):
     ready = parse_time(flags.get("ready")) if flags.get("ready") else at
     if ready is None:
         return fail(f"ready must be an ISO 8601 time, got {flags['ready']!r}")
+    if expires is not None and expires <= ready:
+        # is_due needs ready <= at < expires, so this entry could never
+        # be returned; refuse it instead of queueing a dead entry that
+        # also blocks re-adding the same reference while it is active.
+        return fail("expiry must be after the ready time")
     path = flags.get("queue") or os.environ.get("POST_QUEUE_FILE") or default_queue_path()
     entries = load_queue(path)
     expired_changed = close_expired(entries, at)
