@@ -61,6 +61,20 @@ class SignInTest(Scratch):
         self.assertEqual(sent.headers["content-type"], "application/json")
         self.assertEqual(sent.authorization, "")
 
+    def test_a_session_call_error_echoing_the_cookie_names_no_token(self):
+        # The transport promises no header or key in an error; the session
+        # cookie is a header, and a service echoing it in its error body
+        # (message, or the stored body a caller reads the message from)
+        # must not put the token in anything raised.
+        self.signin()
+        session, _ = self.sign_in()
+        self.slop.route("POST", "/api/v1/project-setup/x/check",
+                        {"error": "unauthorized", "message": f"bad cookie __Host-slop_points={SESSION_TOKEN}"},
+                        status=422)  # fmt: skip
+        with self.assertRaises(hand.HandError) as caught:
+            session.call("POST", "/api/v1/project-setup/x/check", {})
+        self.assert_no_secret(str(caught.exception), str(caught.exception.body))
+
     def test_polls_no_faster_than_asked(self):
         self.signin(pending=2, poll_after=0.25)
         waits = []
