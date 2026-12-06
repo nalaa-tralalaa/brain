@@ -244,6 +244,11 @@ def thread(board: Any, no: Any, max_posts: int, api: RestApi | None = None) -> J
             break
         if not isinstance(post, Mapping):
             continue
+        # A post number is a number, as in the catalog: a bool, a string or
+        # an out-of-range value from the API is not a post to read out.
+        no = post.get("no")
+        if not isinstance(no, int) or isinstance(no, bool) or not 0 < no < client._MAX_NO:
+            continue
         text = _clip(plain(post.get("com")), _TEXT_CHARS)
         subject = plain(post.get("sub"))
         if not text and not subject:
@@ -252,9 +257,10 @@ def thread(board: Any, no: Any, max_posts: int, api: RestApi | None = None) -> J
         if not clean(f"{subject}\n{text}"):
             dropped.screened += 1
             continue
-        entry: Json = {"no": post.get("no"), "op": post.get("resto") == 0}
+        entry: Json = {"no": no, "op": post.get("resto") == 0}
         if subject:
-            entry["subject"] = subject
+            # Screened whole above; read out clipped, like the text.
+            entry["subject"] = _clip(subject, _TEXT_CHARS)
         entry["text"] = text
         age = _age_hours(post.get("time"))
         if age is not None:
