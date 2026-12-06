@@ -225,6 +225,21 @@ class ThreadTest(Scratch):
         self.assertEqual([p["no"] for p in got["posts"]], [7, 8, 11])
         self.assertEqual(got["dropped"], {"screened": 1, "empty": 1, "pinned": 0, "general": 0})
 
+    def test_a_post_number_is_a_number_and_a_subject_is_clipped(self):
+        # The catalog already refuses a bool or out-of-range thread number;
+        # a thread's posts get the same shaping, and a subject is read out
+        # clipped like the text it heads.
+        self.thread("x", 7,
+                    op(7, sub="s" * 5000, com="my fridge hums in morse code"),
+                    {"no": True, "resto": 7, "time": int(T0), "com": "a bool is not a post number"},
+                    {"no": "8", "resto": 7, "time": int(T0), "com": "a string is not a post number"},
+                    {"no": 10 ** 12, "resto": 7, "time": int(T0), "com": "too large to be a post number"},
+                    {"no": 8, "resto": 7, "time": int(T0), "com": "what does it say"})
+        got = reads.thread("x", 7, 20)
+        self.assertEqual([p["no"] for p in got["posts"]], [7, 8])
+        self.assertEqual(len(got["posts"][0]["subject"]), reads._TEXT_CHARS + 1)
+        self.assertTrue(got["posts"][0]["subject"].endswith("…"))
+
     def test_a_missing_thread_is_an_error(self):
         self.chan.route("GET", "/x/thread/5.json", {}, status=404)
         with self.assertRaises(hand.HandError):
