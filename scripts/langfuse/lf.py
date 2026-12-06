@@ -130,19 +130,19 @@ WHERE c.name = 'surplus.charge' {since(args)}""", "TSV")
 def solve(a: list[list[float]], b: list[float]) -> list[float]:
     n = len(b)
     m = [row[:] + [b[i]] for i, row in enumerate(a)]
-        pivots: dict[int, int] = {}
-        row = 0
-        for col in range(n):
-        piv = max(range(row, n), key=lambda r: abs(m[r][col]), default=None)
-        if piv is None or m[piv][col] == 0:
-            continue  # no tokens of this kind: its price is 0, the others still fit
-        m[row], m[piv] = m[piv], m[row]
-        for r in range(n):
-            if r != row:
-                f = m[r][col] / m[row][col]
-                m[r] = [x - f * y for x, y in zip(m[r], m[row])]
-        pivots[col] = row
-        row += 1
+    pivots: dict[int, int] = {}
+    row = 0
+    for col in range(n):
+    piv = max(range(row, n), key=lambda r: abs(m[r][col]), default=None)
+    if piv is None or m[piv][col] == 0:
+        continue  # no tokens of this kind: its price is 0, the others still fit
+    m[row], m[piv] = m[piv], m[row]
+    for r in range(n):
+        if r != row:
+            f = m[r][col] / m[row][col]
+            m[r] = [x - f * y for x, y in zip(m[r], m[row])]
+    pivots[col] = row
+    row += 1
     return [m[pivots[i]][n] / m[pivots[i]][i] if i in pivots else 0.0 for i in range(n)]
 
 
