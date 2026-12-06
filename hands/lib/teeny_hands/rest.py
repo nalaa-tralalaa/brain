@@ -78,7 +78,9 @@ def _secrets(key: str | None, headers: Mapping[str, str] | None) -> tuple[str, .
         if name.lower() in _CREDENTIAL_HEADERS and isinstance(value, str) and value:
             found.append(value)
             for piece in value.replace(";", " ").split():
-                found.append(piece.partition("=")[2] or piece)
+                candidate = piece.partition("=")[2] or piece
+                if len(candidate) >= 8 and candidate.lower() not in {"bearer", "basic"}:
+                    found.append(candidate)
     return tuple(sorted({s for s in found if s}, key=len, reverse=True))
 
 
