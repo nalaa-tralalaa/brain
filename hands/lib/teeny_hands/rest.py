@@ -63,18 +63,51 @@ def _parse(body: bytes) -> Any:
         return None
 
 
-def _message(parsed: Any, key: str | None = None) -> str | None:
-    """The service's own error text, clipped. The KEY is cut out first: a
-    key echoed across the clip would leave a piece no later scrub matches."""
+#: Caller headers that carry a credential (a session cookie, an API key sent
+#: as its own header): their values are secrets like the bearer key, and a
+#: service echoing one in an error body must not put it in a message.
+_CREDENTIAL_HEADERS = {"cookie", "authorization", "x-api-key", "api-key", "x-auth-token"}
+
+
+def _secrets(key: str | None, headers: Mapping[str, str] | None) -> tuple[str, ...]:
+    """Every credential value this call carries: the bearer KEY, and each
+    credential header's value whole and in pieces (a cookie's token after
+    `=`, a bearer token after the scheme), longest first."""
+    found = [key] if key else []
+    for name, value in (headers or {}).items():
+        if name.lower() in _CREDENTIAL_HEADERS and isinstance(value, str) and value:
+            found.append(value)
+            for piece in value.replace(";", " ").split():
+                found.append(piece.partition("=")[2] or piece)
+    return tuple(sorted({s for s in found if s}, key=len, reverse=True))
+
+
+def _scrub(parsed: Any, secrets: tuple[str, ...]) -> Any:
+    """PARSED with every secret cut out of every string in it, so neither the
+    error message nor the stored body can echo a credential back."""
+    if not secrets:
+        return parsed
+    if isinstance(parsed, str):
+        for secret in secrets:
+            parsed = parsed.replace(secret, "[the key]")
+        return parsed
+    if isinstance(parsed, Mapping):
+        return {_scrub(k, secrets): _scrub(v, secrets) for k, v in parsed.items()}
+    if isinstance(parsed, list):
+        return [_scrub(v, secrets) for v in parsed]
+    return parsed
+
+
+def _message(parsed: Any) -> str | None:
+    """The service's own error text, clipped. PARSED is scrubbed of secrets
+    first (`_scrub`): a secret echoed across the clip would leave a piece no
+    later scrub matches."""
     if not isinstance(parsed, Mapping):
         return None
     for field in ("error", "message", "detail"):
         value = parsed.get(field)
         if isinstance(value, str) and value.strip():
-            text = value.strip()
-            if key:
-                text = text.replace(key, "[the key]")
-            return text[:_MESSAGE_CHARS]
+            return value.strip()[:_MESSAGE_CHARS]
     return None
 
 
@@ -178,11 +211,11 @@ class RestApi:
                 exc.close()
             if limit is not None and len(error_body) > limit:
                 raise TooLarge(f"{self.name} answered more than {limit} bytes", exc.code) from None
-            parsed = _parse(error_body)
+            parsed = _scrub(_parse(error_body), _secrets(self._key, headers))
             if 300 <= exc.code < 400:
                 failure = RestError(f"{self.name} answered a redirect ({exc.code}); not followed with the key", exc.code)
             else:
-                message = _message(parsed, self._key)
+                message = _message(parsed)
                 failure = RestError(
                     f"{self.name} answered {exc.code}: {message}" if message else f"{self.name} answered {exc.code}",
                     exc.code,
