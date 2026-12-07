@@ -424,6 +424,19 @@ class PostQueueTest(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(data["entry"]["id"], entry["id"])
 
+    def test_fmt_time_writes_a_year_parse_time_can_read_back(self):
+        # strftime %Y left years under 1000 unpadded ("500-01-01..."),
+        # which parse_time rejected, so a row the tool wrote itself
+        # became unreadable. New writes are padded, and the old
+        # unpadded form still reads back.
+        import datetime
+        early = datetime.datetime(500, 1, 2, 3, 4, 5,
+                                  tzinfo=datetime.timezone.utc)
+        self.assertEqual(post_queue.fmt_time(early), "0500-01-02T03:04:05Z")
+        self.assertEqual(post_queue.parse_time(post_queue.fmt_time(early)),
+                         early)
+        self.assertEqual(post_queue.parse_time("500-01-02T03:04:05Z"), early)
+
     def test_a_malformed_queue_row_is_a_clean_error_not_a_traceback(self):
         # A queue row of the wrong shape (a hand edit, a corrupt write, an
         # old row with a mistyped field) must read like an unreadable line
@@ -434,6 +447,8 @@ class PostQueueTest(unittest.TestCase):
                          "expires": 123}), ["next", "--now", T1]),
             (json.dumps({"id": "a1", "ref": "r", "status": "queued",
                          "ready": "next week",
+                         "expires": "never"}), ["next", "--now", T1]),
+            (json.dumps({"id": "a1", "ref": "r", "status": "queued",
                          "expires": "never"}), ["next", "--now", T1]),
             (json.dumps({"id": "a1", "ref": "r", "status": "queued",
                          "next_try": "tomorrow"}), ["next", "--now", T1]),
