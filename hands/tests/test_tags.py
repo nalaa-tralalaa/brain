@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import sys
 import unittest
+from pathlib import Path
 
-from teeny_hands import hand, tags
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
+
+from teeny_hands import hand, tags  # noqa: E402
 
 
 class SplitTest(unittest.TestCase):
