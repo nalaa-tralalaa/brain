@@ -414,6 +414,14 @@ class PostQueueTest(unittest.TestCase):
         # A bad --now is a clean usage failure, not a traceback.
         code, _ = self.run_tool("next", "--now", "9999-12-31T23:59:59-14:00")
         self.assertEqual(code, 1)
+        # The same refusal on the enqueue path: an overflowing --ready
+        # or --expires is a usage failure, not a silently stored row.
+        for argv in (["add", "notes/later.md", "0", "--ready",
+                      "9999-12-31T23:59:59-14:00", "--now", T0],
+                     ["add", "notes/later.md", "0", "--expires",
+                      "9999-12-31T23:59:59-14:00", "--now", T0]):
+            code, _ = self.run_tool(*argv)
+            self.assertEqual(code, 1, argv)
         # A stored entry whose expiry overflows is treated as never
         # expiring, so the queue still answers instead of crashing.
         entry = self.add("notes/old-thought.md", "0", now=T0)
