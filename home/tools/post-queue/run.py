@@ -86,17 +86,45 @@ def parse_ascii_int(text, *, allow_negative=False):
         return None
 
 
+def _from_iso(text):
+    # fmt_time once wrote years under 1000 unpadded ("500-01-01..."),
+    # which fromisoformat rejects; pad a short year back so rows the
+    # tool itself wrote stay readable.
+    head, sep, rest = text.partition("-")
+    if sep and head.isdigit() and len(head) < 4:
+        text = head.zfill(4) + sep + rest
+    dt = datetime.datetime.fromisoformat(text.replace("Z", "+00:00"))
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=datetime.timezone.utc)
+    return dt
+
+
 def parse_time(text):
     """Parse an ISO 8601 time into an aware UTC datetime, or None."""
     if not isinstance(text, str):
         return None
     try:
-        dt = datetime.datetime.fromisoformat(text.replace("Z", "+00:00"))
-        if dt.tzinfo is None:
-            dt = dt.replace(tzinfo=datetime.timezone.utc)
-        return dt.astimezone(datetime.timezone.utc)
+        return _from_iso(text).astimezone(datetime.timezone.utc)
     except (ValueError, OverflowError):
         return None
+
+
+def _stored_time_ok(value):
+    """Whether a stored time field keeps its row usable. A real ISO time
+    whose UTC conversion overflows the datetime range (for example an
+    expiry of 9999-12-31T23:59:59-14:00) reads back as None, which the
+    commands already treat as no expiry and no retry gate, so the row
+    stays usable instead of blocking every command. Garbage text is
+    still rejected."""
+    if not isinstance(value, str):
+        return False
+    try:
+        _from_iso(value).astimezone(datetime.timezone.utc)
+    except OverflowError:
+        return True
+    except ValueError:
+        return False
+    return True
 
 
 def fmt_time(dt):
@@ -159,7 +187,7 @@ def _is_entry(row):
         if key in row and not isinstance(row[key], str):
             return False
     for key in ("added", "ready", "expires", "next_try"):
-        if key in row and row[key] is not None and parse_time(row[key]) is None:
+        if key in row and row[key] is not None and not _stored_time_ok(row[key]):
             return False
     for key in ("priority", "refusal_count"):
         if key in row and (not isinstance(row[key], int)
