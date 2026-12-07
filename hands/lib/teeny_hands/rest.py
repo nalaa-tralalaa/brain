@@ -21,6 +21,7 @@ What it promises, as hands/gh's client does:
 from __future__ import annotations
 
 import json
+import re
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -84,17 +85,36 @@ def _secrets(key: str | None, headers: Mapping[str, str] | None) -> tuple[str, .
     return tuple(sorted({s for s in found if s}, key=len, reverse=True))
 
 
+#: A credential header echoed back in a body, whatever scheme, casing or
+#: value the service puts after the colon (`authorization: Basic <base64>`
+#: is not the bearer token that was sent, so no literal secret matches it):
+#: the whole header-shaped line goes, not just a known value in it.
+_HEADER_ECHO = re.compile(
+    r"(?i)\b(authorization|cookie|set-cookie|x-api-key|api-key|x-auth-token)[\"']?\s*:[^\r\n]*")
+#: A credential named in a URL query string (or fragment) in a body: the
+#: service may echo a URL this call never sent, so no literal secret
+#: matches the value either.
+_QUERY_SECRET = re.compile(
+    r"(?i)([?&#;](?:api[_-]?key|access[_-]?token|auth[_-]?token|token|key|secret|"
+    r"password|passwd|signature|sig|session)=)[^&\s\"'<>#]+")
+
+
 def _scrub(parsed: Any, secrets: tuple[str, ...]) -> Any:
     """PARSED with every secret cut out of every string in it, so neither the
-    error message nor the stored body can echo a credential back."""
-    if not secrets:
-        return parsed
+    error message nor the stored body can echo a credential back. Known
+    secret values go literally; a credential header echoed in any scheme
+    or casing, and a credential in a URL query string, go by shape."""
     if isinstance(parsed, str):
+        parsed = _HEADER_ECHO.sub(r"\1: [the key]", parsed)
+        parsed = _QUERY_SECRET.sub(r"\1[the key]", parsed)
         for secret in secrets:
             parsed = parsed.replace(secret, "[the key]")
         return parsed
     if isinstance(parsed, Mapping):
-        return {_scrub(k, secrets): _scrub(v, secrets) for k, v in parsed.items()}
+        return {_scrub(k, secrets): ("[the key]" if isinstance(k, str)
+                                      and k.lower() in _CREDENTIAL_HEADERS
+                                      else _scrub(v, secrets))
+                for k, v in parsed.items()}
     if isinstance(parsed, list):
         return [_scrub(v, secrets) for v in parsed]
     return parsed
