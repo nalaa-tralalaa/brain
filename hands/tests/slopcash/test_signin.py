@@ -75,6 +75,25 @@ class SignInTest(Scratch):
             session.call("POST", "/api/v1/project-setup/x/check", {})
         self.assert_no_secret(str(caught.exception), str(caught.exception.body))
 
+    def test_an_error_echoing_a_credential_header_or_query_names_no_secret(self):
+        # The echo need not be the credential that was sent, in the scheme
+        # or casing that was sent: a header-shaped line and a key in a URL
+        # query string go by shape, whatever value follows.
+        self.signin()
+        session, _ = self.sign_in()
+        self.slop.route("POST", "/api/v1/project-setup/x/check",
+                        {"error": "unauthorized",
+                         "message": "bad authorization: Basic dXNlcjpzZWNyZXQ=",
+                         "detail": "see https://example.invalid/cb?api_key=querysecret123&ok=1",
+                         "headers": {"x-api-key": "headerechosecret"}},
+                        status=422)  # fmt: skip
+        with self.assertRaises(hand.HandError) as caught:
+            session.call("POST", "/api/v1/project-setup/x/check", {})
+        for leaked in ("dXNlcjpzZWNyZXQ=", "querysecret123", "headerechosecret"):
+            self.assertNotIn(leaked, str(caught.exception))
+            self.assertNotIn(leaked, str(caught.exception.body))
+        self.assertIn("ok=1", str(caught.exception.body))
+
     def test_polls_no_faster_than_asked(self):
         self.signin(pending=2, poll_after=0.25)
         waits = []
