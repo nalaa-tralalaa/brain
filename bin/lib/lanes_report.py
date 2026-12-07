@@ -27,7 +27,7 @@ def caps(lanes_toml: Path) -> dict[str, dict[str, int | None]]:
     """Each lane's daily caps from brain/lanes.toml; none when it is missing or broken."""
     try:
         lanes = tomllib.loads(lanes_toml.read_text(encoding="utf-8")).get("lane", [])
-    except (OSError, tomllib.TOMLDecodeError):
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError):
         return {}
     out: dict[str, dict[str, int | None]] = {}
     for lane in lanes if isinstance(lanes, list) else []:
@@ -42,7 +42,7 @@ def rows(ledger: Path, days: list[str]) -> list[tuple[str, dict[str, Any]]]:
     for day in days:
         try:
             text = (ledger / f"usage-{day}.jsonl").read_text(encoding="utf-8")
-        except OSError:
+        except (OSError, UnicodeDecodeError):
             continue
         for line in text.splitlines():
             try:
