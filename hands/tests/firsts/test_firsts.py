@@ -204,6 +204,21 @@ class CalendarTest(Scratch):
         self.stats([("2026-08-24", "x", "followers", 96), ("2026-08-31", "x", "followers", 104)])
         self.assertEqual(calendar.due()["rounds"], [])
 
+    def test_a_round_number_crossed_by_last_week_is_not_due(self):
+        self.stats([("2026-08-31", "x", "followers", 96), ("2026-09-07", "x", "followers", 104)])
+        self.assertEqual(calendar.due()["rounds"], [])
+
+    def test_two_round_numbers_crossed_in_one_week_are_each_due(self):
+        self.stats([("2026-09-07", "x", "followers", 96), ("2026-09-14", "x", "followers", 260)])
+        self.assertEqual([r["round"] for r in calendar.due()["rounds"]],
+                         ["x.followers:100", "x.followers:250"])
+        out = calendar.announce({"text": "100 of you on x now. thank you", "round": "x.followers:100"})
+        self.assertTrue(out["recorded"])
+        self.assertEqual([r["round"] for r in calendar.due()["rounds"]], ["x.followers:250"])
+        out = calendar.announce({"text": "250 of you on x now. thank you", "round": "x.followers:250"})
+        self.assertTrue(out["recorded"])
+        self.assertEqual(calendar.due()["rounds"], [])
+
     def test_a_body_names_exactly_one_thing(self):
         for body in ({"text": "x"}, {"text": "x", "first": "a", "round": "b"}, {"first": "a"}, "text"):
             with self.assertRaises(hand.HandError):
