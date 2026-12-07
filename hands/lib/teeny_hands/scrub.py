@@ -13,12 +13,25 @@ _URL = re.compile(r"\b[a-z][a-z0-9+.-]*://\S+", re.IGNORECASE)
 #: A URL written without its scheme is still a URL, query string and all:
 #: www.example.com/reset?sig=..., //cdn.example.com/x, user:pass@host/path,
 #: localhost:8080/admin. A bare host with no path stays (module names and
-#: file names are dotted too); a path, query or fragment makes it a URL.
+#: file names are dotted too, and a lone host:port is not a URL); a path,
+#: query or fragment makes it a URL. Userinfo alone does not: ada@example.com
+#: is an email, for _EMAIL below, unless a port or path after the host makes
+#: it a URL. Labels, host length, userinfo and port are bounded, so a long
+#: spaceless token cannot make the pattern backtrack over the whole token.
+#: The last label must be letters: a numeric one is a dotted number (4.5/5,
+#: a version pair, a CIDR range), not a host. A fragment on a file name
+#: (README.md#tests) is an anchor in a file, not a URL; a fragment on any
+#: other host still is.
+_LABEL = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
+_HOSTNAME = rf"(?:localhost|(?:{_LABEL}\.){{1,10}}[a-z]{{2,24}})"
+_FILE_EXT = r"(?:md|markdown|txt|rst|py|js|ts|tsx|jsx|json|toml|yaml|yml|html|css|png|jpe?g|gif|svg|pdf)"
 _BARE_URL = re.compile(
-    r"(?<![\w@.-])(?:www\.(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)*[a-z]{2,}(?::\d+)?(?:[/?#]\S*)?"
-    r"|(?://)?(?:[^\s/@:]+(?::[^\s/@]*)?@)?"
-    r"(?:localhost|(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+(?:[a-z]{2,}|\d{1,3}))"
-    r"(?::\d+)?[/?#]\S*)", re.IGNORECASE)
+    rf"(?<![\w@.-])(?:www\.(?:{_LABEL}\.){{0,9}}[a-z]{{2,24}}(?::\d{{1,5}})?(?:[/?#]\S*)?"
+    rf"|(?://)?[^\s/@:]{1,64}(?::[^\s/@]{0,64})?@{_HOSTNAME}:\d{1,5}(?:[/?#]\S*)?"
+    rf"|(?://)?(?:[^\s/@:]{1,64}(?::[^\s/@]{0,64})?@)?"
+    rf"(?:{_HOSTNAME}(?::\d{{1,5}})?[/?]\S*"
+    rf"|(?:localhost|(?:{_LABEL}\.){{1,10}}(?!{_FILE_EXT}(?::\d{{1,5}})?#)[a-z]{{2,24}})"
+    rf"(?::\d{{1,5}})?#\S*))", re.IGNORECASE)
 _HOST = re.compile(r"\b\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?\b")
 #: An email is an address too; chan/reads already took these out locally,
 #: but every other scrub consumer (moltbook material, bin/health) left
