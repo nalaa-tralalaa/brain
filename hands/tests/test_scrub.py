@@ -39,6 +39,21 @@ class ScrubTest(unittest.TestCase):
         self.assertEqual(scrub("module os.path.join called"),
                          "module os.path.join called")
 
+    def test_dotted_numbers_and_file_anchors_are_not_urls(self):
+        self.assertEqual(scrub("rated 4.5/5 today"), "rated 4.5/5 today")
+        self.assertEqual(scrub("python 3.12/3.13 both"), "python 3.12/3.13 both")
+        self.assertEqual(scrub("see README.md#tests for it"),
+                         "see README.md#tests for it")
+        self.assertEqual(scrub("net 10.0.0.1/24 here"), "net [host]/24 here")
+
+    def test_an_email_and_a_lone_host_port_are_not_urls(self):
+        self.assertEqual(scrub("mail to ada@example.com please"),
+                         "mail to [address] please")
+        self.assertEqual(scrub("local localhost:18787 here"),
+                         "local localhost:18787 here")
+        self.assertEqual(scrub("login user:pass@example.com:8080 here"),
+                         "login [url] here")
+
     def test_clock_times_and_scope_separators_survive(self):
         self.assertEqual(scrub("meet at 12:34:56 today"),
                          "meet at 12:34:56 today")
