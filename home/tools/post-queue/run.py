@@ -119,7 +119,7 @@ def _is_entry(row):
         if key in row and not isinstance(row[key], str):
             return False
     for key in ("added", "ready", "expires", "next_try"):
-        if key in row and row[key] is not None and not isinstance(row[key], str):
+        if key in row and row[key] is not None and parse_time(row[key]) is None:
             return False
     for key in ("priority", "refusal_count"):
         if key in row and (not isinstance(row[key], int)
