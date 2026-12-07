@@ -85,6 +85,17 @@ class LanesReportTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             lanes_report.report(self.toml, self.ledger, 0, today=TODAY)
 
+    def test_an_undecodable_lanes_toml_or_usage_day_is_skipped_not_a_crash(self):
+        # A torn write can leave bytes that are not UTF-8 at all: the broken
+        # lanes.toml reads as no caps and that usage day is skipped, while a
+        # readable day still reports.
+        self.toml.write_bytes(b"\xff")
+        self.day("2026-11-27", row("locked", "agent:x-reply:x:1", 400))
+        (self.ledger / "usage-2026-11-28.jsonl").write_bytes(b"\xff\n")
+        out = lanes_report.report(self.toml, self.ledger, 2, today=TODAY)
+        self.assertEqual(out["lanes"]["locked"]["tokens"], 400)
+        self.assertIsNone(out["lanes"]["locked"]["daily_cap"])
+
     def test_the_cli_prints_json_and_refuses_a_bad_day_count(self):
         script = REPO / "bin" / "lib" / "lanes_report.py"
         proc = subprocess.run([sys.executable, "-I", str(script), str(self.toml), str(self.ledger), "2"], capture_output=True, text=True)
