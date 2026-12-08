@@ -12,6 +12,14 @@ class ScrubTest(unittest.TestCase):
         self.assertEqual(scrub("mail me at jane.doe@example.com please"),
                          "mail me at [address] please")
 
+    def test_a_single_label_or_ip_domain_email_is_taken_out(self):
+        for text in ("bob@localhost", "bob@[127.0.0.1]", "bob@[::1]",
+                     "bob@10.0.0.5", "bob@::1"):
+            self.assertEqual(scrub("mail " + text + " please"),
+                             "mail [address] please", text)
+        self.assertEqual(scrub("install react@v18 or pkg@next now"),
+                         "install react@v18 or pkg@next now")
+
     def test_an_ipv6_address_is_taken_out(self):
         self.assertEqual(scrub("my server is 2001:db8:85a3::8a2e:370:7334 ok"),
                          "my server is [host] ok")
