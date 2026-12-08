@@ -11,10 +11,20 @@ MAX_CHARS = 300
 
 _URL = re.compile(r"\b[a-z][a-z0-9+.-]*://\S+", re.IGNORECASE)
 _HOST = re.compile(r"\b\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?\b")
-#: An email is an address too; chan/reads already took these out locally,
-#: but every other scrub consumer (moltbook material, bin/health) left
-#: them standing.
-_EMAIL = re.compile(r"\b[\w.%+-]+@[\w.-]+\.[^\W\d_]{2,}\b")
+#: An email is an address too, dotted domain or not: a single-label
+#: domain (bob@localhost), an IP-literal domain (bob@[127.0.0.1],
+#: bob@[::1]) and a bare IP domain (bob@10.0.0.5, bob@::1) all go
+#: whole, local part included. A package tag is not an address:
+#: react@18, react@v18 and pkg@next/beta/rc/canary/latest stay, as
+#: does a bracketed non-address like note@[1].
+EMAIL = re.compile(
+    r"\b[\w.%+-]+@(?:\[[\w:%-]*[.:][\w:.%-]*\]"
+    r"|(?:\d{1,3}\.){3}\d{1,3}"
+    r"|::[0-9A-Fa-f]+(?::[0-9A-Fa-f]+)*"
+    r"|(?:[0-9A-Fa-f]{1,4}:){2,}[0-9A-Fa-f:.]*"
+    r"|[\w.-]+\.[^\W\d_]{2,}[\w-]*"
+    r"|(?!(?:\d+|v\d+|latest|next|beta|rc|canary)(?![\w-]))[\w-]+(?!\.\d)(?!\.[\w-]))"
+    r"(?![\w-])")
 #: An IPv6 literal: full form is eight hex groups; the compressed form
 #: must hold "::" with hex on at least one side, so a clock time
 #: (12:34:56) or a scope separator (std::vector) never matches.
@@ -34,7 +44,7 @@ _KEYISH = re.compile(r"\b(?:sk|pk|ghp|gho|github_pat|xox[a-z]?|AKIA)[-_A-Za-z0-9
 def scrub(text: str, max_chars: int = MAX_CHARS) -> str:
     line = " ".join(str(text).split())
     line = _URL.sub("[url]", line)
-    line = _EMAIL.sub("[address]", line)
+    line = EMAIL.sub("[address]", line)
     line = _IPV6_QUAD.sub("[host]", line)
     line = _IPV6.sub("[host]", line)
     line = _HOST.sub("[host]", line)
