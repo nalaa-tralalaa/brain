@@ -50,7 +50,7 @@ POOL = 40
 _REPLY_LINK = re.compile(r">>>?/?[a-z0-9]*/?\d+")
 #: An email address: scrub takes URLs, IP addresses and key-like strings,
 #: but an email is an address too and must not leave the hand.
-_EMAIL = re.compile(r"\b[\w.%+-]+@(?:\[[\w:.%-]+\]|[\w.-]+\.[^\W\d_]{2,}|[\w-]+(?!\.\d))(?![\w-])")
+_EMAIL = re.compile(r"\b[\w.%+-]+@(?:\[[\w:.%-]+\]|[\w.-]+\.[^\W\d_]{2,}|(?!(?:\d+|latest)(?![\w-]))[\w-]+(?!\.\d))(?![\w-])")
 #: A MAC address: six hex pairs on one separator. scrub and _IPV6 both miss
 #: it (no "::", not eight groups), so a poster's hardware address left the
 #: hand verbatim. A clock (three groups) never matches.
@@ -115,7 +115,7 @@ def plain(value: Any) -> str:
     text = _REPLY_LINK.sub("", "".join(parser.parts))
     # _EMAIL before scrub: scrub would turn bob@[127.0.0.1] into
     # bob@[[host]], which no email pattern can then take out whole.
-    lines = [_MAC.sub("[address]", _IPV6.sub("[host]", scrub(_EMAIL.sub("[address]", _EMBEDDED.sub("[host]", line)), 10_000))) for line in text.split("\n")]
+    lines = [_MAC.sub("[address]", _IPV6.sub("[host]", scrub(_EMBEDDED.sub("[host]", _EMAIL.sub("[address]", re.sub(r"https?://\S+|www\.\S+", "[url]", line, flags=re.I))), 10_000))) for line in text.split("\n")]
     out: list[str] = []
     for line in lines:
         if line or (out and out[-1]):
