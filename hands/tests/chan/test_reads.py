@@ -35,7 +35,7 @@ class PlainTextTest(Scratch):
             "mail [address] or [address] please")
 
     def test_an_email_with_a_single_label_or_ip_literal_domain_is_taken_out(self):
-        for text in ("bob@localhost", "bob@[127.0.0.1]", "bob@[::1]"):
+        for text in ("bob@localhost", "bob@[127.0.0.1]", "bob@[::1]", "bob@[2001:db8::192.0.2.1]"):
             self.assertEqual(
                 reads.plain("mail " + text + " please"), "mail [address] please", text
             )
@@ -44,7 +44,7 @@ class PlainTextTest(Scratch):
             # react@18.2.0 is a package and its version, not an address:
             # the single-label branch must not take react@18 out of it.
             self.assertEqual(reads.plain("install react@18.2.0 now"),
-                             "install react@18.2.0 now")
+                             "install react@18.2.0 now"); self.assertEqual(reads.plain("install react@18 now"), "install react@18 now"); self.assertEqual(reads.plain("install react@latest now"), "install react@latest now"); self.assertEqual(reads.plain("see https://example.com/?u=bob@localhost now"), "see [url] now")
         
     def test_a_malformed_domain_is_still_taken_out(self):
         # Everything the ASCII pattern took out must still go: a missed
