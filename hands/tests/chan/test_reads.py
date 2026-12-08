@@ -40,6 +40,12 @@ class PlainTextTest(Scratch):
                 reads.plain("mail " + text + " please"), "mail [address] please", text
             )
 
+    def test_a_package_version_is_not_an_email(self):
+            # react@18.2.0 is a package and its version, not an address:
+            # the single-label branch must not take react@18 out of it.
+            self.assertEqual(reads.plain("install react@18.2.0 now"),
+                             "install react@18.2.0 now")
+        
     def test_a_malformed_domain_is_still_taken_out(self):
         # Everything the ASCII pattern took out must still go: a missed
         # address leaks it.
