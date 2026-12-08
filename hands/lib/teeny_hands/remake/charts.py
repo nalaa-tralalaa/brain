@@ -277,7 +277,10 @@ def _cache_dir() -> Path:
 
 
 def _path(key: str) -> Path:
-    return _cache_dir() / (key.replace(":", "_") + ".json")
+    # "%" is outside the key alphabet (trend.top._KEY), so encoding ":" as
+    # "%3A" can never collide with a literal key: "a:b" and "a_b" are
+    # different slots and must not share one cache file.
+    return _cache_dir() / (key.replace(":", "%3A") + ".json")
 
 
 def _write(key: str, answer: Json) -> None:
