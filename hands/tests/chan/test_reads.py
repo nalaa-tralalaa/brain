@@ -34,6 +34,12 @@ class PlainTextTest(Scratch):
             reads.plain("mail josé@example.com or jane@exämple.com please"),
             "mail [address] or [address] please")
 
+    def test_an_email_with_a_single_label_or_ip_literal_domain_is_taken_out(self):
+        for text in ("bob@localhost", "bob@[127.0.0.1]", "bob@[::1]"):
+            self.assertEqual(
+                reads.plain("mail " + text + " please"), "mail [address] please", text
+            )
+
     def test_a_malformed_domain_is_still_taken_out(self):
         # Everything the ASCII pattern took out must still go: a missed
         # address leaks it.
