@@ -254,6 +254,14 @@ class CacheTest(Base):
         self.assertFalse(self.top(fresh=True)["cached"])
         self.assertGreater(len(self.ingest.calls), n)
 
+    def test_slots_differing_only_by_colon_and_underscore_do_not_share_a_cache(self):
+        self.top("2026-11-18:morning")
+        n = len(self.ingest.calls)
+        got = self.top("2026-11-18_morning")
+        self.assertGreater(len(self.ingest.calls), n)
+        self.assertFalse(got["cached"])
+        self.assertEqual(got["key"], "2026-11-18_morning")
+
     def test_a_cached_read_drops_what_was_made_since_and_honours_the_limit(self):
         self.top()
         ledger.mark_used("1", "tiktok", "https://www.tiktok.com/@alice/video/1", "a dance", "tt-1")
