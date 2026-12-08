@@ -41,11 +41,30 @@ class PlainTextTest(Scratch):
             )
 
     def test_a_package_version_is_not_an_email(self):
-            # react@18.2.0 is a package and its version, not an address:
-            # the single-label branch must not take react@18 out of it.
-            self.assertEqual(reads.plain("install react@18.2.0 now"),
-                             "install react@18.2.0 now"); self.assertEqual(reads.plain("install react@18 now"), "install react@18 now"); self.assertEqual(reads.plain("install react@latest now"), "install react@latest now"); self.assertEqual(reads.plain("see https://example.com/?u=bob@localhost now"), "see [url] now")
-        
+        # react@18.2.0 is a package and its version, not an address:
+        # the single-label branch must not take a package tag out of it.
+        for text in ("install react@18.2.0 now", "install react@18 now",
+                     "install react@v18 now", "install pkg@next now",
+                     "install pkg@beta now", "install pkg@rc now",
+                     "install pkg@canary now", "install react@latest now",
+                     "see note@[1] now"):
+            self.assertEqual(reads.plain(text), text, text)
+        self.assertEqual(
+            reads.plain("see https://example.com/?u=bob@localhost now"),
+            "see [url] now")
+
+    def test_an_email_with_a_bare_ip_domain_is_taken_out(self):
+        for text in ("bob@10.0.0.5", "bob@::1", "bob@2001:db8::1"):
+            self.assertEqual(
+                reads.plain("mail " + text + " please"),
+                "mail [address] please", text)
+
+    def test_a_www_link_is_taken_out(self):
+        self.assertEqual(reads.plain("see www.example.com/a?b=1 ok"),
+                         "see [url] ok")
+        self.assertEqual(reads.plain("see www.reddit.com/r/x ok"),
+                         "see [url] ok")
+
     def test_a_malformed_domain_is_still_taken_out(self):
         # Everything the ASCII pattern took out must still go: a missed
         # address leaks it.
