@@ -269,6 +269,20 @@ class CacheTest(Base):
         self.assertTrue(got["cached"])
         self.assertEqual(self.ids(got), ["chart:tt:2"])
 
+    def test_a_legacy_cache_file_for_another_slot_is_not_served(self):
+        cache = self.root / "state" / "remake" / "charts"
+        cache.mkdir(parents=True)
+        legacy = {"key": "2026-11-18:morning", "fetched_at": 0,
+                  "candidates": [{"id": "chart:tt:legacy", "url": "https://www.tiktok.com/@alice/video/legacy",
+                                  "source": "tiktok", "title": "old", "by": "alice", "seconds": 20.0,
+                                  "views": 99, "age_hours": 5.0, "rank": 1, "provider": "tiktok"}],
+                  "unavailable": [], "dropped_by_screen": 0}
+        (cache / "2026-11-18_morning.json").write_text(json.dumps(legacy))
+        got = self.top("2026-11-18_morning")
+        self.assertFalse(got["cached"])
+        self.assertEqual(got["key"], "2026-11-18_morning")
+        self.assertNotIn("chart:tt:legacy", self.ids(got))
+
     def test_with_no_slot_the_key_is_the_utc_hour_and_a_bad_slot_is_an_error(self):
         self.assertEqual(charts.top(None, 5, ingest=self.ingest, get_json=self.get_json)["key"], "2026-11-18T11")
         with self.assertRaises(hand.HandError):
