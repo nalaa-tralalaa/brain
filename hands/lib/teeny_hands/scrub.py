@@ -25,13 +25,17 @@ _URL = re.compile(r"\b[a-z][a-z0-9+.-]*://\S+", re.IGNORECASE)
 _LABEL = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
 _HOSTNAME = rf"(?:localhost|(?:{_LABEL}\.){{1,10}}[a-z]{{2,24}})"
 _FILE_EXT = r"(?:md|markdown|txt|rst|py|js|ts|tsx|jsx|json|toml|yaml|yml|html|css|png|jpe?g|gif|svg|pdf)"
+_IPV4 = r"\d{1,3}(?:\.\d{1,3}){3}"
+_USERINFO = r"[^\s/@:]{1,64}(?::[^\s/@]{0,64})?@"
 _BARE_URL = re.compile(
-    rf"(?<![\w@.-])(?:www\.(?:{_LABEL}\.){{0,9}}[a-z]{{2,24}}(?::\d{{1,5}})?(?:[/?#]\S*)?"
-    rf"|(?://)?[^\s/@:]{1,64}(?::[^\s/@]{0,64})?@{_HOSTNAME}:\d{1,5}(?:[/?#]\S*)?"
-    rf"|(?://)?(?:[^\s/@:]{1,64}(?::[^\s/@]{0,64})?@)?"
-    rf"(?:{_HOSTNAME}(?::\d{{1,5}})?[/?]\S*"
+    rf"(?<![\w@./-])(?:www\.(?:{_LABEL}\.){{0,9}}[a-z]{{2,24}}(?::\d{{1,5}})?(?:[/#]\S*|\?\S+)?"
+    rf"|(?://)?{_USERINFO}{_HOSTNAME}:\d{{1,5}}(?:[/#]\S*|\?\S+)?"
+    rf"|(?://)?(?:{_USERINFO})?"
+    rf"(?:{_HOSTNAME}(?::\d{{1,5}})?(?:/\S*|\?\S+)"
     rf"|(?:localhost|(?:{_LABEL}\.){{1,10}}(?!{_FILE_EXT}(?::\d{{1,5}})?#)[a-z]{{2,24}})"
-    rf"(?::\d{{1,5}})?#\S*))", re.IGNORECASE)
+    rf"(?::\d{{1,5}})?#\S*)"
+    rf"|(?:{_USERINFO}{_IPV4}(?::\d{{1,5}})?(?:[/#]\S*|\?\S+)?"
+    rf"|{_IPV4}(?::\d{{1,5}}(?:/\S*|\?\S+)|[?#]\S+|/\S*[?#]\S+)))", re.IGNORECASE)
 _HOST = re.compile(r"\b\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?\b")
 #: An email is an address too; chan/reads already took these out locally,
 #: but every other scrub consumer (moltbook material, bin/health) left
