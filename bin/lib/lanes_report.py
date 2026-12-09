@@ -80,13 +80,13 @@ def report(lanes_toml: Path, ledger: Path, days: int, today: dt.date | None = No
     for lane, l in lanes.items():
         cap = limits.get(lane, {}).get("daily")
         l["daily_cap"] = cap
-        l["days_over"] = sorted(d for (ln, d), n in lane_day.items() if ln == lane and cap and n > cap)
+        l["days_over"] = sorted(d for (ln, d), n in lane_day.items() if ln == lane and cap is not None and n > cap)
     top = sorted(threads.values(), key=lambda t: (-t["tokens"], t["session"], t["lane"]))[:TOP_THREADS]
     for t in top:
         cap = limits.get(t["lane"], {}).get("thread_daily")
         t["daily_cap"] = cap
         t["peak_day"] = max((n for (ln, s, _), n in thread_day.items() if ln == t["lane"] and s == t["session"]), default=0)
-        t["days_over"] = sorted(d for (ln, s, d), n in thread_day.items() if ln == t["lane"] and s == t["session"] and cap and n > cap)
+        t["days_over"] = sorted(d for (ln, s, d), n in thread_day.items() if ln == t["lane"] and s == t["session"] and cap is not None and n > cap)
     return {"days": span, "enforced": False, "lanes": dict(sorted(lanes.items())), "top_threads": top}
 
 
