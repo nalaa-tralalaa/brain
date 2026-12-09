@@ -32,7 +32,7 @@ def caps(lanes_toml: Path) -> dict[str, dict[str, int | None]]:
     out: dict[str, dict[str, int | None]] = {}
     for lane in lanes if isinstance(lanes, list) else []:
         if isinstance(lane, dict) and isinstance(lane.get("id"), str):
-            out[lane["id"]] = {k: v if isinstance(v, int) and not isinstance(v, bool) else None
+            out[lane["id"]] = {k: v if isinstance(v, int) and not isinstance(v, bool) and v > 0 else None
                                for k, v in (("daily", lane.get("daily_tokens")), ("thread_daily", lane.get("thread_daily_tokens")))}
     return out
 
