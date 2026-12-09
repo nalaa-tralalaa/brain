@@ -53,6 +53,18 @@ class ScrubTest(unittest.TestCase):
                          "local localhost:18787 here")
         self.assertEqual(scrub("login user:pass@example.com:8080 here"),
                          "login [url] here")
+        self.assertEqual(scrub("did you check README.md?"),
+                         "did you check README.md?")
+        self.assertEqual(scrub("lib/node_modules/socket.io/dist"),
+                         "lib/node_modules/socket.io/dist")
+        self.assertEqual(scrub("see //cdn.example.com/x here"),
+                         "see [url] here")
+        self.assertEqual(scrub("login user:pass@10.0.0.1/x here"),
+                         "login [url] here")
+        self.assertEqual(scrub("reset 10.0.0.1:8080/reset?sig=secret now"),
+                         "reset [url] now")
+        self.assertEqual(scrub("reset 10.0.0.1/reset?sig=secret now"),
+                         "reset [url] now")
 
     def test_clock_times_and_scope_separators_survive(self):
         self.assertEqual(scrub("meet at 12:34:56 today"),
