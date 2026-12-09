@@ -66,11 +66,39 @@ class ScrubTest(unittest.TestCase):
         self.assertEqual(scrub("reset 10.0.0.1/reset?sig=secret now"),
                          "reset [url] now")
 
+    def test_a_www_prefix_that_is_userinfo_is_not_a_host(self):
+        # www.sales is the userinfo here, not a host: taking it as one left
+        # "@example.com/reset?sig=short" standing.
+        self.assertEqual(scrub("reset www.sales@example.com/reset?sig=short now"),
+                         "reset [url] now")
+        self.assertEqual(scrub("mail www.sales@example.com please"),
+                         "mail [address] please")
+        self.assertEqual(scrub("see www.example.com here"), "see [url] here")
+
+    def test_a_repeated_dotted_quad_token_is_one_url(self):
+        # Searching the rest of the token for a ? or # at every dotted quad
+        # rescanned the suffix each time; a path that is not a CIDR suffix
+        # is a URL, so the first quad takes the whole token.
+        self.assertEqual(scrub("1.1.1.1/:" * 200), "[url]")
+        self.assertEqual(scrub("net 10.0.0.1/24 here"), "net [host]/24 here")
+        self.assertEqual(scrub("reset 10.0.0.1/reset?sig=secret now"),
+                         "reset [url] now")
+
+    def test_an_ipv6_quad_url_goes_whole(self):
+        # The dotted-quad pass alone left the IPv6 prefix standing.
+        self.assertEqual(
+            scrub("reset 2001:db8:1234:5678:9abc:def0:192.0.2.1/reset?sig=short now"),
+            "reset [url] now")
+        self.assertEqual(
+            scrub("reset [2001:db8:1234:5678:9abc:def0:192.0.2.1]/reset?sig=short now"),
+            "reset [url] now")
+        self.assertEqual(scrub("host 2001:db8:1234:5678:9abc:def0:192.0.2.1 here"),
+                         "host [host] here")
+
     def test_clock_times_and_scope_separators_survive(self):
         self.assertEqual(scrub("meet at 12:34:56 today"),
                          "meet at 12:34:56 today")
         self.assertEqual(scrub("use std::vector v"), "use std::vector v")
-
 
 if __name__ == "__main__":
     unittest.main()
