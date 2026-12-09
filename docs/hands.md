@@ -539,7 +539,8 @@ surface `github`) first, and what goes out is the guard's rewrite.
 Under `DRY_RUN`, every acting verb answers `would_*` after every rule ran and
 writes nothing anywhere: not GitHub, git or the ledger. Done actions are
 recorded in `gh_actions` (which also counts the daily cap), reads in
-`gh_cache`.
+`gh_cache`. A row that cannot be decoded is a miss, and a
+value that cannot be serialised is not cached.
 
 The mind reaches every verb but `ingest` (the `gh-inbound` job's) through
 bin/broker's `/gh`, `teeny gh <verb> '<json>'` (docs/mind.md, "Shipping"):
