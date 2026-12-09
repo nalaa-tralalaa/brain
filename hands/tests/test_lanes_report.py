@@ -73,6 +73,14 @@ class LanesReportTest(unittest.TestCase):
         self.assertEqual((by_lane["wake"]["tokens"], by_lane["wake"]["days_over"]), (900, []))
         self.assertEqual((by_lane["locked"]["tokens"], by_lane["locked"]["peak_day"], by_lane["locked"]["days_over"]), (350, 350, ["2026-11-28"]))
 
+    def test_a_zero_cap_is_a_cap_not_no_cap(self):
+        self.toml.write_text(LANES.replace("daily_tokens = 1000", "daily_tokens = 0")
+                             .replace("thread_daily_tokens = 300", "thread_daily_tokens = 0"))
+        self.day("2026-11-28", row("locked", "agent:x-reply:x:1", 5))
+        out = lanes_report.report(self.toml, self.ledger, 1, today=TODAY)
+        self.assertEqual(out["lanes"]["locked"]["days_over"], ["2026-11-28"])
+        self.assertEqual(out["top_threads"][0]["days_over"], ["2026-11-28"])
+
     def test_only_the_days_asked_for(self):
         self.day("2026-11-27", row("locked", "agent:x-reply:x:1", 400))
         self.day("2026-11-28", row("locked", "agent:x-reply:x:1", 10))
