@@ -7,9 +7,9 @@ import io
 import sqlite3
 from unittest.mock import patch
 
-from teeny_hands.gh import cache
-
 from .support import T0, Scratch
+
+from teeny_hands.gh import cache
 
 
 def _deep() -> list:
