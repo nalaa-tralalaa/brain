@@ -66,6 +66,9 @@ class ScrubTest(unittest.TestCase):
         self.assertEqual(scrub("reset 10.0.0.1/reset?sig=secret now"),
                          "reset [url] now")
 
+        self.assertEqual(scrub("login //10.0.0.1/reset?sig=short here"), "login [url] here")
+        self.assertEqual(scrub("login //10.0.0.1:8080/reset?sig=short here"), "login [url] here")
+
     def test_a_www_prefix_that_is_userinfo_is_not_a_host(self):
         # www.sales is the userinfo here, not a host: taking it as one left
         # "@example.com/reset?sig=short" standing.
