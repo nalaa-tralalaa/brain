@@ -36,7 +36,7 @@ _FILE_EXT = r"(?:md|markdown|txt|rst|py|js|ts|tsx|jsx|json|toml|yaml|yml|html|cs
 _IPV4 = r"\d{1,3}(?:\.\d{1,3}){3}"
 _USERINFO = r"[^\s/@:]{1,64}(?::[^\s/@]{0,64})?@"
 _IPV6_QUAD_SRC = (r"(?:(?:[0-9A-Fa-f]{1,4}:){6}"
-                  r"|(?:[0-9A-Fa-f]{1,4}(?::[0-9A-Fa-f]{1,4})*)?::(?:[0-9A-Fa-f]{1,4}:)*)"
+                  r"|(?:[0-9A-Fa-f]{1,4}(?::[0-9A-Fa-f]{1,4}){0,5})?::(?:[0-9A-Fa-f]{1,4}:){0,6})"
                   r"(?:\d{1,3}\.){3}\d{1,3}(?!\d|\.\d)")
 _BARE_URL = re.compile(
     rf"(?<![\w@./-])(?:(?:{_USERINFO})?\[?{_IPV6_QUAD_SRC}\]?"
@@ -49,7 +49,7 @@ _BARE_URL = re.compile(
     rf"|(?:localhost|(?:{_LABEL}\.){{1,10}}(?!{_FILE_EXT}(?::\d{{1,5}})?#)[a-z]{{2,24}})"
     rf"(?::\d{{1,5}})?#\S*)"
     rf"|(?:{_USERINFO}{_IPV4}(?::\d{{1,5}})?(?:[/#]\S*|\?\S+)?"
-    rf"|{_IPV4}(?::\d{{1,5}}(?:/\S*|\?\S+)|[?#]\S+|/(?!\d{{1,3}}(?:\s|$|[.,;:)\]}>\"']))\S+)))", re.IGNORECASE)
+    rf"|{_IPV4}(?::\d{{1,5}}(?:/\S*|\?\S+)|[?#]\S+|/(?!\d{{1,3}}(?:\s|$|[,;:)\]}}>\"']|\.(?![a-z0-9])))\S+)))", re.IGNORECASE)
 _HOST = re.compile(r"\b\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?\b")
 #: An email is an address too; chan/reads already took these out locally,
 #: but every other scrub consumer (moltbook material, bin/health) left
@@ -59,8 +59,8 @@ _EMAIL = re.compile(r"\b[\w.%+-]+@[\w.-]+\.[^\W\d_]{2,}\b")
 #: must hold "::" with hex on at least one side, so a clock time
 #: (12:34:56) or a scope separator (std::vector) never matches.
 _IPV6 = re.compile(r"\b(?:[0-9A-Fa-f]{1,4}:){7}[0-9A-Fa-f]{1,4}\b"
-                   r"|\b(?:[0-9A-Fa-f]{1,4}:)*[0-9A-Fa-f]{1,4}::(?:[0-9A-Fa-f]{1,4}:)*[0-9A-Fa-f]{0,4}(?![0-9A-Za-z])"
-                   r"|(?<![0-9A-Za-z_])::[0-9A-Fa-f]{1,4}(?::[0-9A-Fa-f]{1,4})*\b")
+                   r"|\b(?:[0-9A-Fa-f]{1,4}:){0,6}[0-9A-Fa-f]{1,4}::(?:[0-9A-Fa-f]{1,4}:){0,6}[0-9A-Fa-f]{0,4}(?![0-9A-Za-z])"
+                   r"|(?<![0-9A-Za-z_])::[0-9A-Fa-f]{1,4}(?::[0-9A-Fa-f]{1,4}){0,6}\b")
 #: An IPv6 literal that ends in a dotted quad (::ffff:192.0.2.1,
 #: 2001:db8::192.0.2.1, or six groups then the quad). It goes first and
 #: whole: left to _IPV6, the hex-looking first octet ("192") is taken as
