@@ -48,7 +48,7 @@ _BARE_URL = re.compile(
     rf"(?:{_HOSTNAME}(?::\d{{1,5}})?(?:/\S*|\?\S+)"
     rf"|(?:localhost|(?:{_LABEL}\.){{1,10}}(?!{_FILE_EXT}(?::\d{{1,5}})?#)[a-z]{{2,24}})"
     rf"(?::\d{{1,5}})?#\S*)"
-    rf"|(?:{_USERINFO}{_IPV4}(?::\d{{1,5}})?(?:[/#]\S*|\?\S+)?"
+    rf"|(?://)?(?:{_USERINFO}{_IPV4}(?::\d{{1,5}})?(?:[/#]\S*|\?\S+)?"
     rf"|{_IPV4}(?::\d{{1,5}}(?:/\S*|\?\S+)|[?#]\S+|/(?!\d{{1,3}}(?:\s|$|[,;:)\]}}>\"']|\.(?![a-z0-9])))\S+)))", re.IGNORECASE)
 _HOST = re.compile(r"\b\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?\b")
 #: An email is an address too; chan/reads already took these out locally,
