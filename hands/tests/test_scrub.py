@@ -81,6 +81,8 @@ class ScrubTest(unittest.TestCase):
         # is a URL, so the first quad takes the whole token.
         self.assertEqual(scrub("1.1.1.1/:" * 200), "[url]")
         self.assertEqual(scrub("net 10.0.0.1/24 here"), "net [host]/24 here")
+        self.assertEqual(scrub("reset 10.0.0.1/123.json?sig=short now"),
+                         "reset [url] now")
         self.assertEqual(scrub("reset 10.0.0.1/reset?sig=secret now"),
                          "reset [url] now")
 
