@@ -41,8 +41,10 @@ def rows(ledger: Path, days: list[str]) -> list[tuple[str, dict[str, Any]]]:
     out = []
     for day in days:
         try:
-            text = (ledger / f"usage-{day}.jsonl").read_text(encoding="utf-8")
-        except (OSError, UnicodeDecodeError):
+            # Lossy, like the Gateway's own reload: a torn append can end mid-codepoint,
+            # and that line is skipped below, not fatal.
+            text = (ledger / f"usage-{day}.jsonl").read_bytes().decode("utf-8", "replace")
+        except OSError:
             continue
         for line in text.splitlines():
             try:
