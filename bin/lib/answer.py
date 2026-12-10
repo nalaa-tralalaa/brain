@@ -10,9 +10,9 @@ A model sometimes writes a raw newline inside a string, which strict JSON
 refuses. Only when the strict parse fails is the text read again allowing
 that: a newline or a tab may then stand in any field but a title or subject
 (one line each). Any other control character (NUL, ESC, ...), raw or escaped,
-refuses that answer. Refused, not stripped: "ESC[31m" without its ESC is
-still not what the model meant, and bin/act asks for another draft. An answer
-that parses strictly is returned as it always was.
+refuses that answer, escaped or raw, whether or not the strict parse needed
+the lenient re-read. Refused, not stripped: "ESC[31m" without its ESC is
+still not what the model meant, and bin/act asks for another draft.
 """
 
 from __future__ import annotations
@@ -44,13 +44,19 @@ def _refuse_control(value: Any, field: str = "") -> None:
 
 def _parse(text: str) -> Any:
     try:
-        return json.JSONDecoder().raw_decode(text)[0]
-    except json.JSONDecodeError as strict:
         try:
-            value, _ = json.JSONDecoder(strict=False).raw_decode(text)
-        except json.JSONDecodeError:
-            raise strict from None
-    _refuse_control(value)
+            value = json.JSONDecoder().raw_decode(text)[0]
+        except json.JSONDecodeError as strict:
+            try:
+                value, _ = json.JSONDecoder(strict=False).raw_decode(text)
+            except json.JSONDecodeError:
+                raise strict from None
+        # Escaped controls parse strictly, so this check cannot wait for the
+        # lenient re-read: the same answer must not be refused only when a
+        # raw newline elsewhere happens to force that second parse.
+        _refuse_control(value)
+    except RecursionError:
+        raise ValueError("the answer is nested too deeply") from None
     return value
 
 
