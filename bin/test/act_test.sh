@@ -234,6 +234,12 @@ check "a raw newline in a body is not a second draft" test "$(wc -l <"$FAKE_CALL
 check "and the guard reads the body with its newline" grep -qF '"body":"one\n\ntwo"' <(grep '^guard ' "$FAKE_HANDS")
 check "and the hand gets the guard's words" grep -qF '"body":"one\n\ntwo[g]"' <(grep '^lab propose' "$FAKE_HANDS")
 rm -f "$brain/playbooks/rawnl.md"
+# An escaped control parses as strict JSON, so it must be refused there too:
+# the same answer was accepted unless a raw newline elsewhere forced the
+# lenient re-read that checks for controls (bin/lib/answer.py).
+check "an escaped ESC in a body is refused, not posted" bash -c "! printf '%s' '{\"action\": \"post\", \"text\": \"hi\\u001b[31m\"}' | python3 '$here/../lib/answer.py' >/dev/null 2>&1"
+check "an escaped newline in a title is refused" bash -c "! printf '%s' '{\"action\": \"hand\", \"title\": \"a\\nb\", \"body\": \"x\"}' | python3 '$here/../lib/answer.py' >/dev/null 2>&1"
+check "a plain answer still parses" bash -c "printf '%s' '{\"action\": \"skip\", \"reason\": \"test\"}' | python3 '$here/../lib/answer.py' >/dev/null"
 # Back to one morning post taken today, which the budget checks below expect.
 reset
 answer '{"action": "post", "anchor": "hn:1", "text": "gm tiny humans"}'
