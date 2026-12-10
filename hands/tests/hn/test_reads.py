@@ -210,3 +210,10 @@ class UserAndSearchTest(Scratch):
         self.hn.route("GET", "/api/v1/search", {"hits": [{"objectID": "²", "_tags": ["story"], "title": "x"}]})
         got = reads.search("superscript", None, 5)
         self.assertEqual([r["id"] for r in got["results"]], ["²"])
+
+    def test_a_search_hit_with_an_overlong_id_is_kept_as_text(self):
+        # An over-long decimal passes isdecimal but int() refuses it; a
+        # malformed Algolia hit must fall back to the raw id, not crash.
+        self.hn.route("GET", "/api/v1/search", {"hits": [{"objectID": "9" * 5000, "_tags": ["story"], "title": "x"}]})
+        got = reads.search("overlong", None, 5)
+        self.assertEqual([r["id"] for r in got["results"]], ["9" * 5000])
