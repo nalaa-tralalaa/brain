@@ -32,8 +32,22 @@ class AnswerControlCharacters(unittest.TestCase):
             [{"action": "hand", "title": "mine left.", "body": "one:\n\n\ttwo"}])
 
     def test_a_strict_answer_is_unchanged(self):
-        strict = r'{"action": "post", "title": "a\nb", "text": "one\n\ttwo \u001b \"q\" \\n", "n": [1, null]}'
+        strict = r'{"action": "post", "title": "a b", "text": "one\n\ttwo \"q\" \\n", "n": [1, null]}'
         self.assertEqual(self.items(strict), [json.loads(strict)])
+
+    def test_escaped_controls_in_a_strict_answer_are_refused(self):
+        for text in (
+            r'{"action": "post", "title": "a\nb", "text": "one"}',
+            r'{"action": "post", "title": "ab", "text": "one \u001b two"}',
+        ):
+            with self.subTest(text=text):
+                self.assertIn("control character", self.refused(text))
+
+    def test_an_excessively_nested_answer_is_refused_without_a_traceback(self):
+        nested = '{"action": "hand", "x": ' + "[" * 10000 + "]" * 10000 + "}"
+        error = self.refused(nested)
+        self.assertIn("nested too deeply", error)
+        self.assertNotIn("Traceback", error)
 
     def test_a_truncated_answer_is_refused_with_the_strict_error(self):
         for text in ('{"action": "hand", "body": "one\ntw', '{"action": "hand", "body": "one'):
