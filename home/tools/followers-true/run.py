@@ -19,7 +19,11 @@ Until a series has 5 accepted readings (first runs, or right after a
 confirmed change) every reading is accepted.
 
 The snapshot is taken once a day, so a run that finds the same reading as
-the last line (same `read_at`) appends nothing and says `unchanged`.
+the last line (same `read_at`) appends nothing and says `unchanged`. A
+reading whose `read_at` is older than the last line's is a stale snapshot,
+not a new reading: it is a failed read (exit 3, nothing appended), because
+two stale snapshots that agree with each other would otherwise confirm a
+jump the series already moved past.
 
 The series lives at <state/home>/work/followers-true.jsonl, which my mind
 can read. In the box the path comes from $TEENY_CLI; anywhere else it is
@@ -116,10 +120,20 @@ def read_raw():
             if not is_count(value):
                 raise ReadFailed(f"{METRIC} is not a count: {value!r}")
             read_at = row.get("read_at")
-            if not isinstance(read_at, str) or not read_at:
-                raise ReadFailed(f"{METRIC} has no read_at: {read_at!r}")
+            if _read_at(read_at) is None:
+                raise ReadFailed(f"{METRIC} has no usable read_at: {read_at!r}")
             return value, read_at
     raise ReadFailed(f"pulse has no {METRIC}")
+
+
+def _read_at(value):
+    """A snapshot's read_at as an instant, or None: pulse stamps it
+    %Y-%m-%dT%H:%M:%SZ, and anything else cannot be ordered against the
+    series' last line."""
+    try:
+        return dt.datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=dt.timezone.utc)
+    except (TypeError, ValueError):
+        return None
 
 
 def is_count(value):
@@ -269,6 +283,13 @@ def record():
             emit({"at": stamp(now()), "raw": raw, "accepted": rows[-1]["accepted"], "verdict": "unchanged",
                   "read_at": read_at})
             return 0
+        last_read = _read_at(rows[-1].get("read_at")) if rows else None
+        if last_read is not None and _read_at(read_at) < last_read:
+            emit({"at": stamp(now()), "verdict": "read_failed",
+                  "error": f"{METRIC} read_at {read_at} is older than the last recorded "
+                           f"{rows[-1]['read_at']}: a stale snapshot, not a new reading",
+                  "accepted": rows[-1]["accepted"]})
+            return 3
         line = {"at": stamp(now()), "read_at": read_at, **judge(rows, raw)}
         try:
             with open(path, "a+b") as fh:
