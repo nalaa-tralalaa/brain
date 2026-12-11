@@ -57,6 +57,23 @@ class CheckOfferTest(unittest.TestCase):
                 self.assertFalse(ok, renamed)
                 self.assertTrue(any("Price" in m for m in missing), missing)
 
+    def test_a_closed_or_widely_spaced_heading_is_the_required_section(self):
+        for variant in ("## Price ##", "## Price #", "##  Price", "##\tPrice"):
+            with tempfile.TemporaryDirectory() as tmp:
+                page, readme = self._copy_page(tmp, "## Price")
+                page.write_text(page.read_text(encoding="utf-8").replace("REMOVED", variant),
+                                encoding="utf-8")
+                ok, missing = check_offer.check_offer(page, readme)
+                self.assertTrue(ok, (variant, missing))
+        for renamed in ("## Price#", "## Price #x"):
+            with tempfile.TemporaryDirectory() as tmp:
+                page, readme = self._copy_page(tmp, "## Price")
+                page.write_text(page.read_text(encoding="utf-8").replace("REMOVED", renamed),
+                                encoding="utf-8")
+                ok, missing = check_offer.check_offer(page, readme)
+                self.assertFalse(ok, renamed)
+                self.assertTrue(any("Price" in m for m in missing), missing)
+
     def test_a_section_inside_a_code_block_is_not_the_required_section(self):
         # "## Price" inside a fenced code block is an example, not the
         # required level-2 Price section.
