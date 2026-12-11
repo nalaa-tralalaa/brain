@@ -230,7 +230,7 @@ class ThreadTest(Scratch):
         # a thread's posts get the same shaping, and a subject is read out
         # clipped like the text it heads.
         self.thread("x", 7,
-                    op(7, sub="s" * 5000, com="my fridge hums in morse code"),
+                    op(7, sub="fridge " * 700, com="my fridge hums in morse code"),
                     {"no": True, "resto": 7, "time": int(T0), "com": "a bool is not a post number"},
                     {"no": "8", "resto": 7, "time": int(T0), "com": "a string is not a post number"},
                     {"no": 10 ** 12, "resto": 7, "time": int(T0), "com": "too large to be a post number"},
