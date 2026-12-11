@@ -125,6 +125,30 @@ def rpc(cluster: str, method: str, params: list[Any]) -> Any:
     return payload.get("result")
 
 
+def _token_amount(token_amount: Any) -> tuple[int, int | None]:
+    """(raw amount, decimals) from a parsed token account's `tokenAmount`.
+
+    The amount is a u64 written as plain decimal digits and the decimals a
+    u8; anything else (a negative, underscored or fractional amount, a
+    bool, decimals off that range) is a read I cannot trust, so ValueError
+    and the caller turns it into its HandError. Without this a negative
+    amount read as a negative balance, and huge decimals sent the display
+    code off to build 10**decimals."""
+    if not isinstance(token_amount, dict):
+        raise ValueError("tokenAmount is not an object")
+    amount = token_amount["amount"]
+    if not isinstance(amount, str) or not amount.isascii() or not amount.isdigit() or len(amount) > 20:
+        raise ValueError("token amount is not a u64 in plain digits")
+    raw = int(amount)
+    if raw > 2**64 - 1:
+        raise ValueError("token amount is past a u64")
+    decimals = token_amount.get("decimals")
+    if decimals is not None and (isinstance(decimals, bool) or not isinstance(decimals, int)
+                                 or not 0 <= decimals <= 255):
+        raise ValueError("token decimals are not a u8")
+    return raw, decimals
+
+
 def token_balance(cluster: str, owner: str, mint: str) -> int:
     """The owner's balance of one mint, in atomic units, across every token
     account it holds for that mint (0 when it holds none)."""
@@ -147,9 +171,10 @@ def token_holding(cluster: str, owner: str, mint: str) -> tuple[int, int | None]
             info = account["account"]["data"]["parsed"]["info"]
             if info.get("mint") != mint:
                 continue
-            total += int(info["tokenAmount"]["amount"])
-            if decimals is None and info["tokenAmount"].get("decimals") is not None:
-                decimals = int(info["tokenAmount"]["decimals"])
+            raw, seen_decimals = _token_amount(info["tokenAmount"])
+            total += raw
+            if decimals is None:
+                decimals = seen_decimals
         except (KeyError, TypeError, ValueError, AttributeError):
             raise hand.HandError("Solana RPC sent a token account it could not read") from None
     return total, decimals
@@ -168,8 +193,8 @@ def token_accounts(cluster: str, owner: str, mint: str) -> dict[str, int]:
             info = account["account"]["data"]["parsed"]["info"]
             if info.get("mint") != mint:
                 continue
-            out[str(account["pubkey"])] = int(info["tokenAmount"]["amount"])
-        except (KeyError, TypeError, ValueError):
+            out[str(account["pubkey"])] = _token_amount(info["tokenAmount"])[0]
+        except (KeyError, TypeError, ValueError, AttributeError):
             raise hand.HandError("Solana RPC sent a token account it could not read") from None
     return out
 
