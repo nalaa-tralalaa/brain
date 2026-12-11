@@ -116,7 +116,9 @@ while IFS= read -r turn; do
   handled="$(jq -c '[.[].event_id]' <<<"$blocked")"
   actions='[]'
   paused=0
-  if items="$(jq -r '.text // ""' <<<"$turn" | python3 "$TEENY_ROOT/bin/lib/answer.py" 2>"$dir/parse.err")"; then
+  # --drop-control-items: an escaped control character refuses only its own
+  # item (marked skipped below), not the whole already-spent turn.
+  if items="$(jq -r '.text // ""' <<<"$turn" | python3 "$TEENY_ROOT/bin/lib/answer.py" --drop-control-items 2>"$dir/parse.err")"; then
     while IFS= read -r item; do
       action="$(jq -r .action <<<"$item")"
       to="$(jq -r '.to // .id // ""' <<<"$item")"
