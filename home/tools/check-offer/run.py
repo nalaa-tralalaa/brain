@@ -226,8 +226,17 @@ def _normalized_heading(line):
     of the heading text, not a closing sequence. Lines that are not
     level-2 headings are returned stripped, unchanged.
     """
-    match = re.match(r"##[ \t]+(.+?)(?:[ \t]+#+)?[ \t]*$", line.strip())
-    return "## " + match.group(1).strip() if match else line.strip()
+        text = line.strip()
+        if len(text) < 4 or not text.startswith("##") or text[2] not in " \t":
+            return text
+        heading = text[2:].lstrip(" \t")
+        if heading.endswith("#"):
+            start = len(heading)
+            while start and heading[start - 1] == "#":
+                start -= 1
+            if start and heading[start - 1] in " \t":
+                heading = heading[:start].rstrip(" \t")
+        return "## " + heading.strip()
 
 
 def check_offer(page_path, readme_path):
