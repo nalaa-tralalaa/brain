@@ -127,22 +127,22 @@ class FollowersTrueTest(unittest.TestCase):
         self.assertEqual(len(self.lines()), 5)
 
     def test_a_stale_snapshot_is_a_failed_read_not_a_confirmation(self):
-    # The snapshot source rolls back (a restored stats file): pulse
-    # answers with readings older than the last line's read_at. Judged
-    # as new readings, two stale snapshots that agree with each other
-    # confirm a drop the series already moved past (240 then 241
-    # against a median of 333), so an older read_at appends nothing.
-    self.series(333, 334, 333, 333, 335)   # read_at 2026-12-01 .. 2026-12-05
-    for value, day in ((240, 3), (241, 4)):
-        self.pulse({"status": "ok", "audience": [
-            {"metric": "x.followers", "value": value,
-             "read_at": f"2026-12-{day:02d}T00:15:00Z"}]})
-        code, out = self.run_tool("record")
-        self.assertEqual(code, 3, out)
-        self.assertEqual(out["verdict"], "read_failed")
-        self.assertEqual(out["accepted"], 335)
-    self.assertEqual(len(self.lines()), 5)
-    self.assertEqual(self.record(336)["verdict"], "accepted")
+        # The snapshot source rolls back (a restored stats file): pulse
+        # answers with readings older than the last line's read_at. Judged
+        # as new readings, two stale snapshots that agree with each other
+        # confirm a drop the series already moved past (240 then 241
+        # against a median of 333), so an older read_at appends nothing.
+        self.series(333, 334, 333, 333, 335)   # read_at 2026-12-01 .. 2026-12-05
+        for value, day in ((240, 3), (241, 4)):
+            self.pulse({"status": "ok", "audience": [
+                {"metric": "x.followers", "value": value,
+                 "read_at": f"2026-12-{day:02d}T00:15:00Z"}]})
+            code, out = self.run_tool("record")
+            self.assertEqual(code, 3, out)
+            self.assertEqual(out["verdict"], "read_failed")
+            self.assertEqual(out["accepted"], 335)
+        self.assertEqual(len(self.lines()), 5)
+        self.assertEqual(self.record(336)["verdict"], "accepted")
 
 # --- stats ------------------------------------------------------------------------
 
