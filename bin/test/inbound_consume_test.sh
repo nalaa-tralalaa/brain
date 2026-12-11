@@ -182,6 +182,15 @@ check "mail: a dry-run reply is marked drafted" grep -qF 'mail mark <a@x> --stat
 check "mail: a message the draft left out is skipped" grep -qF 'mail mark <b@x> --status skipped ' "$FAKE_HANDS"
 check "mail: hands/x is never called" bash -c "! grep -q '^x ' '$FAKE_HANDS'"
 check "mail: the record names its source" test "$(jq -r .source <<<"$out")" = mail:inbox
+# An escaped control character in one mail reply refuses only that reply:
+# the clean reply still goes, the bad one is marked skipped.
+reset
+jq -cn '{results: [{turn_id: "m2", source: "mail:inbox", key: "t-2", status: "completed",
+  text: "[{\\"action\\": \\"reply\\", \\"to\\": \\"<a@x>\\", \\"text\\": \\"bad\\u000bbody\\"}, {\\"action\\": \\"reply\\", \\"to\\": \\"<b@x>\\", \\"text\\": \\"thanks\\"}]", event_ids: ["<a@x>", "<b@x>"]}]}' >"$FAKE_RESULTS"
+out="$("$consume" --source mail:inbox 2>"$scratch/stderr")"
+check "mail: an escaped control drops only its own reply" grep -qF 'mail reply stdin={"message_id":"<b@x>","body":"thanks"}' "$FAKE_HANDS"
+check "mail: the dropped reply is marked skipped" grep -qF 'mail mark <a@x> --status skipped ' "$FAKE_HANDS"
+check "mail: the clean reply is still drafted" grep -qF 'mail mark <b@x> --status drafted ' "$FAKE_HANDS"
 check "an unknown source is an error" bash -c "! '$consume' --source telegram:dm 2>/dev/null"
 
 # TEENY_INBOX unset or mind (production): exit 0 and make no RPC at all.
