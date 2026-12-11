@@ -217,7 +217,7 @@ class DigestTest(Scratch):
                        {"source": "hn", "ref": "2", "title": "b", "score": 5}])
         heard = {i["ref"]: i for i in ledger.digest(1, 5)["heard"]["hn"]}
         self.assertEqual((heard["1"]["score"], heard["1"]["comments"]), (0, 2**63 - 1))
-        self.assertEqual(heard["2"]["score"], 5)
+        self.assertEqual(heard["2"]["score"], 5); self.assertNotIn("score", scan.brief({"title": "a", "score": float("inf")}))
 
     def test_a_sparse_rescan_does_not_erase_what_was_heard(self):
         # Heard first as about Teeny, then again under a topic only: the
