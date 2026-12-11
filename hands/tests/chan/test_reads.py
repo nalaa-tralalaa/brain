@@ -305,7 +305,7 @@ class SparksTest(Scratch):
         self.assertEqual(len(reads.sparks("lit", 20, seed="s")["sparks"]), 10)
     
     def test_a_subject_is_clipped_like_the_catalog(self):
-        self.thread("x", 7, op(7, sub="a" * 1000, com="my fridge hums"))
+        self.thread("x", 7, op(7, sub="fridge " * 700, com="my fridge hums"))
         got = reads.thread("x", 7, 20)     
-        self.assertEqual(len(got["posts"][0]["subject"]), 500)
+        self.assertEqual(len(got["posts"][0]["subject"]), 1201)
 
