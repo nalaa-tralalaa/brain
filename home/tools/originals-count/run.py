@@ -346,7 +346,12 @@ def count(head_seq: int, lines: list[dict], start: dt.date, end: dt.date) -> dic
             continue
         if newest is None or when > newest:
             newest = when
-        if not kind.startswith("x."):
+        if kind not in ("x.post", "x.quote", "x.reply", "x.thread"):
+            # Only those four kinds are posts of mine. Another x.* receipt
+            # (x.like carries the liked post's id in ref.id) is coverage
+            # like any other kind: it must not claim that id in `seen`,
+            # or liking my own post, read before the post's own receipt,
+            # would swallow the original.
             seen_seqs.add(seq)
             continue
         ref = row.get("ref") if isinstance(row.get("ref"), dict) else {}
