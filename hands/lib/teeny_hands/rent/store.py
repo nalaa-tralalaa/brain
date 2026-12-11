@@ -93,10 +93,16 @@ def row(conn: sqlite3.Connection, job_id: int) -> dict[str, Any] | None:
 
 
 def need(conn: sqlite3.Connection, job_id: Any) -> dict[str, Any]:
-    try:
-        number = int(job_id)
-    except (TypeError, ValueError):
-        raise hand.Refused("job is a rent job's number (hands/rent list)") from None
+    # int() alone would read True and 1.9 as job 1, and "1_0" as job 10:
+    # accept, review (approve pays) and message take `job` from a JSON body,
+    # so a value that is not a plain job number must refuse, not act on the
+    # first job it truncates to.
+    if isinstance(job_id, bool) or not isinstance(job_id, (int, str)) \
+            or (isinstance(job_id, str) and not (job_id.isascii() and job_id.isdigit())):
+        raise hand.Refused("job is a rent job's number (hands/rent list)")
+    if isinstance(job_id, str) and len(job_id.lstrip("0")) > 19:
+        raise hand.Refused("job is a rent job's number (hands/rent list)")
+    number = int(job_id)
     if number > 2**63 - 1:
         # Past SQLite's INTEGER range it names no job; binding it would
         # crash instead of refusing. The id is not echoed back: past
