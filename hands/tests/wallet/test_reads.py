@@ -42,6 +42,19 @@ class ReadsTest(Scratch):
         self.assertEqual(self.moved(), [])
         self.assertEqual(self.core.methods(), ["openhuman.wallet_status"])
 
+    def test_a_token_amount_that_is_not_a_u64_is_an_unreadable_read(self):
+        # A negative, underscored or fractional amount, or decimals off the
+        # u8 range, must not read as a (negative) balance or send the display
+        # code after 10**decimals: the read fails as unreadable instead.
+        for amount, decimals in (("-5", 6), ("1_000", 6), ("1.5", 6), (str(2**64), 6),
+                                 ("1000000", -1), ("1000000", 10**9), ("1000000", True)):
+            accounts = token_accounts(0, mint=TINY)
+            token_amount = accounts["value"][0]["account"]["data"]["parsed"]["info"]["tokenAmount"]
+            token_amount.update(amount=amount, decimals=decimals)
+            self.chain.answers["getTokenAccountsByOwner"] = accounts
+            with self.assertRaises(hand.HandError, msg=f"{amount!r} decimals={decimals!r}"):
+                reads.tiny()
+
     def test_tiny_is_zero_without_a_token_account(self):
         self.chain.answers["getTokenAccountsByOwner"] = {"context": {"slot": 1}, "value": []}
         out = reads.tiny()
