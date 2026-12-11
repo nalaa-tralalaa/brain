@@ -54,7 +54,9 @@ class CreateRepoTest(Scratch):
         self.assertEqual(self.gh.seen, [])
 
     def test_bad_bodies(self):
-        for body in (None, {}, {"name": "a/b"}, {"name": "x", "private": "no"}, {"name": "x", "owner": "y"}):
+        self.configure(DRY_RUN="1")
+        for body in (None, {}, {"name": "a/b"}, {"name": "x", "private": "no"}, {"name": "x", "owner": "y"},
+                     {"name": "hello\n"}, {"name": "hello.git\n"}):
             with self.assertRaises(hand.HandError, msg=body):
                 actions.create_repo(body)
 
@@ -260,7 +262,8 @@ class PushTest(Scratch):
 
     def test_refuses_secret_paths_and_names_them(self):
         self.remote("tiny-terminal/hello")
-        for rel in (".env", ".env.local", "secrets/teeny.env", "state/hands.db", "deploy/key.pem", "id_ed25519"):
+        for rel in (".env", ".env.local", "secrets/teeny.env", "state/hands.db", "deploy/key.pem", "id_ed25519",
+                    ".ENV", "SECRETS/notes.txt", "deploy/key.PEM", "ID_ED25519"):
             with self.subTest(rel=rel):
                 self.workdir(f"p{abs(hash(rel))}", {"README.md": "hi", rel: "x"})
                 error = self.refused(self.body(workdir=f"state/workbench/p{abs(hash(rel))}"), "secrets")

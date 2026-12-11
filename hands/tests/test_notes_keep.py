@@ -347,5 +347,43 @@ class SecondReviewTest(KeepCase):
             os.close(fd)
 
 
+class WrongShapedAlertTest(KeepCase):
+    """alerts.json sits in notes/.keep/, inside the mind's own home, so an
+    entry there can be any shape the mind (or a torn write) left. Only an
+    entry whole enough to act on is an alert; the rest must not stop the
+    snapshot that keeps the notes' history."""
+
+    def plant(self, entry):
+        self.keep.mkdir(parents=True, exist_ok=True)
+        (self.keep / "alerts.json").write_text(json.dumps([entry]))
+
+    def test_an_alert_whose_line_count_is_not_a_number_does_not_stop_the_snapshot(self):
+        self.plant({"file": "JOURNAL.md", "stamp": stamp(T0), "lines_before": "forty"})
+        self.journal(3)
+        out = notes_keep.snapshot()
+        self.assertEqual(out["taken"], f"notes/.keep/{stamp(T0)}")
+        self.assertEqual(notes_keep.alerts(), [])
+
+    def test_an_alert_missing_the_fields_its_inbox_note_needs_does_not_stop_the_snapshot(self):
+        self.plant({"file": "JOURNAL.md", "stamp": stamp(T0), "lines_before": 40, "notified": False})
+        self.journal(1)
+        out = notes_keep.snapshot()
+        self.assertEqual(out["taken"], f"notes/.keep/{stamp(T0)}")
+        self.assertEqual(notes_keep.alerts(), [])
+        self.assertFalse((self.notes / "inbox" / "keep-JOURNAL.md").exists())
+
+    def test_a_whole_alert_is_still_kept_and_its_note_still_written(self):
+        self.plant({"file": "JOURNAL.md", "lines_before": 40, "lines_now": 1, "vanished": False,
+                    "before_at": "2026-11-29T23:50:00Z", "seen_at": "2026-11-30T00:00:00Z",
+                    "stamp": stamp(T0 - 600), "last_full_copy": f"notes/.keep/{stamp(T0 - 600)}/JOURNAL.md",
+                    "notified": False})
+        self.journal(1)
+        notes_keep.snapshot()
+        [alert] = notes_keep.alerts()
+        self.assertEqual((alert["file"], alert["lines_before"], alert["notified"]), ("JOURNAL.md", 40, True))
+        self.assertIn(f"notes/.keep/{stamp(T0 - 600)}/JOURNAL.md",
+                      (self.notes / "inbox" / "keep-JOURNAL.md").read_text())
+
+
 if __name__ == "__main__":
     unittest.main()

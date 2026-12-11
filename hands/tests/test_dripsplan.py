@@ -108,11 +108,37 @@ class DripsplanTest(unittest.TestCase):
         self.assertEqual(got["recipient"], "O'Brien")
         self.assertEqual(got["note"], 'say "hi" # kept')
 
-    def test_a_bad_double_quoted_scalar_is_refused_not_echoed(self):
-        for note in ('"bad\\qescape"', '"unterminated'):
+    def test_a_bad_quoted_scalar_is_refused_not_echoed(self):
+        for note in ('"bad\\qescape"', '"unterminated', "'unterminated",
+                     # '' inside is one escaped apostrophe, so this never
+                     # closes: the last two quotes are an escape, not a close.
+                     "'abc''",
+                     # The close check runs for every single-quoted scalar,
+                     # not only ''-ending ones: 'a' b' closes early and then
+                     # carries trailing junk, so it is refused too.
+                     "'a' b'"):
             with self.assertRaises(config.ConfigError):
                 config.validate(config.read_text(
                     f"note: {note}\nentries: [a/b]\nweights: [100]\n"))
+
+    def test_the_close_error_says_which_case_it_hit(self):
+        # 'abc'' never closes, so the error says unterminated; 'a' b'
+        # does close, after a, so the error names the text after the
+        # close instead of sending the reader looking for a closing
+        # quote that is not missing.
+        for note, message in (("'abc''", "unterminated single-quoted scalar"),
+                              ("'a' b'", "text after closing quote in single-quoted scalar")):
+            with self.assertRaises(config.ConfigError) as ctx:
+                config.validate(config.read_text(
+                    f"note: {note}\nentries: [a/b]\nweights: [100]\n"))
+            self.assertIn(message, "; ".join(ctx.exception.issues))
+
+    def test_a_single_quoted_scalar_ending_in_an_escaped_quote_closes(self):
+        # The twin of the refusal above: 'a''' does close, after its escaped
+        # quote, and still reads as a'.
+        got = config.validate(config.read_text(
+            "note: 'a'''\nentries: [a/b]\nweights: [100]\n"))
+        self.assertEqual(got["note"], "a'")
 
     def test_a_decoded_scalar_is_not_read_a_second_time(self):
         # "\"a/b\"" is the text "a/b" with its quotes, not a slug: decoding
@@ -396,6 +422,34 @@ class DripsplanTest(unittest.TestCase):
             config.read(str(path))
         self.assertIn("not valid UTF-8", ctx.exception.issues[0])
 
+    def test_a_config_saved_with_a_utf8_bom_reads(self):
+        # An editor that saves UTF-8 with a BOM (the Windows default) puts
+        # one U+FEFF before the first key. YAML allows it there; without
+        # taking it off, the first key reads as unknown ("\ufeffentries")
+        # and a good config is refused for a name nobody wrote.
+        for name, text in (("bom.yaml", "\ufeff" + GOOD),
+                           ("bom.json", "\ufeff" + GOOD_JSON)):
+            with self.subTest(name=name):
+                path = self.write(name, text)
+                got = config.validate(config.read(path), path)
+                self.assertEqual(got["weights"], [70, 30])
+
+    def test_a_quoted_yaml_key_is_the_key_it_names(self):
+        # YAML lets a mapping key be quoted, as JSON always does: the
+        # quotes are spelling, not part of the name. Reading them as part
+        # of it refused a good config for an unknown key "\"entries\"".
+        for text in ('"entries": [a/b]\n"weights": [100]\n',
+                     "'entries': [a/b]\n'weights': [100]\n",
+                     '"entries":\n  - a/b\nweights: [100]\n'):
+            with self.subTest(text=text):
+                got = config.validate(config.read_text(text))
+                self.assertEqual(got["entries"], ["a/b"])
+                self.assertEqual(got["weights"], [100])
+        # A quoted spelling of a key already given is still a duplicate.
+        with self.assertRaises(config.ConfigError) as ctx:
+            config.read_text('entries: [a/b]\n"entries": [c/d]\nweights: [100]\n')
+        self.assertIn("line 2: 'entries' given twice", ctx.exception.issues[0])
+
     def test_a_duplicate_json_key_is_refused(self):
         # json.loads keeps the last value silently; a config must not.
         path = self.write("dupe.json",
@@ -479,6 +533,39 @@ class DripsplanTest(unittest.TestCase):
         self.assertEqual(plan.returncode, 0)
         self.assertIn("refusal-ledger", plan.stdout)
         self.assertIn("csvstat", plan.stdout)
+
+    def test_deeply_nested_json_or_yaml_is_a_config_error_not_a_crash(self):
+        with self.assertRaises(config.ConfigError) as json_ctx:
+            config.read_text("[" * 20000 + "]" * 20000, "deep.json")
+        self.assertIn("nested too deeply", json_ctx.exception.issues[0])
+
+        with self.assertRaises(config.ConfigError) as yaml_ctx:
+            config.read_text("weights: " + "[" * 2000 + "]" * 2000, "deep.yaml")
+        self.assertIn("nested too deeply", yaml_ctx.exception.issues[0])
+
+    def test_non_ascii_and_oversized_yaml_integers_are_refused_cleanly(self):
+        with self.assertRaises(config.ConfigError):
+            config.validate(config.read_text("entries: [a/b]\nweights: [١٠٠]\n"))
+
+        with self.assertRaises(config.ConfigError) as ctx:
+            config.read_text(f"entries: [a/b]\nweights: [{'9' * 5000}]\n")
+        self.assertIn("too large", ctx.exception.issues[0])
+
+    def test_emit_reads_config_once_without_rereading_from_disk(self):
+        # Calling plan(path) after validate(read(path)) re-read the file outside
+        # the ConfigError handler, breaking non-seekable streams (/dev/stdin) and
+        # risking emitting different data than what was validated.
+        got = subprocess.run(
+            [sys.executable, "-I", str(DRIPSPLAN), "emit", "/dev/stdin"],
+            input=GOOD,
+            capture_output=True,
+            text=True,
+            cwd=str(HANDS.parent),
+            env={**os.environ, "PYTHONPATH": str(HANDS / "lib")},
+        )
+        self.assertEqual(got.returncode, 0, got.stderr)
+        doc = json.loads(got.stdout.splitlines()[-1])
+        self.assertEqual(doc["steps"][1]["recipients"][0]["to"], "tiny-terminal/refusal-ledger")
 
 
 if __name__ == "__main__":

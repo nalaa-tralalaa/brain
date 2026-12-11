@@ -233,6 +233,17 @@ class GatherTest(Fixture):
         self.assertEqual(sum(x.count for x in q if x.key.startswith(("guard", "tasks", "asks", "moltbook"))), 0)
         self.assertFalse((self.root / "state" / "hands.db").exists())
 
+    def test_a_ledger_that_is_not_a_database_is_a_clean_error_in_main(self):
+        self.conn.close()
+        (self.root / "state" / "hands.db").write_bytes(b"not a database, just text padding padding")
+        for extra in ("-wal", "-shm"):
+            (self.root / "state" / f"hands.db{extra}").unlink(missing_ok=True)
+        code, out = self.run_main("--print", "--offline")
+        self.assertEqual(code, 1, out)
+        got = json.loads(out)
+        self.assertIsNone(got["sent"])
+        self.assertIn("the ledger could not be read", got["error"])
+
     def test_it_never_writes_to_hands_db(self):
         before = self.conn.execute("SELECT count(*) FROM sqlite_master").fetchone()[0]
         digest.gather(T0, None, "tiny-terminal/brain")

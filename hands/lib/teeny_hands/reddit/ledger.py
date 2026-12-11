@@ -17,6 +17,7 @@ raises past the desk. `sync` closes rows whose task ended without a settle
 
 from __future__ import annotations
 
+import math
 import sqlite3
 from typing import Any, Mapping
 
@@ -52,11 +53,26 @@ def sync(conn: sqlite3.Connection) -> int:
 def _int(value: Any) -> int | None:
     if isinstance(value, bool):
         return None
+    if isinstance(value, float) and not math.isfinite(value):
+        # int(inf) and int(nan) raise; a non-finite karma is left out like
+        # every other malformed field here.
+        return None
     if isinstance(value, (int, float)):
-        return int(value)
-    if isinstance(value, str) and value.strip().lstrip("-").isdigit():
-        return int(value.strip())
-    return None
+        cleaned = int(value)
+    elif isinstance(value, str) and value.strip().lstrip("-").isdigit():
+        # lstrip("-") also accepts "--1", which int() rejects; a malformed
+        # karma is left out, never a crash that rolls back the settle.
+        try:
+            cleaned = int(value.strip())
+        except ValueError:
+            return None
+    else:
+        return None
+    # sqlite binds a signed 64-bit INTEGER: a karma past that (10**400,
+    # 1e300, a long numeric string) raised OverflowError at the INSERT
+    # inside the settle transaction, rolling back the rows, the seen
+    # items and the usable karma beside it. Left out like the rest.
+    return cleaned if -(2**63) <= cleaned <= 2**63 - 1 else None
 
 
 def _items(conn: sqlite3.Connection, task_id: int, items: Any) -> int:
@@ -85,9 +101,31 @@ def _items(conn: sqlite3.Connection, task_id: int, items: Any) -> int:
     return kept
 
 
+def _age(value: Any) -> float | None:
+    """An account age in days, or None when it is not a usable number: a
+    huge int overflows float(), an infinite float is no age at all, and
+    no account is older than Reddit itself (rules.max_age_days), so a
+    finite 1e300 is left out too instead of passing the posting ramp at
+    once. All are left out, like every other malformed field here."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    try:
+        age = float(value)
+    except (OverflowError, ValueError):
+        return None
+    return age if 0 <= age <= rules.max_age_days() and math.isfinite(age) else None
+
+
 def _account(conn: sqlite3.Connection, report: Mapping[str, Any], found: Json | None) -> bool:
     karma = report.get("karma")
-    if not isinstance(karma, Mapping) and report.get("age_days") is None:
+    karma = karma if isinstance(karma, Mapping) else {}
+    post, comment = _int(karma.get("post")), _int(karma.get("comment"))
+    # The gate checks the cleaned fields, not the raw ones: a report with
+    # no usable karma and no usable age (a malformed age, an empty karma
+    # object, karma that is not a number) is a true no-op, not an upsert
+    # that inserts an all-NULL row or moves checked_at.
+    age = _age(report.get("age_days"))
+    if post is None and comment is None and age is None:
         return False
     handle = report.get("handle") if isinstance(report.get("handle"), str) else None
     try:
@@ -96,15 +134,25 @@ def _account(conn: sqlite3.Connection, report: Mapping[str, Any], found: Json | 
         handle = (found or {}).get("handle")
     if not handle:
         return False
-    karma = karma if isinstance(karma, Mapping) else {}
-    age = report.get("age_days")
-    age = float(age) if isinstance(age, (int, float)) and not isinstance(age, bool) and age >= 0 else None
+    now = hand.now()
     conn.execute(
-        "INSERT INTO reddit_account (handle, karma_post, karma_comment, age_days, checked_at) VALUES (?, ?, ?, ?, ?)"
+        "INSERT INTO reddit_account (handle, karma_post, karma_comment, age_days, checked_at, age_checked_at)"
+        " VALUES (?, ?, ?, ?, ?, ?)"
         " ON CONFLICT(handle) DO UPDATE SET karma_post = coalesce(excluded.karma_post, reddit_account.karma_post),"
         " karma_comment = coalesce(excluded.karma_comment, reddit_account.karma_comment),"
-        " age_days = coalesce(excluded.age_days, reddit_account.age_days), checked_at = excluded.checked_at",
-        (handle, _int(karma.get("post")), _int(karma.get("comment")), age, hand.now()),
+        " age_days = coalesce(excluded.age_days, reddit_account.age_days),"
+        # checked_at moves on every report that lands: the readers pick
+        # their row by it, so a karma-only report must make its row the
+        # newest (a case-variant handle may hold a newer stale row). The
+        # age keeps its own timestamp: age_checked_at only moves when the
+        # report brings an age, so rules.account() extrapolates age_days
+        # from when it was read. The coalesce covers a row predating the
+        # column, keeping the extrapolation the old code already gave.
+        " checked_at = excluded.checked_at,"
+        " age_checked_at = CASE WHEN excluded.age_days IS NULL"
+        " THEN coalesce(reddit_account.age_checked_at, reddit_account.checked_at)"
+        " ELSE excluded.age_checked_at END",
+        (handle, post, comment, age, now, now if age is not None else None),
     )
     return True
 

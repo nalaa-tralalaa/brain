@@ -25,7 +25,7 @@ export interface Receipt {
 const X_ID = /^\d{1,25}$/
 const SAFE_ID = /^[A-Za-z0-9_-]{1,64}$/
 const MOLTBOOK_NAME = /^[a-z0-9_-]{1,40}$/
-const REPO = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9._-]{1,100}$/
+const REPO = /^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}\/(?!\.{1,2}$)(?!.*\.git$)[A-Za-z0-9._-]{1,100}$/
 const SHA = /^[0-9a-f]{7,40}$/
 const SOLANA_SIG = /^[1-9A-HJ-NP-Za-km-z]{64,90}$/
 /** Solscan's query for each cluster a payment receipt may name. */
@@ -80,7 +80,7 @@ export function receiptUrl(kind: string, ref: Record<string, unknown>): string |
       // The wallet hand records `mainnet` (Solana calls it `mainnet-beta`) or
       // `devnet`; Solscan wants no cluster for mainnet. Any other is no link.
       const sig = s('signature', SOLANA_SIG)
-      const cluster = SOLSCAN_CLUSTER.get(String(ref.cluster))
+      const cluster = typeof ref.cluster === 'string' ? SOLSCAN_CLUSTER.get(ref.cluster) : undefined
       return sig && cluster !== undefined ? `https://solscan.io/tx/${sig}${cluster}` : undefined
     }
     case 'github.push':
@@ -119,20 +119,30 @@ export function parseReceipts(text: string): Receipt[] {
     if (!entry || typeof entry !== 'object') continue
     const { seq, at, kind, ref } = entry as Record<string, unknown>
     if (typeof seq !== 'number' || !Number.isSafeInteger(seq) || seq <= 0 || typeof at !== 'string' || Number.isNaN(Date.parse(at)) || typeof kind !== 'string' || !/^[a-z.-]{1,40}$/.test(kind)) continue
-    const url = ref && typeof ref === 'object' ? receiptUrl(kind, ref as Record<string, unknown>) : undefined
+    const url = ref && typeof ref === 'object' && !Array.isArray(ref) ? receiptUrl(kind, ref as Record<string, unknown>) : undefined
     out.push({ seq, at, kind, url })
   }
   return out.reverse()
 }
 
-const DAY_FILE = /^(\d{4})\/(\d{2})\/(\d{4})-(\d{2})-\d{2}\.jsonl$/
+const DAY_FILE = /^(\d{4})\/(\d{2})\/(\d{4})-(\d{2})-(\d{2})\.jsonl$/
 
 /** The day files from a listing of receipts/, as repository paths, newest first. */
 export function receiptFiles(tree: string[]): string[] {
+  const today = new Date().toISOString().slice(0, 10)
   return tree
     .filter((path) => {
       const match = DAY_FILE.exec(path)
-      return Boolean(match && match[1] === match[3] && match[2] === match[4])
+      if (!match || match[1] !== match[3] || match[2] !== match[4]) return false
+      // A path shaped like a day file is not one unless the day exists:
+      // 2026/13/2026-13-01.jsonl would otherwise sort newest, take a slot
+      // in the newest-days window, and read as the gap that stops the tally.
+      // Nor is a future one: a day file is named for the UTC day it was
+      // published, so tomorrow's cannot exist yet — it would sort newest
+      // the same way and push a real day out of the window.
+      const date = `${match[3]}-${match[4]}-${match[5]}`
+      const parsed = new Date(`${date}T00:00:00Z`)
+      return date <= today && !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === date
     })
     .sort()
     .reverse()
@@ -152,7 +162,18 @@ export interface Assembled {
 
 /** The chain head plus the text of the newest day files (newest first), as the site shows them. */
 export function assemble(head: number, files: string[], latest: number): Assembled {
-  const receipts = files.flatMap((text) => parseReceipts(text))
+  // One receipt per seq, newest first: a seq read twice (a day file listed
+  // twice, a line repeated) is one receipt, and the order the files arrived
+  // in is not the chain's order.
+  const seen = new Set<number>()
+  const receipts = files
+    .flatMap((text) => parseReceipts(text))
+    .filter((receipt) => {
+      if (seen.has(receipt.seq)) return false
+      seen.add(receipt.seq)
+      return true
+    })
+    .sort((a, b) => b.seq - a.seq)
   if (!receipts.length) return { head, latest: [], tally: [] }
   const counts = new Map<string, number>()
   for (const r of receipts) counts.set(r.kind, (counts.get(r.kind) ?? 0) + 1)
@@ -160,11 +181,15 @@ export function assemble(head: number, files: string[], latest: number): Assembl
     .map(([kind, count]) => ({ kind, count }))
     .sort((a, b) => b.count - a.count || a.kind.localeCompare(b.kind))
   const oldest = receipts[receipts.length - 1]
+  const effectiveHead = Math.max(head, receipts[0].seq)
   return {
-    head: Math.max(head, receipts[0].seq),
+    head: effectiveHead,
     latest: receipts.slice(0, latest),
     tally,
-    window: { from: oldest.at, count: receipts.length, complete: oldest.seq === 1 },
+    // Complete only when every seq from 1 to the head was read: reaching
+    // seq 1 past a gap (a day file missing from the listing) is not all
+    // of them, however old the oldest receipt read is.
+    window: { from: oldest.at, count: receipts.length, complete: oldest.seq === 1 && receipts.length === effectiveHead },
   }
 }
 
@@ -196,15 +221,21 @@ export async function loadReceipts(options: { latest?: number; days?: number } =
   }
   if (!head) return { source: 'live', url, head, latest: [], tally: [] }
   const listing = await listTree(DIARY_REPO, 'receipts', REVALIDATE)
-  const paths = listing.status === 'ok' ? receiptFiles(listing.paths).slice(0, options.days ?? 14) : []
+  // A listing that cannot be read is unavailable, never an empty live chain:
+  // the head above already says receipts exist, so showing zero of them as
+  // live would present a chain I could not read as one I did. A missing
+  // listing is the same contradiction: a 404 on the directory is not an
+  // empty chain either.
+  if (listing.status !== 'ok') return unavailable
+  const paths = receiptFiles(listing.paths).slice(0, options.days ?? 14)
   const texts = await Promise.all(paths.map(async (path) => {
     const read = await readRaw(DIARY_REPO, path, REVALIDATE)
-    return read.status === 'ok' ? read.text : ''
+    return read.status === 'ok' ? read.text : null
   }))
   // A file in the middle that failed to read would make the tally lie about
   // its window, so the tally stops at the first gap.
-  const gap = texts.indexOf('')
-  const read = gap === -1 ? texts : texts.slice(0, gap)
+  const gap = texts.indexOf(null)
+  const read = (gap === -1 ? texts : texts.slice(0, gap)).filter((text): text is string => text !== null)
   return { source: 'live', url, ...assemble(head, read, options.latest ?? 5) }
 }
 
@@ -234,13 +265,14 @@ const KINDS: Record<string, { did: string; one: string; many: string }> = {
 
 /** What one receipt of this kind says Teeny did. */
 export function receiptLabel(kind: string): string {
-  return KINDS[kind]?.did ?? kind
+  return Object.hasOwn(KINDS, kind) ? KINDS[kind].did : kind
 }
 
 /** A count of receipts of one kind, in words: "7 replies on x". */
 export function receiptCount(kind: string, count: number): string {
+  if (!Object.hasOwn(KINDS, kind)) return `${count} × ${kind}`
   const words = KINDS[kind]
-  return words ? `${count} ${count === 1 ? words.one : words.many}` : `${count} × ${kind}`
+  return `${count} ${count === 1 ? words.one : words.many}`
 }
 
 /** A receipt's time as the site prints it: "2026-11-11 20:13 UTC". */

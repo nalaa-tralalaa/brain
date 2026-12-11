@@ -617,6 +617,11 @@ def done(body: Any) -> Json:
     task_id = body["task_id"]
     if isinstance(task_id, bool) or not isinstance(task_id, int):
         raise hand.HandError('"task_id" must be the number tasks_next gave')
+    if task_id > 2**63 - 1:
+        # Past SQLite's INTEGER range it names no task; binding it would
+        # crash instead of refusing. The id is not echoed back: past
+        # Python's int-to-string digit limit, formatting it would too.
+        raise hand.Refused("unknown task")
     outcome = body["outcome"]
     if outcome not in OUTCOMES:
         raise hand.HandError(f'"outcome" must be one of {", ".join(OUTCOMES)}')
@@ -701,6 +706,9 @@ def resolve(task_id: int, note: str, failed: bool = False) -> Json:
     whoever queued it, once."""
     if isinstance(task_id, bool) or not isinstance(task_id, int) or task_id < 1:
         raise hand.HandError("the task id is a number")
+    if task_id > 2**63 - 1:
+        # As in done: past SQLite's INTEGER range it names no task.
+        raise hand.Refused("unknown task")
     note = " ".join(str(note or "").split())
     if not note:
         raise hand.HandError("--note says what the person did, in a sentence")

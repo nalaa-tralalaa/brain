@@ -205,6 +205,21 @@ class TriedBeforeTest(Tmp):
         got = cycle_gather.tried_before(self.state, "2026-11-30")
         self.assertEqual(got["cycle_issues"][0]["verdict"], "ungraded")
 
+    def test_a_filed_json_nested_too_deeply_is_skipped_not_a_crash(self):
+        deep = "[" * 20000 + "]" * 20000
+        self.day("2026-11-29", filed_json={"issues": [{"number": 690, "title": "Cap mention age"}]})
+        self.day("2026-11-30", filed_json=deep)
+        got = cycle_gather.tried_before(self.state, "2026-12-01")
+        by = {i["issue"]: i for i in got["cycle_issues"]}
+        self.assertEqual(sorted(by), [690])
+
+    def test_a_scorecard_nested_too_deeply_is_skipped_not_a_crash(self):
+        deep = "[" * 20000 + "]" * 20000
+        self.day("2026-11-29", filed_json={"issues": [{"number": 690, "title": "Cap mention age"}]},
+                 plan_json=deep)
+        got = cycle_gather.tried_before(self.state, "2026-11-30")
+        self.assertEqual(got["cycle_issues"][0]["verdict"], "ungraded")
+
     def test_evolve_changes_that_failed_and_only_those(self):
         archive = self.state / "evolve" / "archive.jsonl"
         archive.parent.mkdir(parents=True)
@@ -297,6 +312,20 @@ class CompactTest(Tmp):
         github = text.split("## github\n")[1].split("\n## ")[0]
         self.assertIn('"checks":{"SUCCESS":9}', github)
         self.assertNotIn("detailsUrl", github)
+
+    def test_a_section_nested_too_deeply_is_unreadable_not_a_crash(self):
+        f = self.facts()
+        (f / "notes.json").write_text("[" * 20000 + "]" * 20000)
+        text = cycle_gather.compact(f, 20000)
+        self.assertIn('## notes\n"(unreadable: RecursionError)"', text)
+        self.assertIn('## cron\n{"jobs":3}', text)
+
+    def test_an_index_nested_too_deeply_is_no_index_not_a_crash(self):
+        f = self.facts()
+        (f / "index.json").write_text("[" * 20000 + "]" * 20000)
+        text = cycle_gather.compact(f, 20000)
+        self.assertIn('## cron\n{"jobs":3}', text)
+        self.assertNotIn("Sections that failed to load", text)
 
 
 class FakeAsk:
@@ -527,6 +556,43 @@ class StagesTest(Tmp):
     def audit(self, runner, reply="# Audit 2026-12-03\n" + "x" * 600):
         cycle.stage_audit(self.day, "2026-12-03", {"claude": self.claude(reply), "runner": runner})
         return self.seen[-1]
+
+    def test_a_note_before_the_reports_heading_does_not_throw_the_report_away(self):
+        # 2026-12-07: twice, a whole report came back after one sentence of
+        # what the audit could not check, and was refused as "too short".
+        note = "I've read the snapshots. Bash was denied, so I couldn't run the sqlite queries."
+        body = "## What happened\n\n" + "- a line\n" * 80 + "\n## Scorecard\n\n- #900: too-early\n"
+        self.audit("claude", reply=f"{note}\n\n# Audit 2026-12-03\n\n{body}")
+        written = (self.day / "audit.md").read_text()
+        self.assertTrue(written.startswith("# Audit 2026-12-03\n\n> I've read the snapshots."))
+        self.assertIn(body.strip(), written)
+        self.assertIn("## Scorecard", written)
+
+    def test_a_report_that_starts_with_its_heading_is_written_as_it_came(self):
+        reply = "# Audit 2026-12-03\n" + "x" * 600
+        self.audit("claude", reply=reply)
+        self.assertEqual((self.day / "audit.md").read_text(), reply + "\n")
+
+    def test_an_answer_with_no_heading_says_so(self):
+        with self.assertRaisesRegex(RuntimeError, "no heading in its 700-character answer"):
+            self.audit("claude", reply="x" * 700)
+        self.assertFalse((self.day / "audit.md").exists())
+
+    def test_a_short_report_says_how_short(self):
+        with self.assertRaisesRegex(RuntimeError, r"too short \(\d+ characters\)"):
+            self.audit("claude", reply="# Audit 2026-12-03\nnothing")
+
+    def test_a_long_note_does_not_carry_a_stub_report_past_the_floor(self):
+        # Review of #1019: the floor measures the report from its heading on, never the note.
+        with self.assertRaisesRegex(RuntimeError, r"too short \(12 characters\)"):
+            self.audit("claude", reply="n" * 600 + "\n\n# Audit\nword")
+        self.assertFalse((self.day / "audit.md").exists())
+
+    def test_a_failed_turn_says_why(self):
+        def run(prompt, **kw):
+            return {"text": "", "ok": False, "error": "timeout"}
+        with self.assertRaisesRegex(RuntimeError, "no report: timeout"):
+            cycle.stage_audit(self.day, "2026-12-03", {"claude": run, "runner": "claude"})
 
     def test_the_core_audit_has_no_tools_and_its_facts_in_the_message(self):
         seen = self.audit("core")

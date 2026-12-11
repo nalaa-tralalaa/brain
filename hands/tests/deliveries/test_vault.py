@@ -250,3 +250,16 @@ class PurgeTest(VaultTest):
         self.at(T0 + (vault.DEFAULT_KEEP_DAYS + 1) * DAY)
         self.assertEqual(vault.purge()["purged"], 1)
         self.assertFalse(vault.listing()["deliveries"][0]["address_on_file"])
+
+
+class TooBigIdTest(VaultTest):
+    def test_an_id_too_big_for_the_ledger_is_refused_not_a_crash(self):
+        # SQLite INTEGER is signed 64-bit; an id past it names no delivery, so
+        # link and cancel refuse it instead of dying on the binding (or,
+        # past the int-to-string digit limit, on formatting it back).
+        for bad in (2**63, 10**30, 10**4300):
+            with self.subTest(bits=bad.bit_length()):
+                with self.assertRaises(hand.Refused):
+                    vault.link({"delivery": bad, "job": self.job()})
+                with self.assertRaises(hand.Refused):
+                    vault.cancel({"delivery": bad})

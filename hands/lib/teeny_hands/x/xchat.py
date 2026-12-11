@@ -71,6 +71,16 @@ def _sdk() -> Any:
     return chat_xdk
 
 
+def _sequence_order(value: str) -> int:
+    """A message's place in its conversation. An id that is not a plain decimal number — a superscript isdigit() accepts but int() refuses, or a decimal string too long for int() to convert — sorts as unsequenced instead of crashing the decrypt."""
+    if not value.isdecimal():
+        return 0
+    try:
+        return int(value)
+    except ValueError:
+        return 0
+
+
 class Session:
     """One decrypting and encrypting session as the account.
 
@@ -143,7 +153,7 @@ class Session:
                 "text": text,
                 "encoded": item.get("original_b64"),
             })
-        out.sort(key=lambda m: int(m["sequence_id"]) if m["sequence_id"].isdigit() else 0)
+        out.sort(key=lambda m: _sequence_order(m["sequence_id"]))
         return out
 
     def reply(self, conversation_id: str, text: str, reply_to: str | None, key_events: Sequence[str]) -> Json:

@@ -208,6 +208,20 @@ class DigestTest(Scratch):
         self.assertEqual(conn.execute("SELECT COUNT(*) FROM listen_heard").fetchone()[0], 0)
 
 
+    def test_a_sparse_rescan_does_not_erase_what_was_heard(self):
+        # Heard first as about Teeny, then again under a topic only: the
+        # second, sparser item must not drop about_me/by/summary from the
+        # ledger (score already only goes up).
+        ledger.record([{"source": "hn", "ref": "70", "title": "teenydroid", "score": 30,
+                        "by": "ana", "kind": "comment", "about_me": True, "summary": "openhuman is neat"}])
+        ledger.record([{"source": "hn", "ref": "70", "title": "teenydroid", "score": 35, "topic": "AI agents"}])
+        got = ledger.digest(1, 5)
+        self.assertEqual([i["ref"] for i in got["about_me"]], ["70"])
+        self.assertEqual(got["about_me"][0]["by"], "ana")
+        self.assertEqual(got["about_me"][0]["summary"], "openhuman is neat")
+        self.assertEqual(got["about_me"][0]["topic"], "AI agents")
+
+
 class CliTest(Scratch):
     def run_hand(self, *argv):
         done = subprocess.run([sys.executable, "-I", "-B", str(LISTEN), *argv], input="", capture_output=True,

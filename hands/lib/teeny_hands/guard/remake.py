@@ -67,7 +67,7 @@ from .holds import iso
 from .judge import JUDGE_BUDGET, JUDGE_TIMEOUT, _answer, ask, fenced
 from .screen import _ZERO_WIDTH
 from .skit import (ENDORSE_SHOT, ENDORSE_WORDS, HARM, HARM_TEENY, ISSUE, LINKS, LOGO, MAX_NAME, MAX_WORDS, MONEY_WORDS,
-                   NOT_A_FIGURE, REAL_CLAIM, _SPOKEN, _found, _line, named_in, story_text)
+                   NOT_A_FIGURE, REAL_CLAIM, TICKER, _SPOKEN, _found, _line, named_in, story_text)
 
 __all__ = ["ENDORSE_SHOT", "ENDORSE_WORDS", "HARM", "ISSUE", "LINKS", "LOGO", "NOT_A_FIGURE", "REAL_CLAIM",
            "check", "screen", "shape"]
@@ -114,7 +114,7 @@ TEXT = re.compile(r"[\"“”]|\b(signs?|banners?|captions?|placards?|text|words
                   r"written|writing|labels?|hashtags?|subtitles?|printed|print|says|saying|emblazoned|spell\w*|"
                   r"stickers?|slogans?|t-?shirts? (that|with)|type|typed|font)\b", re.I)
 #: (g) A coin, a token or a ticker near Teeny.
-MONEY_SHOT = re.compile(r"(\$[a-z]{2,10}\b|\b(" + MONEY_WORDS + r"|tickers?|stock|tiny|cash|money|dollars?|"
+MONEY_SHOT = re.compile(r"(" + TICKER + r"|\b(" + MONEY_WORDS + r"|tickers?|stock|tiny|cash|money|dollars?|"
                         r"bills?|banknotes?|notes of|bucks|cents?|wads?|bags? of gold|gold bars?)\b)", re.I)
 #: (f, I-3) A personal name: two or more capitalised words in a row.
 NAME = re.compile(r"\b[A-Z][a-z]+(?:[ -][A-Z][a-z]+)+\b")

@@ -8,12 +8,25 @@ from __future__ import annotations
 import json
 import math
 import sqlite3
+import urllib.parse
 import urllib.request
 from typing import Any
 
 from .. import hand
 
+_LOCAL = ("127.0.0.1", "localhost", "::1")
+_MAX_SQLITE_INT = 2**63 - 1
+
 Row = tuple
+
+
+def _validate_coin_days(coin: object, days: object) -> tuple[str, int]:
+    if not isinstance(coin, str) or not coin or not all(ch.isascii() and (ch.isalnum() or ch in "-_") for ch in coin):
+        raise hand.HandError("chart: bad coin")
+    if not isinstance(days, int) or isinstance(days, bool) or days <= 0 or days > _MAX_SQLITE_INT:
+        raise hand.HandError("chart: bad days")
+    return coin, days
+
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS chart_candles (
@@ -30,8 +43,33 @@ CREATE TABLE IF NOT EXISTS chart_candles (
 """
 
 
+def _validate_url(url: str, *, label: str, allow_local_http: bool = True) -> urllib.parse.SplitResult:
+    try:
+        parts = urllib.parse.urlsplit(url)
+        _ = parts.port
+    except ValueError:
+        raise hand.HandError(f"chart: {label} must be https") from None
+    host = (parts.hostname or "").lower()
+    is_local_http = allow_local_http and parts.scheme == "http" and host in _LOCAL
+    if not host or (parts.scheme != "https" and not is_local_http):
+        raise hand.HandError(f"chart: {label} must be https")
+    return parts
+
+
+class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def __init__(self, *, allow_local_http: bool) -> None:
+        super().__init__()
+        self._allow_local_http = allow_local_http
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # type: ignore[override]
+        _validate_url(newurl, label="redirect target", allow_local_http=self._allow_local_http)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
 def _api_base() -> str:
-    return hand.setting("CHART_API_BASE") or "https://api.coingecko.com/api/v3"
+    value = (hand.setting("CHART_API_BASE") or "https://api.coingecko.com/api/v3").strip()
+    _validate_url(value, label="CHART_API_BASE", allow_local_http=True)
+    return value.rstrip("/")
 
 
 def open_db() -> sqlite3.Connection:
@@ -46,11 +84,18 @@ def fetch(coin: str, days: int) -> dict[str, Any]:
     non-positive timestamp, or has a negative price) raises
     HandError and stores nothing.
     """
-    url = f"{_api_base()}/coins/{coin}/ohlc?vs_currency=usd&days={int(days)}"
+    coin, days = _validate_coin_days(coin, days)
+    base = _api_base()
+    base_parts = urllib.parse.urlsplit(base)
+    allow_local_http = base_parts.scheme == "http" and (base_parts.hostname or "").lower() in _LOCAL
+    url = f"{base}/coins/{coin}/ohlc?vs_currency=usd&days={days}"
     request = urllib.request.Request(url, headers={"accept": "application/json"})
+    opener = urllib.request.build_opener(_SafeRedirectHandler(allow_local_http=allow_local_http))
     try:
-        with urllib.request.urlopen(request, timeout=30) as response:
+        with opener.open(request, timeout=30) as response:
             payload = json.loads(response.read() or b"[]")
+    except hand.HandError:
+        raise
     except Exception as exc:
         raise hand.HandError(f"chart: fetch failed: {type(exc).__name__}: {exc}") from exc
     if not isinstance(payload, list):
@@ -66,26 +111,33 @@ def fetch(coin: str, days: int) -> dict[str, Any]:
             or not all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in row)
         ):
             raise hand.HandError("chart: bad candle row from the endpoint")
+        raw_ts = row[0]
+        if isinstance(raw_ts, int):
+            ts_int = raw_ts
+        else:
+            if not math.isfinite(raw_ts):
+                raise hand.HandError("chart: non-finite candle from the endpoint")
+            if not raw_ts.is_integer():
+                raise hand.HandError("chart: fractional candle timestamp from the endpoint")
+            ts_int = int(raw_ts)
         try:
-            ts, open_, high, low, close = (float(v) for v in row)
+            open_, high, low, close = (float(v) for v in row[1:])
         except OverflowError as exc:
             raise hand.HandError("chart: a number too large to read from the endpoint") from exc
-        if not all(math.isfinite(v) for v in (ts, open_, high, low, close)):
+        if not all(math.isfinite(v) for v in (open_, high, low, close)):
             raise hand.HandError("chart: non-finite candle from the endpoint")
-        if ts <= 0:
+        if ts_int <= 0:
             raise hand.HandError("chart: non-positive candle timestamp from the endpoint")
-        if not ts.is_integer():
-            raise hand.HandError("chart: fractional candle timestamp from the endpoint")
-        if ts > 2**63 - 1:
+        if ts_int > _MAX_SQLITE_INT:
             raise hand.HandError("chart: candle timestamp too large to store from the endpoint")
         if min(open_, high, low, close) < 0:
             raise hand.HandError("chart: negative candle price from the endpoint")
         if not (low <= high and low <= min(open_, close) <= max(open_, close) <= high):
             raise hand.HandError("chart: bad OHLC range from the endpoint")
-        if int(ts) in seen_ts:
+        if ts_int in seen_ts:
             raise hand.HandError("chart: duplicate candle timestamp from the endpoint")
-        seen_ts.add(int(ts))
-        rows.append((int(ts), open_, high, low, close))
+        seen_ts.add(ts_int)
+        rows.append((ts_int, open_, high, low, close))
     with hand.db() as conn:
         conn.executescript(SCHEMA)
         with hand.transaction(conn):
@@ -100,6 +152,7 @@ def fetch(coin: str, days: int) -> dict[str, Any]:
 
 def rows(coin: str, days: int) -> list[tuple]:
     """The stored candles for `coin` over `days`, oldest first."""
+    coin, days = _validate_coin_days(coin, days)
     with hand.db() as conn:
         conn.executescript(SCHEMA)
         return [

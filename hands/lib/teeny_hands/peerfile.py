@@ -18,7 +18,7 @@ def names(relative: str, parse: Callable[[str], str]) -> tuple[list[str], list[s
     line into a name or raises `hand.HandError`. No file is no peers."""
     path = hand.root() / relative
     try:
-        lines = path.read_text().splitlines()
+        lines = path.read_bytes().decode(errors="replace").splitlines()
     except FileNotFoundError:
         return [], []
     kept: list[str] = []

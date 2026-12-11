@@ -95,6 +95,11 @@ class JudgeTest(support.WithCore):
             {"response": json.dumps({"verdict": "maybe"})},
             {"response": json.dumps({"verdict": "Clean"})},
             {"response": json.dumps({"verdict": "clean", "category": "spam"})},
+            # A clean verdict names no prohibited line (ANSWER_SHAPE: `none`
+            # when the text is clean); a judge that still names one
+            # contradicts itself, so the answer is unreadable, not clean.
+            {"response": json.dumps({"verdict": "clean", "category": "sexual"})},
+            {"response": json.dumps({"verdict": "clean", "category": "hate"})},
             {"response": json.dumps({"verdict": "clean", "reason": 5})},
             {"response": "I cannot help with that."},
             {"response": "[1, 2]"},
@@ -143,6 +148,30 @@ class JudgeTest(support.WithCore):
             judge("gm", "outbound"), JudgeVerdict("prohibited", "unknown", "the judge answered in an unreadable shape")
         )
         self.assertEqual(len(core.calls), 3)
+
+    def test_a_judge_answer_nested_too_deeply_fails_closed(self):
+        deep = support.result({"response": "[" * 20000 + "1" + "]" * 20000})
+        core = self.core(deep, deep, deep)
+        self.assertEqual(
+            judge("gm", "inbound"), JudgeVerdict("prohibited", "unknown", "the judge answered in an unreadable shape")
+        )
+        self.assertEqual(len(core.calls), 3)
+
+    def test_a_deeply_nested_reply_without_a_verdict_fails_closed(self):
+        clean = json.dumps({"reason": "ok", "category": "none", "verdict": "clean"})
+        for reply in [
+            "[" * 20000 + clean + "]" * 20000,
+            '": ' + "[" * 20000 + clean + "]" * 20000,
+            'Answer: {"a": ' + '[' * 20000 + '1' + ']' * 20000 + '}',
+        ]:
+            nested = support.result({"response": reply})
+            core = self.core(nested, nested, nested)
+            self.assertEqual(
+                judge("gm", "inbound"),
+                JudgeVerdict("prohibited", "unknown", "the judge answered in an unreadable shape"),
+                reply[:80],
+            )
+            self.assertEqual(len(core.calls), 3)
 
     def test_a_readable_answer_is_never_asked_twice(self):
         core = self.core(support.verdict("prohibited", "sexual", "explicit"))

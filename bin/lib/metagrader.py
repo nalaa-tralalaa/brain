@@ -752,6 +752,9 @@ def main(argv: list[str]) -> int:
     for name in ("--window-hours", "--examples", "--limit"):
         if name in args:
             i = args.index(name)
+            if i + 1 >= len(args):
+                print(usage, file=sys.stderr)
+                return 2
             opts[name] = args[i + 1]
             del args[i:i + 2]
     try:
@@ -770,7 +773,7 @@ def main(argv: list[str]) -> int:
         else:
             print(usage, file=sys.stderr)
             return 2
-    except (MetagraderError, evals.EvalError, OSError, json.JSONDecodeError, ValueError) as exc:
+    except (MetagraderError, evals.EvalError, OSError, json.JSONDecodeError, RecursionError, ValueError) as exc:
         print(f"metagrader: {exc}", file=sys.stderr)
         return 1
     print(json.dumps(out, ensure_ascii=False))

@@ -171,7 +171,7 @@ def run_hand(name: str, args: list[str], body: Json) -> tuple[int, Json]:
     lines = done.stdout.strip().splitlines()
     try:
         out = json.loads(lines[-1]) if lines else {}
-    except ValueError:
+    except (ValueError, RecursionError):
         out = {"raw": done.stdout[-300:]}
     return done.returncode, out if isinstance(out, dict) else {"raw": out}
 
@@ -306,11 +306,17 @@ def wants_dir() -> Path:
 def _read_jsonl(path: Path) -> list[Json]:
     out: list[Json] = []
     try:
-        with open(path, encoding="utf-8") as fh:
+        # Decode each line inside the handler: a torn write can leave a byte
+        # that is not valid UTF-8 in the file, and decoding it here raises
+        # UnicodeDecodeError (a ValueError), so the line is skipped like any
+        # other broken line. Decoding the whole file with errors="replace"
+        # used to turn a bad byte inside a JSON string into U+FFFD and keep
+        # the record with a damaged id.
+        with open(path, "rb") as fh:
             for line in fh:
                 try:
-                    value = json.loads(line)
-                except ValueError:
+                    value = json.loads(line.decode("utf-8"))
+                except (ValueError, RecursionError):
                     continue
                 if isinstance(value, dict):
                     out.append(value)
@@ -321,8 +327,19 @@ def _read_jsonl(path: Path) -> list[Json]:
 
 def _append(name: str, record: Json) -> None:
     wants_dir().mkdir(parents=True, exist_ok=True)
-    with open(wants_dir() / name, "a", encoding="utf-8") as fh:
-        fh.write(json.dumps(record, sort_keys=True) + "\n")
+    path = wants_dir() / name
+    with open(path, "a+b") as fh:
+        # A file ending in a damaged fragment with no trailing newline
+        # (invalid UTF-8, or truncated JSON): the fragment is skipped on
+        # read, so a record written straight after it joins the fragment
+        # and is skipped with it, though the filing returned success.
+        # End the damaged line first, so the new record stays on its own.
+        fh.seek(0, 2)
+        if fh.tell() > 0:
+            fh.seek(-1, 2)
+            if fh.read(1) != b"\n":
+                fh.write(b"\n")
+        fh.write((json.dumps(record, sort_keys=True) + "\n").encode("utf-8"))
 
 
 def read_filed() -> list[Json]:
@@ -608,7 +625,7 @@ def _hands_of(rubric: Any) -> list[str]:
     try:
         listed = json.loads(rubric)["hands"]
         names = [h["name"] for h in listed]
-    except (TypeError, ValueError, KeyError):
+    except (TypeError, ValueError, KeyError, RecursionError):
         return []
     return [n for n in names if isinstance(n, str) and HAND_NAME.fullmatch(n)]
 
@@ -720,7 +737,7 @@ def run(cfg: Settings) -> Json:
 def status(cfg: Settings) -> Json:
     try:
         last = json.loads((wants_dir() / "last.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         last = None
     return {**draw(cfg), "enabled": bool(cfg.wants), "last": last}
 

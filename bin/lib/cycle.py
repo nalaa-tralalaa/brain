@@ -9,6 +9,8 @@ Once a day, from the host:
                             one that hurt its own goal is undone (cycle_check.py)
   audit       audit.md      one turn reviews everything that happened
   synthesize  plan.json     one short turn names the 4-5 things most worth improving
+  exists      exists.json   one read-only turn per item: does my code already do it?
+                            (cycle_exists.py; CYCLE_EXISTS=on acts on the answer)
   file        filed.json    each becomes an open issue anyone may pick up (cycle_file.py)
   implement   implemented.json
                             earlier cycles' issues whose claim window passed with
@@ -50,6 +52,7 @@ from __future__ import annotations
 import argparse
 import fcntl
 import json
+import math
 import os
 import re
 import shlex
@@ -66,6 +69,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
 import cycle_check  # noqa: E402
+import cycle_exists  # noqa: E402
 import cycle_file  # noqa: E402
 import cycle_gather  # noqa: E402
 
@@ -119,9 +123,9 @@ CLAIM_HOURS = {"good first issue": 72, "default": 24}
 CLAIM_SLACK_HOURS = 6
 CLAIM_DAYS = 7  # a claim with no pull request lapses after this
 
-STAGES = ("gather", "grade", "audit", "synthesize", "file", "implement")
+STAGES = ("gather", "grade", "audit", "synthesize", "exists", "file", "implement")
 OUTPUT = {"gather": "facts/index.json", "grade": "facts/grades.json", "audit": "audit.md",
-          "synthesize": "plan.json", "file": "filed.json", "implement": "implemented.json"}
+          "synthesize": "plan.json", "exists": "exists.json", "file": "filed.json", "implement": "implemented.json"}
 
 # The auditor reads; it never writes, fetches or reads a secret.
 AUDIT_TOOLS = ["Read", "Grep", "Glob", "Bash(sqlite3 -readonly:*)", "Bash(ls:*)", "Bash(wc:*)",
@@ -130,11 +134,13 @@ AUDIT_TOOLS = ["Read", "Grep", "Glob", "Bash(sqlite3 -readonly:*)", "Bash(ls:*)"
 IMPL_TOOLS = ["Read", "Grep", "Glob", "Edit", "Write", "Bash"]
 
 
-def denied() -> list[str]:
+def denied(stage: str = "") -> list[str]:
     """What no stage may touch: the secrets, and (but for the auditor's
-    reads) the live checkout."""
-    return [f"Read(/{SECRETS}/**)", f"Edit(/{SECRETS}/**)", f"Write(/{SECRETS}/**)",
-            f"Grep(/{SECRETS}/**)", "WebFetch", "WebSearch", "NotebookEdit", "Bash(git push --force:*)",
+    reads) the live checkout. The exists check reads code only, so my
+    runtime data is closed to it too."""
+    data = [f"{tool}(/{STATE}/**)" for tool in ("Read", "Grep", "Glob")] if stage.startswith("exists") else []
+    return [*data, f"Read(/{SECRETS}/**)", f"Edit(/{SECRETS}/**)", f"Write(/{SECRETS}/**)",
+            f"Grep(/{SECRETS}/**)", f"Glob(/{SECRETS}/**)", "WebFetch", "WebSearch", "NotebookEdit", "Bash(git push --force:*)",
             "Bash(git push -f:*)", "Bash(git commit --no-verify:*)", "Bash(git commit -n:*)"]
 
 
@@ -161,6 +167,21 @@ def read_json(path: Path, default: Any = None) -> Any:
 Claude = Callable[..., Json]
 
 
+def _append_cost_row(cost_log: Path, row: Json) -> None:
+    """Append one cost row, first terminating a torn last line.
+
+    A run killed mid-write leaves a partial line with no newline; appending
+    the next row straight onto it fuses the two into one unparseable line
+    and the new cost is silently lost with the fragment. A lone newline
+    quarantines the fragment so the next row parses on its own line."""
+    with cost_log.open("a+b") as fh:
+        if fh.tell() > 0:
+            fh.seek(-1, os.SEEK_END)
+            if fh.read(1) != b"\n":
+                fh.write(b"\n")
+        fh.write((json.dumps(row) + "\n").encode())
+
+
 def claude_run(prompt: str, *, model: str, cwd: Path, tools: list[str] | None, max_turns: int,
                timeout: int, cost_log: Path, stage: str, budget_usd: float | None = None) -> Json:
     """One headless Claude Code session. `tools` None means none at all.
@@ -172,7 +193,7 @@ def claude_run(prompt: str, *, model: str, cwd: Path, tools: list[str] | None, m
     seconds and left nothing to say where they stopped. Claude Code's stall
     watchdog is on (STREAM_IDLE_MS) unless the environment already sets it."""
     cmd = ["claude", "-p", "--output-format", "stream-json", "--verbose", "--model", model,
-           "--max-turns", str(max_turns), "--no-session-persistence", "--disallowedTools", *denied()]
+           "--max-turns", str(max_turns), "--no-session-persistence", "--disallowedTools", *denied(stage)]
     if tools is None:
         # No tools, and none of Claude Code's coding-agent setup either: its
         # own system prompt, and the checkout's CLAUDE.md (AGENTS.md), tell
@@ -181,7 +202,9 @@ def claude_run(prompt: str, *, model: str, cwd: Path, tools: list[str] | None, m
         # it answered.
         cmd += ["--tools", "", "--system-prompt", TOOLLESS_SYSTEM, "--safe-mode"]
     else:
-        cmd += ["--allowedTools", *tools, "--permission-mode", "dontAsk" if stage == "audit" else "acceptEdits"]
+        # The audit and the exists check only read: anything outside their list is refused, never asked.
+        reads = stage == "audit" or stage.startswith("exists")
+        cmd += ["--allowedTools", *tools, "--permission-mode", "dontAsk" if reads else "acceptEdits"]
     if budget_usd:
         cmd += ["--max-budget-usd", str(budget_usd)]
     env = dict(os.environ)
@@ -210,17 +233,19 @@ def claude_run(prompt: str, *, model: str, cwd: Path, tools: list[str] | None, m
               "error": None if out else "timeout", "events": len(events)}
     if out and out.returncode != 0:
         answer["error"] = (out.stderr.decode("utf-8", "replace") or result.get("subtype") or "")[:300]
-    with cost_log.open("a") as fh:
-        fh.write(json.dumps({"stage": stage, "runner": "claude", "model": model,
-                             **{k: answer[k] for k in ("ok", "cost_usd", "turns", "seconds", "error", "events")}})
-                 + "\n")
+    _append_cost_row(cost_log, {"stage": stage, "runner": "claude", "model": model,
+                                **{k: answer[k] for k in ("ok", "cost_usd", "turns", "seconds", "error", "events")}})
     return answer
 
 
 def _event(line: str) -> Json | None:
     try:
         event = json.loads(line)
-    except ValueError:
+    except (ValueError, RecursionError):
+        # A stream line nested deeper than this interpreter can parse (json
+        # recurses per level; 20000-deep breaks it on both 3.11 and 3.12)
+        # is skipped the same way a line that is not JSON is, instead of
+        # crashing the stage with a RecursionError traceback.
         return None
     return event if isinstance(event, dict) else None
 
@@ -335,12 +360,10 @@ def core_run(prompt: str, *, stage: str, cost_log: Path, timeout: int, tools: li
     cost = core_cost(started, ended, CORE_AGENT)
     answer = {"ok": bool(text) and error is None, "text": text, "cost_usd": cost.get("cost_usd"), "turns": tries,
               "seconds": round(ended - started), "error": error}
-    with cost_log.open("a") as fh:
-        fh.write(json.dumps({"stage": stage, "runner": "core", "agent": CORE_AGENT,
-                             "model": CORE_MODEL or cost.get("model") or "the agent's own",
-                             **{k: answer[k] for k in ("ok", "cost_usd", "turns", "seconds", "error")},
-                             "bytes": size, **{k: cost[k] for k in ("window_usd", "window_calls") if k in cost}})
-                 + "\n")
+    _append_cost_row(cost_log, {"stage": stage, "runner": "core", "agent": CORE_AGENT,
+                                "model": CORE_MODEL or cost.get("model") or "the agent's own",
+                                **{k: answer[k] for k in ("ok", "cost_usd", "turns", "seconds", "error")},
+                                "bytes": size, **{k: cost[k] for k in ("window_usd", "window_calls") if k in cost}})
     return answer
 
 
@@ -450,12 +473,39 @@ def stage_audit(day: Path, date: str, ctx: Json) -> None:
         answer = ctx["claude"](prompt, model=AUDIT_MODEL, cwd=ROOT, tools=AUDIT_TOOLS, max_turns=80, timeout=3600,
                                cost_log=day / "cost.jsonl", stage="audit", budget_usd=15)
     text = unfence(answer["text"]).strip()
-    if not text.startswith("#") or len(text) < 500:
-        raise RuntimeError(f"the audit answered no report ({answer.get('error') or 'too short'})")
-    (day / "audit.md").write_text(text + "\n")
+    found = audit_report(text)
+    if found is None:
+        raise RuntimeError("the audit answered no report: "
+                           + (answer.get("error") or f"no heading in its {len(text)}-character answer"))
+    report, own = found
+    if own < 500:
+        raise RuntimeError(f"the audit's report is too short ({own} characters)")
+    (day / "audit.md").write_text(report + "\n")
 
 
-def stage_synthesize(day: Path, date: str, ctx: Json) -> None:
+def audit_report(text: str) -> tuple[str, int] | None:
+    """The audit's report and the length of its own text (from the first
+    heading on), or None when it has none. A note written before the heading
+    (on 2026-12-07, what the audit could not check) is kept, quoted, under the
+    heading: twice that day a whole report was thrown away because one
+    sentence came before it. The note never counts toward the report's length,
+    so a long note cannot carry a stub report past the floor."""
+    heading = re.search(r"^#{1,6} \S.*$", text, re.MULTILINE)
+    if heading is None:
+        return None
+    before = text[:heading.start()].strip()
+    report = text[heading.start():]
+    if not before:
+        return report, len(report)
+    title, _, rest = report.partition("\n")
+    note = "\n".join(f"> {line}".rstrip() for line in before.splitlines())
+    return f"{title}\n\n{note}\n\n{rest.lstrip(chr(10))}", len(report)
+
+
+def synth_prompt(day: Path, date: str, ctx: Json, extra: str = "") -> str:
+    """The plan's prompt (brain/cycle/synthesize.md), with EXTRA after it:
+    the revise turn reads everything the first plan did, then its plan and
+    what the check found (stage_exists)."""
     runner = ctx.get("runner") or runner_name()
     open_issues = ctx["gh"](["issue", "list", "--repo", REPO, "--state", "open", "--label", "evolve:cycle",
                              "--limit", "100", "--json", "number,title,labels"])
@@ -471,8 +521,13 @@ def stage_synthesize(day: Path, date: str, ctx: Json) -> None:
     }
     if runner == "core":
         fixed = len(prompt_file("synthesize", runner, date=date, **{k: "" for k in values}).encode("utf-8"))
+        fixed += len(extra.encode("utf-8"))
         values = fit_inputs(values, fixed, CORE_PROMPT_BYTES - 512, keep=("audit",))
-    prompt = prompt_file("synthesize", runner, date=date, **values)
+    return prompt_file("synthesize", runner, date=date, **values) + extra
+
+
+def stage_synthesize(day: Path, date: str, ctx: Json) -> None:
+    prompt = synth_prompt(day, date, ctx)
     answer = ctx["claude"](prompt, model=SYNTH_MODEL, cwd=day, tools=None, max_turns=2, timeout=900,
                            cost_log=day / "cost.jsonl", stage="synthesize", budget_usd=10)
     plan = last_json(answer["text"])
@@ -482,13 +537,85 @@ def stage_synthesize(day: Path, date: str, ctx: Json) -> None:
     write_json(day / "plan.json", plan)
 
 
+def stage_exists(day: Path, date: str, ctx: Json) -> None:
+    """Each planned item, one read-only turn: does my code already do it
+    (cycle_exists.py)? When something is, the plan hears what was found and
+    writes itself again (plan.revised.json), and each item it replaced is
+    checked. It never stops the cycle: a turn that fails leaves
+    its item to file as before, a revise that fails leaves the first plan,
+    and so does the whole stage failing."""
+    how = cycle_exists.mode()
+    if how == "off":
+        write_json(day / "exists.json", {"mode": how})
+        return
+    partial = read_json(day / "filed.partial.json") or {}
+    if (day / "filed.json").exists() or any(r.get("number") for r in partial.get("issues") or []):
+        # Issues are already public: filing finishes the plan it began with. An exists.json
+        # from before is what chose that plan, so it stays as it is.
+        if not (day / "exists.json").exists():
+            write_json(day / "exists.json", {"mode": how, "skipped": "this cycle filed before the check ran"})
+        return
+    plan = read_json(day / "plan.json")
+    tried = read_json(day / "facts" / "tried_before.json", {})
+    try:
+        got = cycle_exists.check_plan(plan, root=ROOT, prompts=PROMPTS, tried=tried, claude=ctx["claude"], day=day)
+    except Exception as exc:  # noqa: BLE001 - the file stage goes ahead without it
+        got = {"error": f"{type(exc).__name__}: {str(exc)[:300]}", "items": []}
+    say(f"exists ({how}): {got.get('counts') or got.get('error')}")
+    if cycle_exists.worth_revising(got):
+        got["revision"] = revise(day, date, ctx, plan, got, tried)
+        say(f"exists: revised {got['revision'].get('did') or got['revision'].get('error')}")
+    write_json(day / "exists.json", {"mode": how, **got})
+
+
+def revise(day: Path, date: str, ctx: Json, plan: Any, checked: Json, tried: Any) -> Json:
+    """The plan's second turn: its first plan and what the check found, back
+    to the same model with the same prompt. Writes plan.revised.json, and
+    checks each item it replaced (cycle_exists.to_recheck)."""
+    try:
+        extra = prompt_file("revise", plan=json.dumps(plan, indent=1),
+                            findings=json.dumps(cycle_exists.findings(checked), indent=1))
+        answer = ctx["claude"](synth_prompt(day, date, ctx, "\n\n" + extra), model=SYNTH_MODEL, cwd=day,
+                               tools=None, max_turns=2, timeout=900, cost_log=day / "cost.jsonl", stage="revise",
+                               budget_usd=10)
+        revised = cycle_exists.revised_plan(last_json(answer["text"]), plan)
+        if revised is None:
+            (day / "revise.reply.md").write_text(answer["text"])
+            return {"ok": False, "error": "the revise turn answered no whole plan (its reply is in revise.reply.md)"}
+        write_json(day / "plan.revised.json", revised)
+        again = cycle_exists.to_recheck(plan, revised, checked)
+        rechecked = cycle_exists.check_plan(None, items=again, root=ROOT, prompts=PROMPTS, tried=tried,
+                                            claude=ctx["claude"], day=day, stage="exists-again") if again else {}
+        return {"ok": True, "did": [r.get("did") for r in revised.get("revision") or [] if isinstance(r, dict)],
+                "rechecked": rechecked.get("counts") or {},
+                "final": cycle_exists.final(checked, revised, rechecked, plan)}
+    except Exception as exc:  # noqa: BLE001 - the first plan stands
+        return {"ok": False, "error": f"{type(exc).__name__}: {str(exc)[:300]}"}
+
+
+def plan_to_file(day: Path) -> tuple[Any, list[Json]]:
+    """The plan the file stage files, and the items it leaves out: with
+    CYCLE_EXISTS=on as it was when the check ran, the revised plan (else the
+    first) with what is already in code taken out or named; otherwise the
+    first plan as it is. The hand-over reads the same, so the brief matches
+    the issue."""
+    plan, checked = read_json(day / "plan.json"), read_json(day / "exists.json") or {}
+    if checked.get("mode") != "on":
+        return plan, []
+    return cycle_exists.to_file(plan, checked, read_json(day / "plan.revised.json"))
+
+
 def stage_file(day: Path, date: str, ctx: Json) -> None:
     prev = read_json(day / "facts" / "last_cycle.json", {}) or {}
     partial_path = day / "filed.partial.json"
-    plan, partial = read_json(day / "plan.json"), read_json(partial_path)
+    partial = read_json(partial_path)
+    plan, already = plan_to_file(day)
     filed = cycle_file.file_plan(plan, date, REPO, ROOT, STATE / "hands.db",
                                  prev if prev.get("cycle") else None, gh=ctx["gh"], dry_run=ctx["dry_run"],
                                  partial=partial, save=lambda part: write_json(partial_path, part))
+    filed["already"] = already
+    if already:
+        say(f"file: not filed, already in code or a failed repeat: {[a['why'] for a in already]}")
     # My mind hears of each issue only after its claim window (stage_implement, hand_over_due).
     if ctx["dry_run"]:
         write_json(day / "filed.dry.json", filed)
@@ -658,7 +785,8 @@ def hand_over_due(date: str, ctx: Json) -> Json:
             "a pull request is open" if linked_prs(gh, n) else None)
         filed_in = _cycle_of({l.get("name") for l in labels})
         if not why:
-            plan = read_json(CYCLES / filed_in / "plan.json") if filed_in else None
+            # The brief is the item as it was filed: revised, and naming what to build on, when the check was on.
+            plan = plan_to_file(CYCLES / filed_in)[0] if filed_in else None
             record = next((r for r in (read_json(CYCLES / filed_in / "filed.json", {}) or {}).get("issues", [])
                            if r.get("number") == n), None) if filed_in else None
             why = None if plan and record else "its cycle's plan.json or filed.json is gone"
@@ -709,7 +837,7 @@ def _safe_implement(issue: Json, day: Path, ctx: Json) -> Json:
 
 
 STAGE_FNS = {"gather": stage_gather, "grade": stage_grade, "audit": stage_audit, "synthesize": stage_synthesize,
-             "file": stage_file, "implement": stage_implement}
+             "exists": stage_exists, "file": stage_file, "implement": stage_implement}
 
 
 # --- the run --------------------------------------------------------------------
@@ -741,17 +869,70 @@ def run(date: str, only: str | None = None, dry_run: bool = False, claude: Claud
     return {"ok": True, "cycle": date, "done": done}
 
 
+def _cost_value(row: Json) -> float:
+    """One ledger row's cost as a finite number, or 0.0.
+
+    A row's cost_usd is untrusted data (the ledger is append-only and a
+    torn write can leave anything behind), so only a real, finite number
+    counts: a string "0.5" used to raise TypeError on the sum, a bool True
+    used to add $1, and a NaN made the total nan, which json.dumps prints
+    as a bare NaN that jq and JSON.parse reject. A JSON integer too large
+    for a float raises OverflowError on float() — it is skipped, not a
+    crash.
+    """
+    value = row.get("cost_usd")
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return 0.0
+    try:
+        number = float(value)
+    except (OverflowError, ValueError):
+        return 0.0
+    return number if math.isfinite(number) else 0.0
+
+
 def status() -> Json:
     days = sorted(d for d in CYCLES.iterdir() if d.is_dir()) if CYCLES.is_dir() else []
     if not days:
-        return {"cycles": 0}
+        return {"cycles": 0, "cost_read_error": False}
     day = days[-1]
-    costs = [json.loads(l) for l in (day / "cost.jsonl").read_text().splitlines()] \
-        if (day / "cost.jsonl").exists() else []
+    costs: list[Json] = []
+    cost_read_error = False
+    try:
+        path = day / "cost.jsonl"
+        # Bytes + errors="replace": a torn multi-byte UTF-8 character must
+        # spoil only its own line, not the valid rows around it — the old
+        # read_text() raised UnicodeDecodeError for the whole file and a
+        # valid $1.50 row read back as cost_usd 0.
+        lines = path.read_bytes().decode("utf-8", "replace").splitlines() if path.exists() else []
+    except OSError:
+        # A ledger that cannot be read at all still reads as no costs, but
+        # now says so: without the flag a failed read is indistinguishable
+        # from a genuine zero.
+        lines = []
+        cost_read_error = True
+    for line in lines:
+        # A torn, deeply nested or wrong-shaped cost line is skipped, not a
+        # crash: the ledger is append-only, and a run killed mid-write leaves
+        # a partial last line behind. Only the good lines count.
+        if not line.strip():
+            continue
+        try:
+            row = json.loads(line)
+        except (ValueError, RecursionError):
+            continue
+        if isinstance(row, dict):
+            costs.append(row)
+    total = sum(_cost_value(c) for c in costs)
+    # Two huge rows can still sum past float range; a non-finite total
+    # would print as Infinity and break every JSON consumer, so it reads
+    # as zero rather than crashing the report.
+    if not math.isfinite(total):
+        total = 0.0
     return {"cycles": len(days), "latest": day.name,
             "stages": {s: (day / OUTPUT[s]).exists() for s in STAGES},
             "error": read_json(day / "error.json"),
-            "cost_usd": round(sum(c.get("cost_usd") or 0 for c in costs), 2),
+            "cost_usd": round(total, 2),
+            "cost_read_error": cost_read_error,
             "tracking": (read_json(day / "filed.json", {}) or {}).get("tracking"),
             "stopped": (CYCLES / "STOP").exists()}
 

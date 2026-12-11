@@ -115,6 +115,23 @@ class JailTest(Scratch):
         self.assertEqual(code, 0, out)
         return json.loads(out["output"].strip().splitlines()[-1])
 
+    def test_a_mistyped_box_network_value_closes_the_network(self):
+        # BOX_NETWORK=closed is a non-switch value: it must close the
+        # network, not fall back to the open default.
+        for value, closed in (("closed", True), ("none", True), ("0", True), ("1", False)):
+            self.settings(BOX="1", BOX_NETWORK=value)
+            old = os.environ.get("TEENY_ROOT")
+            os.environ["TEENY_ROOT"] = str(self.root)
+            box.hand._ENV_CACHE = None
+            try:
+                self.assertEqual(box.network_closed(), closed, value)
+            finally:
+                box.hand._ENV_CACHE = None
+                if old is None:
+                    os.environ.pop("TEENY_ROOT", None)
+                else:
+                    os.environ["TEENY_ROOT"] = old
+
     def test_a_tool_cannot_read_or_list_what_is_the_operators(self):
         got = self.run_probe()
         for closed in ("read_secret", "read_settings", "list_secrets", "read_state", "read_git"):

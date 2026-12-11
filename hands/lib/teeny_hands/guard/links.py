@@ -213,9 +213,14 @@ def parse_url(absolute: str) -> Url | None:
     host, colon, port_text = authority.partition(":")
     port: int | None = None
     if colon and port_text:
-        if not port_text.isascii() or not port_text.isdigit() or int(port_text) > 65535:
+        if not port_text.isascii() or not port_text.isdigit():
             return None
-        port = int(port_text)
+        digits = port_text.lstrip("0")
+        if len(digits) > 5:
+            return None
+        port = int(digits or "0")
+        if port > 65535:
+            return None
         if port == _DEFAULT_PORTS[scheme]:
             port = None
     host = urllib.parse.unquote(host)
@@ -244,6 +249,10 @@ class FoundLink:
     raw: str
     # Absolute, with a scheme; None when it did not parse as a URL.
     url: Url | None
+    # Where `raw` stands in the de-obfuscated text `find_links` read, so a
+    # cut takes only this link: the same text inside a link that stays is
+    # left alone. None for a link built by hand, not found here.
+    span: tuple[int, int] | None = None
 
 
 # A fenced block: up to three spaces, then three or more backticks or tildes.
@@ -339,7 +348,7 @@ def find_links(text: str, code_is_code: bool = False) -> list[FoundLink]:
             if tld not in LINKABLE_TLDS and ("/" not in raw or code_is_code):
                 continue
         absolute = raw if _has_scheme(raw) else f"https://{raw}"
-        found.append(FoundLink(raw, parse_url(absolute)))
+        found.append(FoundLink(raw, parse_url(absolute), (match.start(), match.start() + len(raw))))
     return found
 
 
@@ -416,19 +425,34 @@ def filter_links(text: str, allowlist: list[AllowlistEntry], code_is_code: bool 
     because a reply is almost never about its link: "check the repo:
     github.com/evil" is still a reply without the tail. The caller decides
     whether what is left is worth sending. `code_is_code` is find_links':
-    GitHub's markdown only."""
+    GitHub's markdown only. A cut takes only the link's own span: the same
+    text inside a link that stays (a kept link's path, say) is left alone,
+    so what goes out is still the link the guard approved."""
     removed: list[dict[str, str]] = []
     kept: list[str] = []
     cleaned = deobfuscate(text)
+    cuts: list[tuple[int, int]] = []
     for link in find_links(text, code_is_code):
         reason = judge_link(link, allowlist)
         if reason is None:
             kept.append(link.raw)
         else:
-            cleaned = cleaned.replace(link.raw, "")
             removed.append({"link": link.raw, "reason": reason})
+            if link.span is not None:
+                cuts.append(link.span)
     if not removed:
         return LinkFilterResult(text, removed, kept)
+    if cuts:
+        cut_out: list[str] = []
+        at = 0
+        for start, end in sorted(cuts):
+            cut_out.append(cleaned[at:start])
+            at = max(at, end)
+        cut_out.append(cleaned[at:])
+        cleaned = "".join(cut_out)
+    else:  # a link with no span was built by hand, not found here
+        for entry in removed:
+            cleaned = cleaned.replace(entry["link"], "")
     tidied = _RUNS_OF_BLANKS.sub(" ", cleaned)
     tidied = _BLANKS_BEFORE_PUNCTUATION.sub(r"\1", tidied)
     tidied = _EMPTY_BRACKETS.sub("", tidied)

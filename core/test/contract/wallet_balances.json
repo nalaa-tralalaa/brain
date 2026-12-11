@@ -1,7 +1,7 @@
 {
   "method": "openhuman.wallet_balances",
   "call_sites": [
-    "hands/lib/teeny_hands/wallet/pay.py:212"
+    "hands/lib/teeny_hands/wallet/pay.py:215"
   ],
   "params": {
     "fields": {},

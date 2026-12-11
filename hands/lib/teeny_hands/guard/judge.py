@@ -243,6 +243,8 @@ def _answer(reply: Any) -> Any:
         text = fenced.group(1)
     try:
         return json.loads(text)
+    except RecursionError:
+        return None
     except ValueError:
         pass
     # glm-5.3-flash through the core sometimes loses exactly the opening
@@ -253,13 +255,15 @@ def _answer(reply: Any) -> Any:
     if text.startswith('": '):
         try:
             return json.loads('{"reason' + text)
+        except RecursionError:
+            return None
         except ValueError:
             pass
     start, end = text.find("{"), text.rfind("}")
     if start != -1 and end > start:
         try:
             return json.loads(text[start : end + 1])
-        except ValueError:
+        except (ValueError, RecursionError):
             return None
     return None
 
@@ -284,6 +288,13 @@ def read(answer: Any) -> JudgeVerdict | None:
         # Swearing is clean in every direction (RULES): a verdict that holds
         # a text only for it holds nothing.
         return JudgeVerdict("clean", None, reason)
+    if verdict == "clean" and category != "none":
+        # A clean verdict names no prohibited line (ANSWER_SHAPE: `none`
+        # when the text is clean): a judge that still names one contradicts
+        # itself, so the answer is not in the shape asked for and fails
+        # closed like any other unreadable answer, instead of letting the
+        # text through.
+        return None
     return JudgeVerdict(verdict, None if category == "none" else category, reason)
 
 

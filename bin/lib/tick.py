@@ -1911,8 +1911,13 @@ def _task_id(value: Any) -> int | None:
         return None
     if isinstance(value, int):
         return value if value > 0 else None
-    if isinstance(value, str) and value.strip().isdigit():
-        return int(value.strip()) or None
+    if isinstance(value, str):
+        text = value.strip()
+        # ASCII digits only, and not too many of them: a superscript
+        # ("\u00b2") passes str.isdigit but int() refuses it, and that
+        # refusal would take the whole post down with the screenshots.
+        if text.isascii() and text.isdigit() and len(text) <= 19:
+            return int(text) or None
     return None
 
 
@@ -2062,8 +2067,12 @@ def _drop_follow_up(intent: Mapping[str, Any], parked: list[str] = ()) -> Json:
     that stands refused (`parked`, this beat or the last): that thing is not
     answered (rule 10)."""
     fid = intent.get("id")
-    if isinstance(fid, str) and fid.strip().lstrip("#").isdigit():
-        fid = int(fid.strip().lstrip("#"))
+    if isinstance(fid, str):
+        text = fid.strip().lstrip("#")
+        # As _task_id: a superscript id is no id, and the ref beside it
+        # still names the follow-up to drop.
+        if text.isascii() and text.isdigit() and len(text) <= 19:
+            fid = int(text)
     ref = intent.get("ref") if isinstance(intent.get("ref"), str) and intent["ref"].strip() else None
     if isinstance(fid, bool) or not isinstance(fid, int):
         if ref is None:

@@ -120,12 +120,42 @@ class ChangedSinceTest(unittest.TestCase):
             self.assertEqual(result["reason"], "missing_or_corrupt_state")
             self.assertTrue(self.read(T0)["changed"])
 
+    def test_malformed_hash_or_gap_type_is_corrupt_state(self):
+        self.read(T0)
+        path = Path(self.directory, "queue.json")
+        original = json.loads(path.read_text())
+        for changes in ({"hash": "x"}, {"gap_seconds": True}, {"gap_seconds": 3600.5}):
+            path.write_text(json.dumps(dict(original, **changes)), encoding="utf-8")
+            result = self.due("2026-12-03T06:01:00Z")
+            self.assertTrue(result["due"])
+            self.assertEqual(result["reason"], "missing_or_corrupt_state")
+            self.assertTrue(self.read(T0)["changed"])
+
     def test_out_of_range_offset_time_is_unusable_not_a_crash(self):
         for bad in ("9999-12-31T23:59:59-14:00", "0001-01-01T00:00:00+14:00"):
             self.assertIsNone(changed_since.parse_time(bad))
             code, payload, error = self.call("queue", "--due", "--now", bad)
             self.assertEqual((code, payload), (2, None))
             self.assertIn("bad --now time", error)
+
+    def test_boundary_now_overflow_in_read_and_stats_exits_cleanly(self):
+        code, payload, error = self.call("queue", "--min-gap", "2h", "--now", "9999-12-31T23:00:00Z")
+        self.assertEqual((code, payload), (2, None))
+        self.assertIn("out of range", error)
+        self.assertFalse(Path(self.directory, "queue.json").exists())
+        self.assertFalse(Path(self.directory, "log.jsonl").exists())
+
+        code, payload, error = self.call("stats", "--hours", "48", "--now", "0001-01-01T00:00:00Z")
+        self.assertEqual((code, payload), (2, None))
+        self.assertIn("out of range", error)
+        self.assertFalse(Path(self.directory, "log.jsonl").exists())
+
+    def test_stats_hours_requires_ascii_digits(self):
+        for bad in ("1_0", "+24", "١٠", "²", "9" * 5000):
+            with self.subTest(hours=bad):
+                code, payload, error = self.call("stats", "--hours", bad, "--now", T1)
+                self.assertEqual((code, payload), (2, None))
+                self.assertIn("hours must be between 1 and 8784", error)
 
     def test_stats_calls_are_logged(self):
         self.read(T0)
@@ -190,12 +220,44 @@ class ChangedSinceTest(unittest.TestCase):
         self.assertEqual(result["checks_made"], 1)
         self.assertEqual(result["due_calls"], 1)
 
+    def test_a_log_line_that_is_not_utf8_is_skipped_not_a_failure(self):
+        # A corrupt log is data to ignore: bytes that are not UTF-8 at all
+        # must not hide the stats, the same as a line that is not JSON.
+        self.read(T0)
+        self.due(T1)
+        with Path(self.directory, "log.jsonl").open("ab") as handle:
+            handle.write(b"\xff\xfe not utf-8\n")
+        code, result, error = self.call("stats", "--hours", "48", "--now", T2)
+        self.assertEqual((code, error), (0, ""))
+        self.assertEqual(result["checks_made"], 1)
+        self.assertEqual(result["due_calls"], 1)
+
     def test_duration_parser_uses_real_units_and_rejects_ambiguous_values(self):
         self.assertEqual(changed_since.duration("2h").total_seconds(), 7200)
         self.assertEqual(changed_since.duration("30m").total_seconds(), 1800)
         for value in ("2", "0h", "2d", "-1h"):
             with self.assertRaises(ValueError):
                 changed_since.duration(value)
+
+    def test_a_flag_named_twice_or_for_another_command_is_refused(self):
+        # Silently keeping the last --min-gap, or ignoring --hours on a read
+        # and --min-gap on stats, records a different check than the one
+        # named. Refuse before any state or log file is written.
+        cases = (
+            ("queue", "--min-gap", "2h", "--min-gap", "12h", "--now", T0),
+            ("queue", "--due", "--due", "--now", T0),
+            ("queue", "--hours", "48", "--now", T0),
+            ("queue", "--due", "--min-gap", "2h", "--now", T0),
+            ("stats", "--due", "--now", T0),
+            ("stats", "--min-gap", "bogus", "--now", T0),
+        )
+        for args in cases:
+            with self.subTest(args=args):
+                code, result, error = self.call(*args)
+                self.assertEqual(code, 2)
+                self.assertIsNone(result)
+                self.assertIn("changed-since:", error)
+        self.assertFalse(Path(self.directory).exists())
 
     def test_default_state_is_in_the_box_work_folder(self):
         with mock.patch.dict(os.environ, {"TEENY_CLI": "/h/bin/teeny"}, clear=False):

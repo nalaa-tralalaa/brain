@@ -184,6 +184,36 @@ class XDmsTest(unittest.TestCase):
         self.assertIsNone(x_dms.parse('{"action": "handoff"}'))
         self.assertIsNone(x_dms.parse('{"action": "dm_someone_else", "to": "@bob"}'))
 
+    def test_parse_answers_none_for_an_answer_nested_too_deeply(self):
+        # json recurses per level: an answer nested past the limit is a
+        # RecursionError, not a JSONDecodeError, and it is no action.
+        nested = "[" * 20000 + "]" * 20000
+        self.assertIsNone(x_dms.parse('{"action": "reply", "text": ' + nested + "}"))
+
+    def test_run_hand_reads_an_answer_nested_too_deeply_as_raw(self):
+        from unittest import mock
+        import subprocess
+
+        # json recurses per level: a hand answer nested past the limit
+        # is a RecursionError, not a JSONDecodeError, and it must still
+        # read as raw like any other unreadable last line.
+        nested = "[" * 20000 + "]" * 20000
+        done = subprocess.CompletedProcess(args=["hands", "x"], returncode=0, stdout=nested + "\n", stderr="")
+        with mock.patch.object(x_dms.subprocess, "run", return_value=done):
+            code, out = x_dms.run_hand("x", [], None)
+        self.assertEqual(code, 0)
+        self.assertIn("raw", out)
+
+    def test_undelivered_reads_a_file_nested_too_deeply_as_empty(self):
+        # json recurses per level: an undelivered file nested past the
+        # limit is a RecursionError, not a JSONDecodeError, and it reads
+        # as no undelivered notes like any other unreadable file.
+        nested = "[" * 20000 + "]" * 20000
+        path = hand.state_dir() / "x-dms" / "undelivered.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text('{"a": ' + nested + "}")
+        self.assertEqual(x_dms._undelivered(), {})
+
 
 if __name__ == "__main__":
     unittest.main()

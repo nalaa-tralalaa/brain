@@ -41,6 +41,7 @@ few things, and file them in the open, where anyone can help.
 | grade | code (`bin/lib/cycle_check.py`) | `facts/grades.json`: each pull request that closed a cycle issue, on that issue's metric: worked, no-effect, hurt or too-early. One that hurt its own goal is undone, as the hourly check undoes one (below) |
 | audit | my core's tool-less `planner` agent, one turn, with a compact rendering of `facts/` in its message (`brain/cycle/audit.md`). With `CYCLE_RUNNER=claude`: Claude Code (Sonnet), read-only tools, up to 80 turns | `audit.md`: what happened, the last cycle's scorecard, progress, ranked gaps, baselines. **Private: nothing in it is ever published.** Its text does go to the hosted model that reads it next, like every other model call of mine |
 | synthesize | the `planner` again, one tool-less turn (`brain/cycle/synthesize.md`). With `CYCLE_RUNNER=claude`: Claude Code (Opus), no tools, 1–2 turns | `plan.json`: 4–5 items, each with a problem, a change, files, acceptance tests, a metric (baseline, target, by when) the change moves by itself, and, since 2026-12-04, its `interface` (the exact command, output, exit codes and calling line), its `failure_modes` (`{when, then}`, each one also a test in "Done when") and the `states` it keeps. The prompt carries a map of where things go in the repository |
+| exists | Claude Code (Sonnet), one read-only turn per plan item (`brain/cycle/exists.md`), whatever `CYCLE_RUNNER` says. When something is already in code, the `planner` again, one more tool-less turn with its plan and what was found (`brain/cycle/revise.md`), then the check again for each item it replaced. `CYCLE_EXISTS=off` skips it | `exists.json`: for each item `yes`, `partly`, `no` or `unknown`, what is missing, the lines it cites (each checked), its searches, and the earlier attempt it repeats, if any; under `revision`, what the plan did with each item and the final checks. `plan.revised.json`: the plan written again (below) |
 | file | code (`bin/lib/cycle_file.py`) | `filed.json`: one open issue per item on tiny-terminal/brain, a tracking issue (pinned) and a `cycle-<date>` milestone. Each item's paths are checked against the repository first (below, "Paths") |
 | implement | code: each earlier issue whose claim window passed with nobody on it goes to my mind as an ask (below, "To my mind"). With `CYCLE_IMPLEMENT=1` instead, Claude Code (Opus), one worktree per issue, 2 at a time (`brain/cycle/implement.md`) | `implemented.json`: `handed` (`{issue, ask}`), `left` (`{issue, why}`) and `withdrawn`; or, with `CYCLE_IMPLEMENT=1`, a pull request from `teeny/evo-<n>-<slug>` for each earlier issue nobody claimed |
 
@@ -101,6 +102,55 @@ How each stage works:
   short system prompt of its own (`TOOLLESS_SYSTEM`), and
   `brain/cycle/synthesize.md` says the turn has no tools and names paths
   from its message. The same plan then took 170 seconds, with no such calls.
+- **The plan learns what the code already does from the audit.** The plan
+  reads no code, so on 2026-12-08 it asked for a wake cap in the core beside
+  `MIND_WAKES_PER_DAY`, a babysitter skip beside its fingerprint, and tools
+  that write `notes/`, which a tool can't. Now the Claude audit lists
+  `home/tools`, searches the code for what already covers each gap and
+  checks which open cycle issues already landed, under `## Already in code`
+  (a "nothing found" names the search it ran). The plan builds on what that
+  section names instead of beside it, is told where a tool may read and
+  write (`home/README.md`), and is asked for at least two items my own mind
+  can build (the file stage does not count them again after it refuses one). Each failure mode's checkbox names only its case: what it does then
+  is in "When things go wrong" just above.
+- **Each item is checked against the code before it is filed** (the
+  `exists` stage, `bin/lib/cycle_exists.py`, `brain/cycle/exists.md`). The
+  audit searches before the plan proposes anything, so on 2026-12-09 the
+  plan still filed a cap on cold X replies while `X_REPLY_RESERVE` was one,
+  and a daily count job beside the `originals-count` cron job. Now each
+  item gets one read-only Claude Code turn (Sonnet; Read, Grep and Glob, no
+  shell, `state/` and `secrets/` denied; 4 at a time) that searches for the
+  behaviour, not the new file, and compares it with the earlier attempts
+  whose titles look like it (`tried_before`). It answers `yes`, `partly` or
+  `no` with the lines it read; code checks each cited line is real, and a
+  `yes` or `partly` with none becomes `unknown`. `CYCLE_EXISTS` is `on`
+  by default: a `yes` and a repeat of an attempt that hurt or did nothing,
+  with nothing different, are not filed (`filed.json` `already`), and a
+  `partly` item's issue and brief gain "Already in code", the lines to
+  extend. `shadow` writes `exists.json` and leaves filing unchanged, to
+  compare; `off` skips it.
+- **What the check finds goes back to the plan.** Dropping a duplicate
+  leaves a hole in the plan, and a note on a `partly` item still leaves it
+  asking for the wrong thing. So when any item is `yes`, `partly` or a
+  repeat, the plan's model reads its own prompt again with its first plan
+  and the check's answers after it (`brain/cycle/revise.md`), and writes the
+  plan again: a `partly` item rewritten to extend the lines named, a `yes`
+  item replaced by the next gap, a repeat kept only with what is different.
+  Each item it replaced is checked; one it rewrote keeps its first check
+  (a `yes` carried as `partly`, with its lines), since it now extends what
+  that check read: on the 2026-12-09 replay a second check of the four
+  rewrites cost $0.73, as much as the first, and found nothing new. The file
+  stage (with `on`) files `plan.revised.json`, still leaving out what is in
+  code.
+  A revise that answers no whole plan leaves the first one. My mind's brief
+  is read the same way, so it matches the issue.
+- **Testing the check.** `bin/cycle-exists-eval run` replays every
+  labelled past plan item (`evals/cycle_exists/cases.json`: 40 items from
+  2026-12-01 to 12-09, each judged by hand against the code of its day)
+  through the check, twice, in a clone of the commit that was `main` when
+  that plan was written, and `score` counts what it found, where, what it
+  would have dropped wrongly, and what it cost. `cycle <date>` replays a
+  whole past cycle's check and revise, to read the plan it would have filed.
 - **Open issues.** Every issue is written for a stranger. It is labelled
   `evolve:cycle`, `cycle:<date>` and `help wanted` (`good first issue` when
   small). A person claims one by assigning themselves or saying so in a

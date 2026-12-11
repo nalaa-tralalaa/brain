@@ -23,6 +23,13 @@ Paid search (search.py):
   X402_TEXT_CHARS            text kept per result (default 4000, 200..10000)
   X402_CACHE                 0 turns the hour-long read cache off
 
+An amount is plain digits, optionally with a decimal point and digits
+after it (`5`, `0.02`): no sign, no leading or trailing dot, no
+underscores, no exponents, no Unicode digits. `.50`, `5.` and `+5`
+used to load through `Decimal` and no longer do — the narrowing is
+intended, so a value that looks odd fails here instead of silently
+setting a different limit.
+
 Every dollar limit here is also held under the wallet's own caps
 (WALLET_MAX_X402_*, WALLET_MAX_CONVERT_PER_DAY_USD, WALLET_MAX_PER_TX_USD):
 these only ever narrow them.
@@ -30,8 +37,9 @@ these only ever narrow them.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal, DecimalException
 from typing import Mapping
 
 MICRO = 1_000_000
@@ -60,6 +68,9 @@ TEXT_CHARS = ("X402_TEXT_CHARS", 4000, 200, 10000)
 #: X402_ENDPOINT, X402_FACILITATOR_URL and X402_FEE_PAYER are hands/wallet's.
 KEYS = ("X402_FUND", *FUND_REQUIRED, COOLDOWN[0], "X402_FUND_KEEP_ETH_USD", "X402_FUND_KEEP_SOL",
         "X402_EXA_MAX_USD", "X402_FIRECRAWL", "X402_FIRECRAWL_MAX_USD", TEXT_CHARS[0], "X402_CACHE")
+
+
+_PLAIN = re.compile(r"[0-9]+(\.[0-9]+)?")
 
 
 class SettingsError(Exception):
@@ -97,24 +108,43 @@ def _on(env: Mapping[str, str], key: str) -> bool:
     raise SettingsError(f"{key} is 1 or 0, not {value!r}")
 
 
+def _scale_exact(value: Decimal, scale: int, key: str) -> int:
+    """Scale a positive finite Decimal (<= ceiling) to whole atomic units without
+    underflow-to-zero or 28-digit context precision rounding."""
+    decimals = len(str(scale)) - 1
+    if value.adjusted() < -decimals:
+        raise SettingsError(f"{key} has too many decimals")
+    _, digits, exp = value.as_tuple()
+    assert isinstance(exp, int)
+    end = len(digits)
+    while end > 0 and digits[end - 1] == 0:
+        end -= 1
+        exp += 1
+    if exp < -decimals:
+        raise SettingsError(f"{key} has too many decimals")
+    return int("".join(str(d) for d in digits[:end])) * (10 ** (exp + decimals))
+
+
 def _amount(env: Mapping[str, str], key: str, scale: int, required: bool = False) -> int | None:
     raw = _raw(env, key) or DEFAULTS.get(key, "")
     if not raw:
         if required:
             raise SettingsError(f"{key} is not set")
         return None
+    # Plain digits only: Decimal reads underscores, exponents and Unicode
+    # digits, so 5_0 or 5e1 would silently load as 50. `[0-9]` (not `\d`)
+    # because `\d` also matches Unicode digits, which Decimal would read.
+    if not _PLAIN.fullmatch(raw):
+        raise SettingsError(f"{key} must be a plain amount like 5 or 0.02")
     try:
         value = Decimal(raw)
-    except InvalidOperation:
+    except (DecimalException, ValueError):
         raise SettingsError(f"{key} is not a number") from None
     if not value.is_finite() or value <= 0:
         raise SettingsError(f"{key} must be a number above zero")
     if value > CEILINGS[key]:
         raise SettingsError(f"{key} is above its ceiling of {CEILINGS[key]}")
-    units = value * scale
-    if units != units.to_integral_value():
-        raise SettingsError(f"{key} has too many decimals")
-    return int(units)
+    return _scale_exact(value, scale, key)
 
 
 def _whole(env: Mapping[str, str], spec: tuple[str, int, int, int]) -> int:

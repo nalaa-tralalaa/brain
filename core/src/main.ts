@@ -210,7 +210,13 @@ async function startCoreInner(env: Env, opts: StartOptions): Promise<RunningCore
   for (const [playbook, why] of Object.entries(catalog.nativeErrors)) log("warn", "a playbook says run = native but has no agent; its cron job will fail until it is fixed", { playbook, why });
   const secretFiles = { gatewayToken: gatewayTokenFile(paths.openclawDir), modelKey: join(paths.openclawDir, "model.key") };
   ensureGatewayToken(paths.openclawDir);
-  const gatewayPort = Number(env.OPENCLAW_GATEWAY_PORT || DEFAULT_GATEWAY_PORT);
+  const rawGatewayPort = env.OPENCLAW_GATEWAY_PORT;
+  const gatewayPort = Number(rawGatewayPort || DEFAULT_GATEWAY_PORT);
+  const gatewayPortIsPlainDigits =
+    rawGatewayPort === undefined || rawGatewayPort === "" || /^\d{1,5}$/.test(rawGatewayPort.trim());
+  if (!gatewayPortIsPlainDigits || !Number.isInteger(gatewayPort) || gatewayPort < 1 || gatewayPort > 65535) {
+    throw new Error(`OPENCLAW_GATEWAY_PORT is not a port: ${env.OPENCLAW_GATEWAY_PORT}`);
+  }
   const configPath = join(paths.openclawDir, "openclaw.json");
 
   /** The model key, as a private file the Gateway reads through a SecretRef: never in its environment. */

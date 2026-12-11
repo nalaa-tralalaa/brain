@@ -17,8 +17,11 @@ or 5 minutes after it was recorded when Moltbook gave none) becomes
 one `hand / outcome` stimulus, as bin/lib/tick.py writes for an intent it
 carried out: what was written, where, and that it stands. An older one is
 marked and not told: news days old
-is not something to answer. The failure count is not touched: the hand
-counted the challenge when it left it pending (actions._settle).
+is not something to answer. The failure count is touched for a
+rate-limited challenge only: the hand left that one pending without
+counting it (actions._settle), so the sweep counts it here. Every other
+challenge was already counted when the hand left it pending
+(actions._settle).
 
 An unanswered challenge does not hide the write. From 2026-11-15 to 12-02,
 39 of the 78 comments whose challenge failed or expired drew replies, about
@@ -139,7 +142,7 @@ def sweep(conn: sqlite3.Connection | None = None) -> Json:
         now = hand.now()
         due: list[tuple[Json, float]] = []
         for row in map(dict, conn.execute(
-                "SELECT id, at, kind, content_id, expires_at FROM moltbook_pending"
+                            "SELECT id, at, kind, content_id, note, expires_at FROM moltbook_pending"
                 " WHERE status = 'needs_verification' ORDER BY id")):
             ends = when(row["expires_at"])
             if ends is None:
@@ -150,10 +153,17 @@ def sweep(conn: sqlite3.Connection | None = None) -> Json:
             return out
         with hand.transaction(conn):
             for row, ends in due:
-                out["expired"] += conn.execute(
-                    "UPDATE moltbook_pending SET status = 'expired',"
-                    " note = coalesce(note || '; ', '') || ? WHERE id = ? AND status = 'needs_verification'",
-                    (f"expired unanswered at {_iso(ends)}", row["id"])).rowcount
+                                marked = conn.execute(
+                                                        "UPDATE moltbook_pending SET status = 'expired',"
+                                                        " note = coalesce(note || '; ', '') || ? WHERE id = ? AND status = 'needs_verification'",
+                                                        (f"expired unanswered at {_iso(ends)}", row["id"])).rowcount
+                                out["expired"] += marked
+                                if (
+                                                        marked == 1
+                                                        and str(row.get("note") or "").startswith("rate limited")
+                                                        and "operator answered" not in str(row.get("note") or "")
+                                ):
+                                                        rules.set_failures(conn, rules.failures(conn) + 1)
         for row, ends in due:
             if now - ends > TELL_HOURS * rules.HOUR:
                 continue

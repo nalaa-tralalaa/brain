@@ -61,7 +61,7 @@ def classify(text: str) -> str | None:
 
 
 def main() -> int:
-    kind = classify(sys.stdin.read())
+    kind = classify(sys.stdin.buffer.read().decode('utf-8', 'replace'))
     if kind:
         print(kind, "lasting" if kind in LASTING else "passing")
     return 0

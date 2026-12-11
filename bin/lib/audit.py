@@ -123,7 +123,7 @@ def _jsonl(path: Path) -> list[Json]:
     for line in lines:
         try:
             row = json.loads(line)
-        except ValueError:
+        except (ValueError, RecursionError):
             continue
         if isinstance(row, dict):
             out.append(row)
@@ -427,7 +427,7 @@ def record_boot(commit: str | None = None, at: float | None = None) -> Json:
         commit = got.stdout.strip() if got.returncode == 0 else "unknown"
     try:
         marker = json.loads((state() / "spine-fallback.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         marker = None
     fell_back = isinstance(marker, dict) and bool(marker.get("to")) and commit.startswith(str(marker["to"])[:12])
     row = {"at": iso(hand.now() if at is None else at), "commit": commit, "fallback": fell_back}
@@ -465,6 +465,9 @@ def main(argv: list[str]) -> int:
         return 2
     except hand.HandError as exc:
         print(json.dumps({"ok": False, "error": str(exc)}))
+        return 1
+    except sqlite3.Error as exc:
+        print(json.dumps({"ok": False, "error": f"the ledger could not be read: {exc}"}))
         return 1
 
 

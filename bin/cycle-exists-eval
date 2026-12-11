@@ -1,0 +1,323 @@
+#!/usr/bin/env python3
+"""Replays past plan items through the cycle's exists check and scores it.
+
+    bin/cycle-exists-eval run [--runs 2] [--only ID,ID] [--out DIR] [--parallel N]
+    bin/cycle-exists-eval score DIR [--max-run N]
+    bin/cycle-exists-eval cycle DATE [--out DIR]
+
+`run` takes each labelled item in evals/cycle_exists/cases.json, the item
+from that cycle's own plan.json and tried_before.json, and asks the check
+about it against my code as it was when that plan was written: a scratch
+clone at the case's commit, with every ref and reflog removed so later code
+can't be found. It runs on the box (it needs `claude` and state/cycles/),
+writes state/exists-eval/<stamp>/results.jsonl (not under
+cycles/, whose folders `bin/cycle status` reads), and resumes a run
+that stopped. The prompt and model are today's: CYCLE_EXISTS_MODEL,
+CYCLE_EXISTS_TURNS and CYCLE_PROMPTS change them, to compare two.
+
+`cycle` replays one past cycle's whole exists stage, the check, the plan's
+revise turn and the check of what it changed, against the code of that day,
+into DIR/<date>/ (exists.json, plan.revised.json): to read what the revised
+plan would have filed beside what was filed. The open cycle issues the
+revise turn reads are today's less those filed by that cycle or later (one
+closed since is missed).
+
+`score` compares the answers with the labels: how many existing pieces it
+found, how many new items it would have dropped (CYCLE_EXISTS=on), whether
+its lines were real, how often runs agree, and what it cost. Run ids, never
+titles, are printed: plan items that were refused never went public."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import shlex
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from typing import Any
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE / "lib"))
+
+import cycle  # noqa: E402
+import cycle_exists  # noqa: E402
+
+CASES = cycle.ROOT / "evals" / "cycle_exists" / "cases.json"
+OUT = cycle.STATE / "exists-eval"
+
+
+def load_cases(path: Path) -> list[dict]:
+    return json.loads(path.read_text())["cases"]
+
+
+def snapshot(sha: str, into: Path) -> Path:
+    """A clone of my repository at SHA that knows nothing after it."""
+    if (into / ".git").exists():
+        return into
+    git = ["git", "-c", "advice.detachedHead=false"]
+    subprocess.run([*git, "clone", "-q", "--shared", "--no-checkout", str(cycle.ROOT), str(into)], check=True)
+    subprocess.run([*git, "-C", str(into), "checkout", "-q", "--detach", sha], check=True)
+    refs = subprocess.run(["git", "-C", str(into), "for-each-ref", "--format=%(refname)"], check=True,
+                          capture_output=True, text=True).stdout.split()
+    for ref in refs:
+        subprocess.run(["git", "-C", str(into), "update-ref", "-d", ref], check=True)
+    shutil.rmtree(into / ".git" / "logs", ignore_errors=True)
+    return into
+
+
+def item_of(case: dict) -> tuple[dict, dict]:
+    day = cycle.STATE / "cycles" / case["cycle"]
+    plan = json.loads((day / "plan.json").read_text())
+    tried = cycle.read_json(day / "facts" / "tried_before.json", {}) or {}
+    return plan["items"][case["index"] - 1], tried
+
+
+def repair(results: Path) -> None:
+    """A run stopped mid-write leaves half a row: cut it, so the next row
+    starts on a line of its own and that turn runs again."""
+    if results.exists():
+        data = results.read_bytes()
+        if data and not data.endswith(b"\n"):
+            results.write_bytes(data[: data.rfind(b"\n") + 1])
+
+
+def rows(results: Path) -> list[dict]:
+    out = []
+    for line in results.read_text().splitlines():
+        try:
+            out.append(json.loads(line))
+        except ValueError:
+            continue
+    return out
+
+
+def done(results: Path) -> set[tuple[str, int]]:
+    if not results.exists():
+        return set()
+    seen = set()
+    for line in results.read_text().splitlines():
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        seen.add((row["id"], row["run"]))
+    return seen
+
+
+def run(args: argparse.Namespace) -> int:
+    cases = load_cases(Path(args.cases))
+    if args.only:
+        wanted = set(args.only.split(","))
+        cases = [c for c in cases if c["id"] in wanted]
+    out = Path(args.out) if args.out else OUT / time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+    out.mkdir(parents=True, exist_ok=True)
+    results = out / "results.jsonl"
+    (out / "meta.json").write_text(json.dumps({"model": cycle_exists.MODEL, "max_turns": cycle_exists.MAX_TURNS,
+                                               "prompts": str(cycle.PROMPTS), "runs": args.runs,
+                                               "cases": [c["id"] for c in cases]}, indent=1))
+    repair(results)
+    skip = done(results)
+    # The scratch clones live outside state/: the check is refused state/.
+    scratch = Path(tempfile.mkdtemp(prefix="cycle-exists-eval-"))
+    roots = {sha: snapshot(sha, scratch / sha[:12]) for sha in sorted({c["sha"] for c in cases})}
+    jobs = [(c, r) for c in cases for r in range(1, args.runs + 1) if (c["id"], r) not in skip]
+    print(f"{len(jobs)} turn(s) to run in {out}", file=sys.stderr)
+
+    def one(job: tuple[dict, int]) -> dict:
+        case, r = job
+        item, tried = item_of(case)
+        earlier = cycle_exists.similar(item, tried)
+        day = out / "turns" / f"{case['id'].replace('#', '-')}-r{r}"
+        day.mkdir(parents=True, exist_ok=True)
+        try:
+            got = cycle_exists.check_item(item, earlier, root=roots[case["sha"]], prompts=cycle.PROMPTS,
+                                          claude=cycle.claude_run, day=day, stage=f"exists-{case['index']}")
+        except Exception as exc:  # noqa: BLE001 - a failed turn is scored as unknown
+            got = {"exists": "unknown", "why": f"{type(exc).__name__}: {str(exc)[:300]}"}
+        return {"id": case["id"], "run": r, "earlier": [e.get("issue") or e.get("change") for e in earlier], **got}
+
+    lock = __import__("threading").Lock()
+    with ThreadPoolExecutor(max_workers=args.parallel) as pool:
+        for row in pool.map(one, jobs):
+            with lock, results.open("a") as fh:
+                fh.write(json.dumps(row) + "\n")
+            print(f"{row['id']} r{row['run']}: {row['exists']}", file=sys.stderr)
+    shutil.rmtree(scratch, ignore_errors=True)
+    print(json.dumps(score(out, Path(args.cases)), indent=1))
+    return 0
+
+
+def gh_as_of(date: str, gh=None):
+    """gh, with `issue list` answering only the cycle issues filed before DATE:
+    a replay must not see the issues its own plan became."""
+    gh = gh or cycle.cycle_file.gh_cli
+
+    def run(args: list[str]) -> str:
+        out = gh(args)
+        if args[:2] != ["issue", "list"]:
+            return out
+        try:
+            issues = json.loads(out or "[]")
+        except ValueError:
+            return out
+        def filed(issue: dict) -> str:
+            names = [l.get("name", "") for l in issue.get("labels") or []]
+            return next((n.split(":", 1)[1] for n in names if n.startswith("cycle:")), "")
+        return json.dumps([i for i in issues if not filed(i) or filed(i) < date])
+    return run
+
+
+def replay_cycle(args: argparse.Namespace) -> int:
+    """One past cycle's exists stage, check and revise, against its day's code."""
+    cases = [c for c in load_cases(Path(args.cases)) if c["cycle"] == args.date]
+    if not cases:
+        print(f"no labelled case for {args.date}: its commit is unknown", file=sys.stderr)
+        return 2
+    src = cycle.CYCLES / args.date
+    out = (Path(args.out) if args.out else OUT / time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())) / args.date
+    out.mkdir(parents=True, exist_ok=True)
+    for name in ("plan.json", "audit.md"):
+        shutil.copy(src / name, out / name)
+    shutil.copytree(src / "facts", out / "facts", dirs_exist_ok=True)
+    for stale in ("exists.json", "plan.revised.json"):
+        (out / stale).unlink(missing_ok=True)
+    scratch = Path(tempfile.mkdtemp(prefix="cycle-exists-eval-"))
+    saved = cycle.ROOT
+    # The core runner's bin/ask is the live one: the snapshot has no state/ or secrets/ to reach the core.
+    if not os.environ.get("CYCLE_ASK", "").strip():  # blank means unset, as ask_command reads it
+        os.environ["CYCLE_ASK"] = shlex.join(cycle.ask_command())
+    try:
+        cycle.ROOT = snapshot(cases[0]["sha"], scratch / "root")
+        os.environ["CYCLE_EXISTS"] = "on"  # so it revises; nothing here files
+        cycle.stage_exists(out, args.date, {"claude": cycle.model_run, "gh": gh_as_of(args.date),
+                                            "runner": cycle.runner_name(), "date": args.date})
+    finally:
+        cycle.ROOT = saved
+        shutil.rmtree(scratch, ignore_errors=True)
+    got = json.loads((out / "exists.json").read_text())
+    revision = got.get("revision") or {}
+    print(json.dumps({"out": str(out), "counts": got.get("counts"), "revised": revision.get("ok"),
+                      "did": revision.get("did"), "error": revision.get("error"),
+                      "final": [c.get("exists") for c in revision.get("final") or []]}, indent=1))
+    return 0
+
+
+def _hit(row: dict, paths: list[str]) -> bool:
+    cited = {w["path"].lstrip("./") for w in row.get("where") or [] if w.get("real")}
+    return any(c == p or c.startswith(p.rstrip("/") + "/") for c in cited for p in paths)
+
+
+def _attempt(x: Any) -> Any:
+    """An earlier attempt as one value: an issue number, or an evolve change id."""
+    if isinstance(x, dict):
+        x = x.get("issue") if x.get("issue") is not None else x.get("change")
+    if isinstance(x, str) and x.lstrip("#").isdigit():
+        return int(x.lstrip("#"))
+    return x
+
+
+def _same_attempt(got: Any, want: Any) -> bool:
+    got, want = _attempt(got), _attempt(want)
+    return got is not None and got == want
+
+
+def score(out: Path, cases_path: Path, max_run: int = 0) -> dict:
+    """The answers in OUT against the labels (runs 1..MAX_RUN only, when given)."""
+    cases = {c["id"]: c for c in load_cases(cases_path)}
+    by_case: dict[str, list[dict]] = {}
+    for row in rows(out / "results.jsonl"):
+        if row["id"] in cases and (not max_run or row["run"] <= max_run):
+            by_case.setdefault(row["id"], []).append(row)
+    turns = [r for rs in by_case.values() for r in rs]
+    n = len(turns)
+    if not n:
+        return {"turns": 0}
+    exists = [c for c in cases.values() if c["expect"] in ("yes", "partly")]
+    new = [c for c in cases.values() if c["expect"] == "no"]
+
+    def share(xs: list[bool]) -> float | None:
+        return round(sum(xs) / len(xs), 3) if xs else None
+
+    per_case = {}
+    for cid, rs in sorted(by_case.items()):
+        case = cases[cid]
+        got = [r["exists"] for r in rs]
+        per_case[cid] = {"expect": case["expect"], "got": got,
+                         "found": sum(g in ("yes", "partly") for g in got),
+                         "right_place": sum(_hit(r, case.get("paths") or []) for r in rs),
+                         "blocked": sum(bool(cycle_exists.blocks(r)) for r in rs),
+                         "repeat": [_attempt(r.get("repeat_of")) for r in rs]}
+    found = [r["exists"] in ("yes", "partly") for c in exists for r in by_case.get(c["id"], [])]
+    placed = [_hit(r, cases[r["id"]].get("paths") or []) for c in exists for r in by_case.get(c["id"], [])]
+    exact = [r["exists"] == cases[r["id"]]["expect"] for r in turns]
+    # With CYCLE_EXISTS=on, an item is dropped when blocks() says so: wrong unless the label is `yes`.
+    wrong_drop = [bool(cycle_exists.blocks(r)) for r in turns if cases[r["id"]]["expect"] != "yes"]
+    # The harm that counts: an item nothing in the code did, dropped. A `partly` one dropped lost its new part.
+    new_dropped = [bool(cycle_exists.blocks(r)) for r in turns if cases[r["id"]]["expect"] == "no"]
+    right_drop = [bool(cycle_exists.blocks(r)) for r in turns if cases[r["id"]]["expect"] == "yes"]
+    false_found = [r["exists"] in ("yes", "partly") for c in new for r in by_case.get(c["id"], [])]
+    cites = [w for r in turns for w in r.get("where") or []]
+    rep_expected = [r for r in turns if cases[r["id"]].get("repeat_of")]
+    rep_said = [r for r in turns if r.get("repeat_of")]
+    agree = [len(set(c["got"])) == 1 for c in per_case.values() if len(c["got"]) > 1]
+    cost = [((r.get("turn") or {}).get("cost_usd") or 0) for r in turns]
+    secs = [((r.get("turn") or {}).get("seconds") or 0) for r in turns]
+    calls = [((r.get("turn") or {}).get("turns") or 0) for r in turns]
+    summary = {
+        "turns": n, "cases": len(by_case),
+        "verdicts": dict(Counter(r["exists"] for r in turns)),
+        "exact": share(exact),
+        "found_existing": share(found),
+        "found_in_right_place": share(placed),
+        "said_exists_for_new": share(false_found),
+        "wrong_drops": sum(wrong_drop), "wrong_drop_rate": share(wrong_drop), "new_items_dropped": sum(new_dropped),
+        "right_drops": share(right_drop),
+        "unknown": share([r["exists"] == "unknown" for r in turns]),
+        "citations": len(cites), "citations_real": share([bool(w.get("real")) for w in cites]),
+        "repeat_recall": share([_same_attempt(r.get("repeat_of"), cases[r["id"]]["repeat_of"]) for r in rep_expected]),
+        "repeat_precision": share([_same_attempt(r.get("repeat_of"), cases[r["id"]].get("repeat_of")) for r in rep_said]),
+        "runs_agree": share(agree),
+        "cost_usd": round(sum(cost), 2), "cost_per_item": round(sum(cost) / n, 3),
+        "seconds_mean": round(sum(secs) / n), "seconds_max": max(secs), "calls_mean": round(sum(calls) / n, 1),
+        "failed_turns": sum(not (r.get("turn") or {}).get("ok", False) for r in turns),
+    }
+    (out / (f"score.r{max_run}.json" if max_run else "score.json")).write_text(json.dumps({"summary": summary, "cases": per_case}, indent=1))
+    return {"summary": summary, "cases": per_case}
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    r = sub.add_parser("run")
+    r.add_argument("--cases", default=str(CASES))
+    # Two runs per item: enough to see an answer that flips, at two thirds the cost of three.
+    r.add_argument("--runs", type=int, default=2)
+    r.add_argument("--only", default="")
+    r.add_argument("--out", default="")
+    r.add_argument("--parallel", type=int, default=cycle_exists.PARALLEL)
+    s = sub.add_parser("score")
+    s.add_argument("out")
+    s.add_argument("--cases", default=str(CASES))
+    s.add_argument("--max-run", type=int, default=0, help="score only runs 1..N, to compare two evals")
+    c = sub.add_parser("cycle")
+    c.add_argument("date")
+    c.add_argument("--out", default="")
+    c.add_argument("--cases", default=str(CASES))
+    args = ap.parse_args()
+    if args.cmd == "run":
+        return run(args)
+    if args.cmd == "cycle":
+        return replay_cycle(args)
+    print(json.dumps(score(Path(args.out), Path(args.cases), args.max_run), indent=1))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

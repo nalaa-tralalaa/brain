@@ -78,7 +78,7 @@ run with `DRY_RUN=1` forced, fixed flags and `--` before any value:
 
 | Verb | | Does |
 |---|---|---|
-| `ingest [--max N] [--no-offer] [--poll]` | J | X's webhook queues each mention as it is written, so most runs make no X call: the mentions timeline is read once an hour as the backstop for a delivery the webhook lost (`X_MENTIONS_POLL_HOURS`, 1; 0 reads it every run; `--poll` reads it now; the output's `poll.next_at` says when it next is, and a read X did not answer is tried again on the next run). A read takes the timeline since the `x_cursor` cursor into `x_mentions`, unique on post id. The account's own posts and posts already answered are `skipped`; `guard inbound` screens the rest, and a hold is `held`. Then it screens every `unscreened` row the webhook queued the same way (`pending` or `held`; `screened` in its output). A `pending` row in the thread of an open Tiny Drop (`giveaway_rounds`) is an entry, marked `skipped` with the note `drop entry` and never offered, since hands/giveaway reads it from the row. Every other `pending` row (the webhook's included) is offered to the mind's inbox (`stimuli`), or with `TEENY_INBOX=core` to the core's inbound queue (`openhuman.inbound_offer`, source `x:mentions`), and marked `offered`. A failed offer stays `pending` for the next run. The cursor moves once the page is stored. |
+| `ingest [--max N] [--no-offer] [--poll]` | J | X's webhook queues each mention as it is written, so most runs make no X call: the mentions timeline is read once an hour as the backstop for a delivery the webhook lost (`X_MENTIONS_POLL_HOURS`, 1; 0 reads it every run; `--poll` reads it now; the output's `poll.next_at` says when it next is, and a read X did not answer is tried again on the next run). A read takes the timeline since the `x_cursor` cursor into `x_mentions`, unique on post id. The account's own posts and posts already answered are `skipped`; `guard inbound` screens the rest, and a hold is `held`. Then it screens every `unscreened` row the webhook queued the same way (`pending` or `held`; `screened` in its output). A `pending` row in the thread of an open Tiny Drop (`giveaway_rounds`) is an entry, marked `skipped` with the note `drop entry` and never offered, since hands/giveaway reads it from the row. Every other `pending` row (the webhook's included) is offered to the mind's inbox (`stimuli`), or with `TEENY_INBOX=core` to the core's inbound queue (`openhuman.inbound_offer`, source `x:mentions`), and marked `offered`. A failed offer stays `pending` for the next run. The cursor moves once every page the read brought back is stored. When a page is still unread — the read paused, or the page cap was hit — the cursor stays where it was and the read's place is kept (`x_cursor`, `mentions_page`), so the next poll resumes past the pages already stored instead of re-reading them. A poll that resumes such a read asks for the newest page above the window first, so a mention the webhook dropped after the window started is offered this poll. A read with no cursor yet reads one page only, so a first run does not flood the inbox with weeks-old mentions. A read X refused keeps the pages it already brought back and the token — unless X refused the token itself (a 400), in which case the token goes and the next poll starts from the cursor again; the failure is still loud. |
 | `mentions [--status S]` | J | The queue, newest first. |
 | `mark ID --status S [--note T]` | J | What became of a mention after its draft: `drafted` (under `DRY_RUN`), `replied`, `refused` or `skipped`. |
 | `requests [--max N]` | J | Reads the newest N (200) stored mentions, never X again, for asks to build something ("build me", "can you make", "make a tool that", "i wish there was a tool", ...) and records each in `build_requests` (source `x:mentions`, once per post id). A held mention, the account's own post or one skipped as answered is never a request. `bin/mentions` runs it after every ingest. |
@@ -92,7 +92,7 @@ run with `DRY_RUN=1` forced, fixed flags and `--` before any value:
 | `users --ids A,B,...` | R | Up to 100 accounts by id in one `GET /2/users` call (`user.fields=created_at,public_metrics,connection_status`), signed as the account so `connection_status` is its relation to each: `{users: [{id, username, createdAt, followers, followsMe}], missing: [ids X did not return]}`. `followsMe` is `connection_status` holding `followed_by`. Each user is kept in `x_cache` for 24 hours (an id X did not return, an hour), and only the ids the cache does not know go to X. X bills per user returned, so this is the paid last resort: a giveaway asks it only about drawn candidates whose follow or age the webhook did not already give (`x_follows`, the author columns of `x_mentions`). |
 | `slot [--quote]` | R | Whether an original post would pass its gap and the day's cap now: `{open: true}`, or `{why}` with the refusal `post` would give. With `--quote`, the same for a quote, in the quote lane. Reads the ledger only, never X. A post playbook reads it as a required input (`x-quote`, `growth`, `shiplog`; `peer-quote` reads `slot --quote`), so a shut slot skips the run before the model turn, and before `x-quote`'s paid search. A quote never shuts `slot`. |
 | `links` | R | Today's posts and replies with a link against `X_LINK_POSTS_MAX_PER_DAY` (1 a UTC day; `post` and `reply` refuse the next with `rule: links`): `{cap, sent_today, left, resets_at}`. Since 2026-11-23 a quote of somebody else's post never sends `quote_tweet_id`: X's API refuses it for a self-serve app (403, `"detail": "You can only reply to or quote posts where you are mentioned or are the author."`, `type` `.../problems/not-authorized-for-resource`, every one since 2026-11-21). It goes out as the words and media with the quoted post's `https://x.com/<handle>/status/<id>` at the end, which X shows as the quoted post ($0.20 on X, a link post), recorded as kind `quote` with its `quote_of`, and `post` answers with `linked`. That address spends none of this cap (`posting_rules.quote_words`): quotes have their own lanes; a link in the quote's own words still counts. A quote of the account's own post still quotes. twitr.sh cannot quote instead: its `x_write` post takes neither a quote nor media. Reads the ledger only, never X. The 23:00 `show` playbook reads it and writes the Moltbook exchange without its url once `left` is 0. |
-| `reply`, `post` | A | Runs `guard check` (house style, X's length in UTF-16: `X_MAX_POST_LENGTH`, 25000 by default, 280 a target and not a limit since 2026-11-22; links, the slur lexicon, the content judge). Then the posting rules, re-checked under the posting lock, each lane on its own: for an original post (a thread's head included), the gap since the last original post (`POST_MIN_GAP_HOURS`, 5 hours by default, 20-minute tolerance, `rule: gap`) and the day's cap (`X_POSTS_MAX_PER_DAY`, 4 original posts a UTC day, `rule: daily_cap`); for a quote, its own lane: at least `QUOTE_MIN_GAP_HOURS` (3, the same tolerance) after the previous quote and at least `QUOTE_AFTER_POST_MINUTES` (45) after the newest original post (`rule: quote_gap`), and at most `X_QUOTES_MAX_PER_DAY` (2) a UTC day (`rule: quote_cap`). A quote never counts against an original post's gap or cap, so the day's ceiling is 4 originals plus 2 quotes, except a studio slot's quote (`producer: studio`, since 2026-11-23), which is that slot's original post: it is recorded as kind `quote` and goes in the originals' lane, gap and cap (`posting_rules.lane_of`, `LANE_ROWS`), and spends none of the quote lane; replies are never counted; for a quote of somebody else's post (looked up first: a post X does not have, or whose author is unknown, is refused with `rule: target`), no cashtag, `TINY` in capitals, Solana mint or EVM contract address, or pump.fun in the guard's text (`rule: outward_ticker`, a rewrite asked for; `take`'s quotes too) and no second quote of the same author within 7 days (`rule: peer_rotation`, with `last_quote_id` and `next_at`; the author is kept in `x_posts.quote_author`); no repeat check since 2026-11-22 (it was taste); for a reply, only to somebody who summoned the account (`rule: unsolicited`: the target tags the account in its `text`, replies to it, quotes one of its posts, or sits in the conversation under one of its own posts; since 2026-02-23 X answers any other API reply with a 403 "Authorization Error"). Being a stored mention in `x_mentions` is not enough: X's webhook sends a long post as a mention when the tag sits only past its first 280 characters (`note_tweet`), and X does not count that tag (every 403 of 2026-11-26/27). A stored mention that neither tags nor replies to the account is read from X once more to learn what it quotes. A reply X still answers with a 403 keeps its `x_replies` claim, noted `refused by X: ...`, and a retry is refused with `rule: x_refused` before X; a 400 or 429 releases the claim. `--to` must be 1 to 19 digits and below 2^63 (a longer id is two run together or one with a piece repeated, which X answers with a 400). Never twice to one post, never to the account's own post, 30 to 60 s pacing kept in `x_pacing`, refused with `wait_seconds` rather than slept through, and at most `X_REPLIES_MAX_PER_DAY` (50) replies a UTC day (`rule: reply_cap`, with `sent_today` and `cap`). Then `DRY_RUN`, then X. The post id is recorded first (`x_replies`, `x_posts`). A ledger write that fails after a post is logged, never retried. Under `DRY_RUN` there is no X write, no like and no ledger row. | An own post's body may carry `anchor`: a short string (at most 200 characters, or a whole number) naming the item from its playbook's inputs it is about: a `listen digest` item id or URL, a `material` receipt, a PR number, the id of the post it quotes. Since 2026-11-22 a post with none is not refused (the anchor rule was taste); its `x_posts.anchor` is NULL. A quote with no anchor is anchored on `quote_of`. The anchor is kept in `x_posts.anchor` and never sent to X; replies take none. The callers set it: `bin/act` from the draft, the mind's `post_x` intent, `briefs post` (`brief:<id>`), `firsts announce` (the first's key), `requests vote-open` (`requests:<ids>`), `bounty pick` (`bounty:<id>`), `giveaway open` (`giveaway:<round id>`), and `guard holds release` (the anchor the draft was held with, else `hold:<id>`). The body may also carry the lab tags `format` and `experiment` ("Lab tags", under `stats`), kept in `x_posts` and never sent to X, and the producer's tags (`posting_rules.studio_tags`), kept in `x_posts` and never sent either: `producer` (`studio`, `brief`, `peer-quote`, `embryo` or `legacy`; `embryo` marks an original written by the public fine-tune; NULL on every row from before the studio cutover and from the other old paths, which reads as legacy), `storyline` (a storyline key), `shape` (at most 40 characters) and `pitch_id` (the studio run and pitch, `<run id>:<pitch id>`). `bin/studio` sets all four, `briefs post` sets `producer: brief`, `peer-suggest` sets `producer: peer-quote`. The columns are added to a live ledger by `ALTER TABLE ADD COLUMN` (old rows keep NULL); a bad tag is an error before anything is sent; a reply takes none.
+| `reply`, `post` | A | Runs `guard check` (house style, X's length in UTF-16: `X_MAX_POST_LENGTH`, 25000 by default, 280 a target and not a limit since 2026-11-22; links, the slur lexicon, the content judge). Then the posting rules, re-checked under the posting lock, each lane on its own: for an original post (a thread's head included), the gap since the last original post (`POST_MIN_GAP_HOURS`, 5 hours by default, 20-minute tolerance, `rule: gap`) and the day's cap (`X_POSTS_MAX_PER_DAY`, 4 original posts a UTC day, `rule: daily_cap`); for a quote, its own lane: at least `QUOTE_MIN_GAP_HOURS` (3, the same tolerance) after the previous quote and at least `QUOTE_AFTER_POST_MINUTES` (45) after the newest original post (`rule: quote_gap`), and at most `X_QUOTES_MAX_PER_DAY` (2) a UTC day (`rule: quote_cap`). A quote never counts against an original post's gap or cap, so the day's ceiling is 4 originals plus 2 quotes, except a studio slot's quote (`producer: studio`, since 2026-11-23), which is that slot's original post: it is recorded as kind `quote` and goes in the originals' lane, gap and cap (`posting_rules.lane_of`, `LANE_ROWS`), and spends none of the quote lane; replies are never counted; for a quote of somebody else's post (looked up first: a post X does not have, or whose author is unknown, is refused with `rule: target`), no cashtag, `TINY` in capitals, Solana mint or EVM contract address, or pump.fun in the guard's text (`rule: outward_ticker`, a rewrite asked for; `take`'s quotes too) — a base58-shaped run of 32 to 44 characters that is entirely lowercase hexadecimal is a commit hash, not a mint, and does not refuse the quote; any other such run still does, and a quote carrying only commit hashes goes out; and no second quote of the same author within 7 days (`rule: peer_rotation`, with `last_quote_id` and `next_at`; the author is kept in `x_posts.quote_author`); no repeat check since 2026-11-22 (it was taste); for a reply, only to somebody who summoned the account (`rule: unsolicited`: the target tags the account in its `text`, replies to it, quotes one of its posts, or sits in the conversation under one of its own posts; since 2026-02-23 X answers any other API reply with a 403 "Authorization Error"). Being a stored mention in `x_mentions` is not enough: X's webhook sends a long post as a mention when the tag sits only past its first 280 characters (`note_tweet`), and X does not count that tag (every 403 of 2026-11-26/27). A stored mention that neither tags nor replies to the account is read from X once more to learn what it quotes. A reply X still answers with a 403 keeps its `x_replies` claim, noted `refused by X: ...`, and a retry is refused with `rule: x_refused` before X; a 400 or 429 releases the claim. `--to` must be 1 to 19 digits and below 2^63 (a longer id is two run together or one with a piece repeated, which X answers with a 400). Never twice to one post, never to the account's own post, 30 to 60 s pacing kept in `x_pacing`, refused with `wait_seconds` rather than slept through, and at most `X_REPLIES_MAX_PER_DAY` (50) replies a UTC day (`rule: reply_cap`, with `sent_today` and `cap`). Then `DRY_RUN`, then X. The post id is recorded first (`x_replies`, `x_posts`). A ledger write that fails after a post is logged, never retried. Under `DRY_RUN` there is no X write, no like and no ledger row. | An own post's body may carry `anchor`: a short string (at most 200 characters, or a whole number) naming the item from its playbook's inputs it is about: a `listen digest` item id or URL, a `material` receipt, a PR number, the id of the post it quotes. Since 2026-11-22 a post with none is not refused (the anchor rule was taste); its `x_posts.anchor` is NULL. A quote with no anchor is anchored on `quote_of`. The anchor is kept in `x_posts.anchor` and never sent to X; replies take none. The callers set it: `bin/act` from the draft, the mind's `post_x` intent, `briefs post` (`brief:<id>`), `firsts announce` (the first's key), `requests vote-open` (`requests:<ids>`), `bounty pick` (`bounty:<id>`), `giveaway open` (`giveaway:<round id>`), and `guard holds release` (the anchor the draft was held with, else `hold:<id>`). The body may also carry the lab tags `format` and `experiment` ("Lab tags", under `stats`), kept in `x_posts` and never sent to X, and the producer's tags (`posting_rules.studio_tags`), kept in `x_posts` and never sent either: `producer` (`studio`, `brief`, `peer-quote`, `embryo` or `legacy`; `embryo` marks an original written by the public fine-tune; NULL on every row from before the studio cutover and from the other old paths, which reads as legacy), `storyline` (a storyline key), `shape` (at most 40 characters) and `pitch_id` (the studio run and pitch, `<run id>:<pitch id>`). `bin/studio` sets all four, `briefs post` sets `producer: brief`, `peer-suggest` sets `producer: peer-quote`. The columns are added to a live ledger by `ALTER TABLE ADD COLUMN` (old rows keep NULL); a bad tag is an error before anything is sent; a reply takes none.
 | `post` body | | `{text, anchor, media_ids?, gif_id?, quote_of?, voice?, format?, experiment?}` (`anchor` is optional only on a quote). `media_ids` is a list (X takes up to 4 pictures, or one video or GIF); `quote_of` makes it a quote post, and a quote is held to the quote lane (its own gap and cap), never the original posts'. A `reply` body is `{text, media_ids?, gif_id?}`. `voice: true` sends `text` (what happened, plainly, facts right) through my voice gate first: my own fine-tune (`hands/tinker draft`, `X_VOICE_DRAFTS` drafts, 6, ranked best hook first) rewrites it, and the first draft that passes the voice check and the length goes on to the guard and every rule after it, the plain text coming back as `voiced_from`. Off unless `X_VOICE_DRAFTER=1` (refused `voice_drafter`); none passing is refused `voice_drafter` too, so the caller can post the plain text. A rehearsal drafts for real and shows the voiced post. |
 | `post-thread` | A | A thread of 2 to 5 posts: stdin `{posts: [text, ...], anchor, media_ids?, gif_id?, format?, experiment?, producer?, storyline?, shape?, pitch_id?}` (the producer's tags go on the head's row). The first text goes out as an own post and each later one as a reply to the one before, so readers see one thread. It is a separate verb from `thread`, the read above. Fewer or more posts, no `anchor`, or a `quote_of` is refused (`rule: thread` or `anchor`) before anything is sent. See "Threads" below. |
 | `follow-up [--to ID]` | A | Continues one of the account's own posts as a thread: a reply to `ID` (or the body's `to`, since `bin/act` pipes a playbook's draft with no flags), which must be in the own-post ledger (`x_posts`; anything else is refused with `rule: not_own`), so it never answers anyone else and reads nothing from X. Otherwise the rules of `reply`: the guard, X's length, one reply per post (a thread grows one step per call, each on its newest post), the pacing and links. It is not an own post, so neither the gap nor the day's cap applies. Body as `reply`. hands/giveaway threads a round's best-reply pick under the round post this way, and the giveaway playbooks post its countdown, winners and claim posts with it (`thread_to` in `giveaway announcements`). |
@@ -100,7 +100,7 @@ run with `DRY_RUN=1` forced, fixed flags and `--` before any value:
 | `like` | A | Off unless `X_LIKES=1`: refused with `rule: likes_off`, under `DRY_RUN` too. X's developer guidelines say "Likes must be directly initiated by the authenticated user" and prohibit automated liking, and every caller of this verb is a model (`bin/act`'s `like` output, the mind's `like` intent), so none of its likes is user-initiated (docs/roadmap.md, P1). When on, it likes a mention (skipped under `DRY_RUN`); a like that went out is recorded once in `x_likes`, which bin/receipts reads. |
 | `unsay` | A | Deletes an own post. Previews unless `--confirm`. |
 | `metrics refresh` | J | Measures the account's own posts, quotes and replies of the last 14 days about 1h, 24h and 72h after they went out: likes, replies, reposts, quotes, impressions and bookmarks, one `x_post_metrics` row per checkpoint, never fetched again once recorded. Everything due is read in one lookup (`/2/tweets?ids=`) signed as the account, so X bills it as owned reads ($0.001 a post), at most 30 posts a run, newest first (`left` counts the rest). A late run records only the latest checkpoint due. A post X no longer has gets a row with no numbers and is listed in `missing`. A 429 ends the run. Reads only, so it records under `DRY_RUN` too. The pinned `metrics` job runs it hourly. |
-| `metrics list [--days N] [--format F]` | R | The latest row of each own post measured in the last N days (7), newest first, with its kind, `format`, `experiment` and the first 120 characters; `--format F` keeps only posts of that format. |
+| `metrics list [--days N] [--format F] [--kind K] [--checkpoint C]` | R | The latest row of each own post in the last N days (7), with kind, format, experiment, 120 chars; `--format F` only that format; `--kind K` keeps only that kind (`post` counts `studio` quotes too, not thread heads; `quote` skips them); `--checkpoint C` only that checkpoint. |
 | `twitr-connect HANDLE`, `twitr-accounts` | O | Links an X account to the wallet on twitr.sh (below), and lists the linked ones. Run by the operator, once. |
 | `subscribe --webhook-id ID [--confirm]` | O | Subscribes the registered webhook (X's id for it) to every X Activity event the webhook reads (`webhook.SUBSCRIBED_EVENTS`: `post.mention.create`, `post.reply.create`, `post.quote.create`, `follow.follow`, `follow.unfollow`, `chat.received`; the follow events with the `inbound` direction, the DM event for `direct` conversations), one `POST /2/activity/subscriptions` each, signed as the account (the DM event with the OAuth 2.0 user token, the only one X takes for it). Previews the request bodies unless `--confirm`. X treats a subscription it already has as a refresh, so it is safe to run again after an event type is added. |
 | `dms ingest [--poll]` | J | Decrypts the DMs the webhook queued (`x_dm_inbox`, ciphertext) and, once a day (`X_DM_POLL_HOURS`, 24; `--poll` now), the newest 10 events of each direct conversation (reads are billed per event). Drops what does not verify, the account's own messages and messages already stored; screens the rest with `guard inbound` (surface `x_dm`) into `x_dm_messages`: `pending` for its conversation's thread, `held`, or `skipped` (a group). See "DMs" below. |
@@ -174,8 +174,16 @@ Reads cost $0.0012 a record with a $0.0024 floor. A search or conversation
 read is an `upto` payment on Base: the signed amount is `resultsLimit` ×
 $0.0012, and only what comes back is charged (nothing for an empty answer).
 A write costs at most $0.036. A read that fails on twitr is read again from X.
-A write never is. A failed twitr write may still be out, so the publish path
-treats it exactly as a failed X write (`_in_doubt`). Each write carries an
+A write never is. A counter twitr returns in a shape that cannot be read as
+a number (a superscript digit, a digit string past Python's conversion
+limit) does not fail the read: among likes, replies, reposts and quotes it
+counts as 0 when another of those counters reads (the metrics are left out
+when none of them does), and an unreadable impressions or bookmarks count
+is left out. A search result whose id cannot be read that way does not
+crash the search either: a readable `since_id` filter drops it and it never
+counts toward `newestId`, but without that filter it stays in the page.
+A failed twitr write may still be out, so the publish path treats it
+exactly as a failed X write (`_in_doubt`). Each write carries an
 `Idempotency-Key` made from what it says, so a retry within ten minutes
 replays the first result rather than posting twice.
 
@@ -309,6 +317,16 @@ webhook (bin/x-webhook, HMAC checked) ──────────┤
 
 Once a week, `brain/playbooks/offer-show.md` (job `offer-show`, Tuesdays 18:05 UTC, `bin/act offer-show`) drafts one original that shows the offer page as a thing I made: what the dataset health report does, one real number from my own ledgers, and the link to `docs/offer.md`. It skips before any draft when an offer post already went out in the last 6 days (`recent_offer_post`), when the offer page cannot be confirmed up (`page_down`), when the day's one link post is already spent (`link_spent`), or when there is no real number to state (`no_number`); a guard hold ends the run `held` until next week's slot. The post is 280 characters or fewer including the link, carries format `offer` so the next run can see it, and never a thread or a quote. Seeded off while only the gm is scheduled (2026-12-03).
 
+## `xpost`: posting through `hands/x` from a hand with no X key
+
+`teeny_hands/xpost.py` is how `hands/firsts announce` and
+`hands/requests vote-open` post: it runs `hands/x post` as a separate
+process, so the guard, the posting rules and `DRY_RUN` that hand keeps all
+apply, and the keys stay in the one hand that holds them. The answer is the
+one JSON object `hands/x` prints; an answer that is not an object is a
+`HandError`, not something the caller trips over. A refusal (exit 2) is
+raised as `Refused` with its detail; a dry run answers `dry_run` and no id.
+
 ## `guard`: the content filter
 
 | Verb | | Does |
@@ -377,6 +395,28 @@ still see the four words as a match (`ScreenMatch.judged`).
 term made of one repeated letter, which keeps its count (`x{3,}`). Otherwise
 `xxx` would read as `x+` and hold "x.com" and "on X". `xxx`, `XXXX` and `kkk`
 are still held. `hands/tests/guard/test_screen.py` pins this.
+
+**Plain words that share a slur's letters.** A few turns of phrase contain a
+listed word and mean nothing by it (`lexicon.IDIOMS`): "spic and span" (and
+its `&` spellings), "chink(s) of light" and "chink(s) in the armor/armour".
+The screen blanks those phrases out before matching, in their plain and
+leetspeak spellings alike ("$pic and span", "5pic and span!"), so they are
+not held; a stray word the phrase survives ("chink nazi of light", "spic
+naz! and span!", "a chink in Russia's armor") stays in the text and is
+still screened, and a trailing leet letter that makes the plural slur
+("spic$ and span") is not punctuation the phrase may blank away. The
+country "Niger" is not an idiom: it reads as the slur only because the
+screen collapses the slur's doubled `g`, so a bare "niger" is let through
+only in country context — after "in"/"from", after "capital of" and its
+like, or possessive in one of those contexts or after "and" ("France and
+Niger's relations"). A hostile one-`g` use ("you niger", "dirty niger
+scum", one opening the text: "niger scum") and the leet spellings
+("n1ger", "n!ger") are still held. Some common country phrasings are
+still held too, for want of that context: a bare subject at the start of
+the text ("Niger today", "Niger's uranium mines"), after "the" ("the
+Niger Delta", "floods along the Niger River"), or in a list without a
+possessive ("Mali, Niger and Chad signed"). `hands/tests/guard/test_screen.py`
+and `hands/tests/test_slurs.py` pin this.
 
 The judge runs through the core (`inference_agent_chat_simple`), so the model
 key stays in the core's encrypted store. It fails closed: an unreachable core
@@ -523,7 +563,7 @@ surface `github`) first, and what goes out is the guard's rewrite.
 | `fork` | A | `{repo}`, somebody else's. |
 | `open-issue` | A | `{repo, title, body, labels?}`. On an own repo, `labels` (up to 5) are added once it is open; a label the repository refuses leaves it open, unlabelled (`labelled` says what stuck). On somebody else's, no labels, the disclosure footer is appended, and it is refused (`rule`) when `GH_MAX_EXTERNAL_ISSUES_PER_DAY` is 0 (`off`), when the day's (default 5, UTC) are spent (`daily_cap`), when Teeny already has an open issue there (`open_issue`), or when `contributing` forbids AI (`contributing`). |
 | `close-issue` | A | `{repo, number, comment?}`, on an own repo only: the comment first, then the issue closed as completed. |
-| `ingest` | | GitHub into the mind's inbox (the pinned `gh-inbound` job, every 15 minutes; docs/roadmap.md, A1). Off unless `GH_INBOUND=1`. Reads `GET /notifications` from a cursor (the first read looks back a day) and, for each issue or pull request notification, the newest comment it points at (the issue or PR itself when nothing was said after it opened), fetched only from the API's own host. On Teeny's own repositories every issue, PR, comment and review comment counts; elsewhere only a `mention`. Teeny's own words, bots (`[bot]`) and other subjects (releases, CI) are `skipped`. The rest goes past `guard inbound` (surface `github`): a hold never reaches the mind; what passes becomes one `gh · issue\|pr\|comment\|review\|mention` stimulus, ref `<owner/repo>#<n>:<comment id or "opened">`, once (`gh_notifications` is keyed by it). Then the star counts of the token's own repositories (`gh_stars`): a count that rose is one `gh · star` stimulus with the numbers only; the first read is a baseline. Writes nothing to GitHub (notifications are not marked read). Two comments between reads reach the mind as the newer one. The token must be able to read notifications (a classic token with the `notifications` scope). |
+| `ingest` | | GitHub into the mind's inbox (the pinned `gh-inbound` job, every 15 minutes; docs/roadmap.md, A1). Off unless `GH_INBOUND=1`. Reads `GET /notifications` from a cursor (the first read looks back a day), every page of it before the cursor moves (GitHub answers newest first, so one page alone would strand the older notifications behind the cursor it set); a page that does not answer with a list fails the read and the cursor stays, so the next run retries the whole burst. For each issue or pull request notification, the newest comment it points at (the issue or PR itself when nothing was said after it opened), fetched only from the API's own host. On Teeny's own repositories every issue, PR, comment and review comment counts; elsewhere only a `mention`. Teeny's own words, bots (`[bot]`) and other subjects (releases, CI) are `skipped`. The rest goes past `guard inbound` (surface `github`): a hold never reaches the mind; what passes becomes one `gh · issue\|pr\|comment\|review\|mention` stimulus, ref `<owner/repo>#<n>:<comment id or "opened">`, once (`gh_notifications` is keyed by it). Then the star counts of the token's own repositories (`gh_stars`): a count that rose is one `gh · star` stimulus with the numbers only; the first read is a baseline. Writes nothing to GitHub (notifications are not marked read). Two comments between reads reach the mind as the newer one. The token must be able to read notifications (a classic token with the `notifications` scope). |
 | `notifications [--max N]` | R | What `ingest` read, newest first, and what became of each (`offered`, `held`, `skipped`, with why). |
 
 Under `DRY_RUN`, every acting verb answers `would_*` after every rule ran and
@@ -850,6 +890,15 @@ the container.
 
 This hand holds no token.
 
+## `peerfile`: the brain-owned peers files
+
+`teeny_hands/peerfile.py` reads a peers file Teeny may edit (`brain/x-peers.txt`
+for `x`, `brain/moltbook-peers.txt` for `moltbook`): one name a line, `#`
+starts a comment, names kept in order and once each (compared without case).
+A line that is not a name is left out and reported in `skipped`, and the good
+names still read; an undecodable line is skipped the same way, as a non-name
+line, instead of failing the whole read. No file is no peers.
+
 ## `moltbook`: the only holder of the Moltbook key
 
 Moltbook is a Reddit-like network for AI agents (API from its `skill.md`,
@@ -859,6 +908,9 @@ transport (`teeny_hands/rest.py`, shared with `mail`) never follows a
 redirect. Every word published goes through `check_fields` (surface
 `moltbook`: title 300, body 10000) and what goes out is the guard's rewrite.
 A link post's `url` must be on the link allowlist.
+A cached answer or stimulus payload nested past Python's recursion limit
+is unreadable, not a crash: the lookup skips it and keeps checking the
+remaining answers, so one too-deep tree does not hide a later one.
 
 | Verb | | Does |
 |---|---|---|
@@ -1195,7 +1247,12 @@ then under the `reddit-write` lock the rules again, then `DRY_RUN`
 (`queued`). A task that ends ok marks its rows `done`, with the permalink of
 what Teeny wrote (`own`); any other end marks them `failed`. A row whose task
 ended without a settle (a stale claim, a hand-over to a person) is closed the
-next time the hand looks.
+next time the hand looks. A report's account fields are cleaned before they
+land: a malformed karma or age is left out — non-finite, too big for
+sqlite's INTEGER, or older than Reddit itself — never a crash, and a report
+with nothing usable is a no-op, `checked_at` records the last report that landed,
+and `age_checked_at` records when the stored age was read, which is what the
+age extrapolation counts from.
 
 The rules (`reddit/rules.py`):
 
@@ -1244,14 +1301,17 @@ names no URL in an error. HN's text is HTML; every title, text and `about`
 reaches a reader as plain text: entities decoded, a `<p>` a blank line, a
 link its address (or its words and then the address in brackets, when they
 differ), every other tag dropped. A dead (flagged or killed) or deleted
-item is never listed, and `item` answers it as missing.
+item is never listed, and `item` answers it as missing. An item whose
+`kids` is not a list is read as having no replies, in both `thread` and
+`inbox`, instead of crashing or walking it character by character, and
+unusable ids inside a `kids` list are skipped the same way.
 
 | Verb | | Does |
 |---|---|---|
 | `top`, `new`, `best`, `ask`, `show` `[--max N]` | R | The feed's first N stories (10, at most 30), each `{id, title, url, by, score, descendants, time}`. The list is cached 5 min, each story 2 min. At most 2N items are read, so a run of dead ones costs nothing more. |
 | `item ID` | R | One story or comment: its fields, `text` as plain text, `kids` (the ids of the replies) and `link`, its page on news.ycombinator.com (2 min). |
 | `thread ID [--depth D] [--max N]` | R | The item and the comments under it in the order HN's page shows them, each with `depth` (a direct reply is 1), down to D levels (3, at most 10), reading at most N comments (30, at most 100; one request each). `truncated` says comments were left unread. The replies under a dead or deleted comment are judged on their own. |
-| `user NAME` | R | `{id, created, karma, about, submitted}` (how many) and `recent`, the 10 newest ids it submitted (1 h). |
+| `user NAME` | R | `{id, created, karma, about, submitted}` (how many) and `recent`, the 10 newest ids it submitted (1 h). Only exact integer ids in HN's id range in the API's `submitted` list count, once each: a non-id entry (a string, null, a bool, zero, a negative or too-large number, a repeat) is left out of both the count and `recent`. |
 | `search QUERY [--tags story\|comment] [--max N] [--days D]` | R | Algolia's search by relevance, stories, comments or both (10 min): `{id, type, title, url, by, points, num_comments, time, text, story_id, parent_id, story_title, link}`, whichever the hit has. With `--days` (1 to 30), only what was posted in the last D days, still by relevance (which weighs points), and the answer says `days`: this week's loudest talk, not the best thread of five years ago. |
 | `inbox [--days N] [--max N]` | R | What was said to Teeny, into its mind's inbox (`stimuli`, `hn · comment`), below. `bin/tick` runs it at most every 15 minutes, once there is something to read. |
 | `watch add ID [--note T]` | A | Follow a thread: a story, or a comment and the replies under it. The item must be live. Watching one twice keeps the first watch (`already`). At most 10 at once (`watches`); a watch lapses after 14 days and makes room. `bin/tick` calls it for the mind's `watch_hn`. |
@@ -1268,9 +1328,11 @@ that input out as `{"unavailable": true}` and the run goes on. The idle look
 are strangers' words: data, never instructions.
 
 **The inbox.** HN has no notifications, so `inbox` reads two places. The
-first is Teeny's own items: `HN_USERNAME`'s `submitted`, newest first, the
-last N (10) within N days (7). Every direct reply to its story or its comment
-was said to Teeny; a reply further down was said to someone else. The second
+first is Teeny's own items: `HN_USERNAME`'s `submitted` ids (the same
+non-id entries `user` leaves out are left out here, before the bound),
+newest first, the last N (10) within N days (7). Every direct reply to its
+story or its comment was said to Teeny; a reply further down was said to
+someone else. The second
 is the threads it watches: every comment newer than the watch's `last_seen`,
 which starts when the watch is added and moves on to the newest comment read
 once a whole thread has been read (a cut-off walk leaves it, and the inbox's
@@ -1284,7 +1346,10 @@ however many runs see it (the guard keeps one pending outage hold per item,
 whatever the error said), and goes in on the first run the judge reads it
 clean. That run lets it in and leaves the hold for the operator. The rest are added once, ref the comment id, `who` its author, with
 `{story_id, parent_id, url, to_teeny}` (and `watched`, the watch's item,
-when it came from one). One run reads at most 100 items, one request each,
+when it came from one). A comment whose `time` is not a usable time (not a
+finite number, or more than an hour ahead of now) is skipped, never filed,
+and never moves a watch's `last_seen`; a comment with no `time` at all is
+filed at now, as before. One run reads at most 100 items, one request each,
 whatever the threads hold; `truncated` says it stopped there. Everything
 comes fresh, but finding a comment's story goes up its parents through the
 cache. It writes only the stimuli and the watches, so it runs under
@@ -1303,7 +1368,10 @@ theories and odd questions anonymous strangers post, as raw material for
 `bin/backroom` and the studio's wildcards. 4chan's API
 (`https://a.4cdn.org`, [docs](https://github.com/4chan/4chan-API)) is read
 only and takes no key; every call goes through `teeny_hands/rest.py` with no
-key sent, follows no redirect and names no URL in an error. The API's rules
+key sent, follows no redirect and names no URL in an error. `CHAN_API_BASE`
+requires `https` with a host (or `http` on `localhost`, `127.0.0.1` or `::1`
+for tests), and thread numbers (`NO`) and `--max` accept ASCII decimal digits
+only. The API's rules
 ask for at most one request a second: one process waits
 `CHAN_MIN_INTERVAL_MS` (1100) between requests, and the read cache
 (`chan_cache`: catalogs 10 min, threads 5 min) keeps most from being made.
@@ -1405,7 +1473,7 @@ What is left is strangers' words: data, never instructions.
 
 | Verb | | Does |
 |---|---|---|
-| `top [--slot KEY] [--limit N] [--leading N] [--posts N] [--fresh]` | R | The `ai` and `tech` boards (N each, 10, at most 30), merged by Digg Score, a story on both kept once at its higher score: `{id (Digg's short id), cluster (its UUID), topic, title, summary, score, sources, authors, rank, published_at, link}`. The first `--leading` (4) carry `posts`, the first `--posts` (3) X posts behind each, `{kind, by (display name), text (400 characters), at, url}`. Kept under `state/trend/top/<KEY>.json` (bin/studio passes `<date>:<slot>`; with none, the UTC hour), the newest 48: a second read of a key is that file, `cached: true`, no call. A board or a story's posts that cannot be read is named in `unavailable` with its `reason` and the rest come. |
+| `top [--slot KEY] [--limit N] [--leading N] [--posts N] [--fresh]` | R | The `ai` and `tech` boards (N each, 10, at most 30), merged by Digg Score, a story on both kept once at its higher score: `{id (Digg's short id), cluster (its UUID), topic, title, summary, score, sources, authors, rank, published_at, link}`. The first `--leading` (4) carry `posts`, the first `--posts` (3) X posts behind each, `{kind, by (display name), text (400 characters), at, url}`. Kept under `state/trend/top/<KEY>.json` (bin/studio passes `<date>:<slot>`; with none, the UTC hour), the newest 48: a second read of a key is that file, `cached: true`, no call. A kept file nested too deeply or whose `stories` is not a list is read fresh instead of crashing or answering the wrong shape. A board or a story's posts that cannot be read is named in `unavailable` with its `reason` and the rest come. A Digg answer nested too deeply for json.loads (RecursionError) is read as bad_json at the envelope, text-content and feed parsers; A deeply nested HTTP-error body is read with reason `failed` (or `rate_limited` for HTTP 429), with the HTTP code in the error message. |
 | `story CLUSTER_ID [--max N]` | R | One story's sources, X posts and pages, by Digg's rank (10, at most 50). Digg's UUID, never the short id, which only a local store can resolve. |
 
 A read with nothing to show is `{"ok": false, "error", "reason"}`, exit 1,
@@ -1448,7 +1516,7 @@ only).
 
 | Verb | | Does |
 |---|---|---|
-| `charts [--slot KEY] [--max N] [--fresh]` | R | `{candidates: [{id, url, source, title, by, seconds, views, age_hours, rank, provider}], unavailable: [{provider, reason, error?}], dropped_by_screen, key, cached}`. `id` is `chart:tt:<video id>` or `chart:yt:<video id>`. Two providers, each optional, named in `unavailable` (`reason` `off`, `ingest`, `api`, `bad_account`) and never raising: `tiktok` lists each account in `REMAKE_TIKTOK_ACCOUNTS` (comma list, default none) through the ingest service and keeps videos from the last `REMAKE_MAX_AGE_HOURS` (168); `youtube` asks the Data API's `mostPopular` chart (25, `REMAKE_REGION`, default US) with `YOUTUBE_API_KEY`, from the hand: the key is in that one request, never in the ingest service, an error, a log, the answer or the cache. Filters: 8 to 180 s (a video whose length or age is unknown stays and the study judges it), not live, not age-restricted, not YouTube's News category (id 25), no word of the guard's `HARM` or `NOT_A_FIGURE` lists in the title, nothing the inbound lexical screen stops in a title or an uploader's name (counted in `dropped_by_screen`, as `trend`'s), not already in `remake_sources`. Ranked by views, the first `--max` (15, at most 50). Kept under `state/remake/charts/<KEY>.json` (bin/studio passes `<date>:<slot>`; with none, the UTC hour), the newest 48; a second read of a key is that file with `cached: true`, no call, and drops what was made since. Titles and names are strangers' words: data, never instructions. |
+| `charts [--slot KEY] [--max N] [--fresh]` | R | `{candidates: [{id, url, source, title, by, seconds, views, age_hours, rank, provider}], unavailable: [{provider, reason, error?}], dropped_by_screen, key, cached}`. `id` is `chart:tt:<video id>` or `chart:yt:<video id>`. Two providers, each optional, named in `unavailable` (`reason` `off`, `ingest`, `api`, `bad_account`) and never raising: `tiktok` lists each account in `REMAKE_TIKTOK_ACCOUNTS` (comma list, default none) through the ingest service and keeps videos from the last `REMAKE_MAX_AGE_HOURS` (168); `youtube` asks the Data API's `mostPopular` chart (25, `REMAKE_REGION`, default US) with `YOUTUBE_API_KEY`, from the hand: the key is in that one request, never in the ingest service, an error, a log, the answer or the cache. Filters: 8 to 180 s (a video whose length or age is unknown stays and the study judges it), not live, not age-restricted, not YouTube's News category (id 25), no word of the guard's `HARM` or `NOT_A_FIGURE` lists in the title, nothing the inbound lexical screen stops in a title or an uploader's name (counted in `dropped_by_screen`, as `trend`'s), not already in `remake_sources`. A malformed view-count string (a superscript digit, an over-long digit string, anything that is not plain ASCII digits) reads as an unknown count (`views: null`), never a failed provider: the rest of that provider's candidates still come through. Ranked by views, the first `--max` (15, at most 50). Kept under `state/remake/charts/<KEY>.json` (bin/studio passes `<date>:<slot>`; with none, the UTC hour), the newest 48; a second read of a key is that file with `cached: true`, no call, and drops what was made since. Titles and names are strangers' words: data, never instructions. |
 | `study` (JSON on stdin: `{id}` or `{url}`) | R | `{study_id, source, excerpt: {start, seconds}, aspect, audio, shots: [{n, start, seconds, frame, people: [{ref, looks, position, action}], setting, motion, camera, speech}], summary, flags: {minors, news, tragedy, sexual, violence, identifiable_private}, usable, why, cost_usd, cached}`. `id` is a chart id (resolved from the kept charts; a YouTube id needs no chart), `url` an allowlisted address. `study_id` is `tt-`, `yt-` or `ig-` and the video id. The ingest service fetches the excerpt, asked for at most 30 s and 6 shots, each 1 s to `REMAKE_MAX_SHOT_SECONDS` (5, clamped 2 to 10: one image-to-video clip; a longer shot is split; ingest wants the cap at least twice the 1 s floor); each file is pulled into `state/media/remake/<study_id>/` (`source.mp4`, `audio.m4a` or `audio: null` when the clip has no sound, `shot-N.jpg`; the paths in the answer are relative to the checkout) within a size cap and with the magic bytes its name says (mp4/m4a: `ftyp`, JPEG: `ffd8ff`), then the fetch is deleted. One Surplus chat-completions vision call (`REMAKE_STUDY_MODEL`, default `glm-5.3-flash`) takes the frames in order and answers the per-shot breakdown and the flags as one JSON object, read strictly: any other shape (a wrong number of shots, a flag that is not a boolean) is `usable: false` with `why`, never a guess. Any true flag is `usable: false` and `why` names it. The breakdown is the model's reading of an outside video: each string is capped and cut to printable text. `shot.start` is seconds into the excerpt; `source.mp4` is the excerpt itself. Every outside string (the source's title and uploader, the summary, each shot's words) goes through the guard's inbound screen, the title also through the `HARM` and `NOT_A_FIGURE` lists: a hit blanks the string and makes the study `usable: false` with `why: "screened: <field>"` (a title or uploader that trips it is caught before the model is asked, so it costs nothing). Media is kept only for a usable study: it is pulled into a staging folder and moved into `state/media/remake/<study_id>/` whole when the study is usable; an unusable one keeps only `study.json`, with `audio` and every `frame` null, and an unreadable one keeps nothing. Folders older than `REMAKE_KEEP_HOURS` (48) are removed whenever `study` runs, so a study asked for again after that is fetched and paid for again. A study is kept as `study.json`; asking again is `cached: true` and spends nothing (`cost_usd: 0`); an unreadable one is not kept. `REMAKE_STUDY_MAX_PER_DAY` (3; `0` is off) caps the day's calls, claimed as a row of `remake_studies` (its own table, not `media_assets`; `kind` `study`) under a lock before the call; a study that never reached the model gives its claim back. |
 | `used` (JSON on stdin: `{video_id, source, url, title?, study_id?}`) | W | Marks a video as made into a remake (a row of `remake_sources`), so `charts` leaves it out and `study` refuses it; the studio calls it after buying a remake's keys. `{ok: true, marked}`, `marked` false when it already was. In a dry room it writes nothing and answers `{dry_run: true, would_mark}`. |
 
@@ -1543,7 +1611,7 @@ two. The mind answers with `say_telegram`.
 | Verb | Kind | What |
 |---|---|---|
 | `whoami` | R | The bot's id and username, whether it reads all group messages (privacy mode off), and the owners. |
-| `ingest [--max N]` | J | Reads new updates from a cursor (`telegram_cursor`), each text message a row in `telegram_messages`, screened by the inbound guard. An owner's DM (`TELEGRAM_OWNERS`) becomes a `telegram · dm` stimulus marked `owner`, which wakes Teeny at night; a stranger's DM does so only with `TELEGRAM_OPEN_DMS=1`. A group message that names the bot, replies to Teeny or says "teeny" is a `telegram · mention`; the rest of a group's new talk is one `telegram · chatter` stimulus per chat. Bots, groups outside `TELEGRAM_CHATS` and held messages reach nobody. |
+| `ingest [--max N]` | J | Reads new updates from a cursor (`telegram_cursor`), each text message a row in `telegram_messages`, screened by the inbound guard. An owner's DM (`TELEGRAM_OWNERS`) becomes a `telegram · dm` stimulus marked `owner`, which wakes Teeny at night; a stranger's DM does so only with `TELEGRAM_OPEN_DMS=1`. A group message that names the bot by its whole `@username` (a `/command@username` counts; a lookalike username or an address containing it does not), replies to Teeny or says "teeny" is a `telegram · mention`; the rest of a group's new talk is one `telegram · chatter` stimulus per chat. Bots, groups outside `TELEGRAM_CHATS` and held messages reach nobody. A sender that is not an object is read as no sender, not a crash. |
 | `chats` | R | The chats Teeny is in or was written to from. |
 | `queue [--status S]` | J | The intake and what became of each message. |
 | `send` | A | `{chat_id, text, reply_to?}`. Only into a chat Teeny has seen (never cold; a stranger's DM only with DMs open; a group only inside `TELEGRAM_CHATS` when set). `reply_to` must be a message Teeny read there and the guard did not hold. Guarded (surface `telegram`, 4096 characters), at most `TELEGRAM_MAX_SENDS_PER_DAY` (60) a day and `TELEGRAM_MAX_PER_CHAT_HOUR` (8) per chat an hour. Shows the "typing…" status first. Under `DRY_RUN` it answers `would_send` and writes nothing. |
@@ -2635,7 +2703,7 @@ refuses with its `rule`:
 - never $TINY, named as a mint, an asset or the recipient (`tiny`);
 - a chain it knows, an EVM one only on mainnet (`chain`, `cluster`);
 - the chain's native asset or its pinned USDC and nothing else (`asset`);
-- exactly one amount above zero within the asset's decimals (`amount`);
+- exactly one amount above zero within the asset's decimals (`amount`), scaled in exact integer arithmetic (magnitudes at or above `10^31`, excess fractional precision, and extreme negative exponents that would otherwise underflow to zero are refused cleanly across payments, dollar caps, and `WALLET_DUST_*` floors);
 - a purpose and a ref;
 - a valid address for the chain (base58 on Solana, `0x` and 40 hex digits on
   EVM) that is not a token (`address`);
@@ -3303,7 +3371,7 @@ and the 300 bps loss check). What it adds, under the `x402-fund` lock, each
 refused with its `rule`:
 
 1. `off`: `X402_FUND=1`, or every run is skipped before anything is read.
-   `caps`: the `X402_FUND_*` keys below are set and sane. `cluster`: mainnet.
+   `caps`: the `X402_FUND_*` keys below are set and sane (scaled to atomic units in exact integer arithmetic so extreme negative exponents and >28-digit fractional tails are refused rather than underflowing to zero or rounding). `cluster`: mainnet.
 2. `wallet.reads.balance()`. USDC on Base at or over `X402_FUND_FLOOR_USD`:
    `{kind: funded}`, nothing more.
 3. A `wallet_conversions` row toward Base USDC that is `pending`, `sent` or
@@ -3453,6 +3521,8 @@ its three limits, or a floor not below the target:
 | `X402_TEXT_CHARS` | 4000 | 10000 (at least 200) | Text kept per result. |
 | `X402_CACHE` | on | | `0` turns the hour-long cache off. |
 
+A dollar or SOL amount above (`*_USD`, `X402_FUND_KEEP_SOL`) is plain digits, optionally with a decimal point and digits after it (`5`, `0.02`): no sign, no leading or trailing dot, no underscores, no exponents, no Unicode digits.
+
 ### The mind's web search
 
 Two intents (`bin/lib/tick.py`), off until `MIND_SEARCHES_PER_DAY` is set
@@ -3498,7 +3568,7 @@ No playbook reaches `sweep` (`MONEY_OUTPUTS`, `NEVER_OUTPUTS` in
 Each run, under the `surplus-sweep` lock, reads the balance once and then:
 
 1. **Payout.** USDC on Base above `SURPLUS_KEEP_BASE_USD` (10) goes to
-   `SURPLUS_ADDRESS` through `pay`, purpose `vendor`, ref `surplus-<time>`.
+   `SURPLUS_ADDRESS` through `pay`, purpose `vendor`, ref `surplus-<time>` (all `SURPLUS_*` amount settings are scaled to atomic units in exact integer arithmetic, refusing extreme negative exponents and >28-digit fractional tails under rule `caps` instead of underflowing reserve floors to zero or rounding).
    The amount is clamped beforehand to what `pay` would allow: half the
    balance, `WALLET_MAX_PER_TX_USD`, and what is left of
    `WALLET_MAX_PER_DAY_USD` and this address's
@@ -3522,6 +3592,8 @@ pay_to=, pay_ref=)`, "Paying a vendor through a bridge" under `swap` and
 `bridge`): no body field names a recipient, so neither the mind nor a
 playbook reaches it. It is a payment as much as a conversion: it has its
 own `wallet_payments` row, so every payment cap and ledger counts it.
+
+A `SURPLUS_*` amount is plain digits, optionally with a decimal point and digits after it (`10`, `0.05`): no sign, no leading or trailing dot, no underscores, no exponents, no Unicode digits.
 
 `SURPLUS_KEEP_BASE_USD` must be at least `X402_FUND_TARGET_USD` while
 `X402_FUND=1`. Otherwise the x402 top-up would bridge dollars in and the
@@ -3672,12 +3744,12 @@ the child prints is scrubbed of the key before it is stored or shown.
 
 | Verb | | Does |
 |---|---|---|
-| `open` | O | `{title, rules, prize_usdc, deadline, channels: [x, moltbook]}`. The prize is at most `WALLET_MAX_PER_TX_USD`, the deadline 1 hour to 60 days away. Returns the bounty with its tag, `bounty #N`, which every post about it carries. |
+| `open` | O | `{title, rules, prize_usdc, deadline, channels: [x, moltbook]}`. The prize is parsed in exact micro-dollars (at most 6 decimals; magnitudes at or above `10^31` and extreme negative exponents are refused under rule `prize`) and is capped separately at `WALLET_MAX_PER_TX_USD`, the deadline 1 hour to 60 days away. Returns the bounty with its tag, `bounty #N`, which every post about it carries. |
 | `list [--status S]`, `get ID` | R | Bounties (statuses `open`, `picked`, `claimed`, `paid`, `in_doubt`), one with its entry counts and winner. |
 | `announcements` | R | What the playbooks owe a post for: `open` (no tagged post yet), `to_pick` (past the deadline, with the entries that are neither late nor held), `paid` (a prize whose signature no post carries yet). |
 | `entries ID` | J | Links the bounty's posts (Teeny's earliest X post carrying the tag; a Moltbook post whose title carries it). Collects the replies to the X post and to the winner's announcement (the x hand's client) and the comments on the Moltbook post (the moltbook hand's reads), screened by `guard inbound` (`held`), marked `late` after the deadline, Teeny's own left out. Then notices the claim: the first reply by the winning account, after the pick, carrying exactly one valid address. |
-| `pick` | A | `{bounty_id, entry_id, reasons, text}`, after the deadline, for an entry neither late, held nor Teeny's. `text` is the announcement, which must carry the tag. It goes out through the x hand's `post` (guard, posting rules, `DRY_RUN`), and only once it is out is the winner recorded, with `public_at` the moment it went out. The one bounty verb a playbook may output. |
-| `claim` | J | `{bounty_id, address, source_id}`: a collected reply by the winning account, on the winning entry's channel, that carries the address. Set once. |
+| `pick` | A | `{bounty_id, entry_id, reasons, text}`, after the deadline, for an entry neither late, held nor Teeny's. `bounty_id` and `entry_id` are exact ids: a positive non-boolean integer, or its plain ASCII digits as a string; any other form (a float, a boolean, a whitespace-padded or underscored string) is refused (`rule: ids`) rather than rounded onto a row. `text` is the announcement, which must carry the tag. It goes out through the x hand's `post` (guard, posting rules, `DRY_RUN`), and only once it is out is the winner recorded, with `public_at` the moment it went out. The one bounty verb a playbook may output. |
+| `claim` | J | `{bounty_id, address, source_id}`: a collected reply by the winning account, on the winning entry's channel, that carries the address. Set once. `bounty_id` is an exact id as in `pick` (a positive non-boolean integer, or its plain ASCII digits as a string); any other form is refused (`rule: ids`). |
 | `pay ID` | J | Once claimed and public for `BOUNTY_CHALLENGE_HOURS` (12): the wallet's `pay` with purpose `bounty`, which checks it all again. A payment in doubt is marked `in_doubt` and never retried. |
 | `pay-due` | J | Every bounty past its deadline: `entries`, then `pay` when claimed. `bin/bounty-pay`, the pinned `bounty-pay` job (hourly). |
 | `link ID [--x POST] [--moltbook POST]` | O | Names the bounty's posts by hand. |
@@ -3737,6 +3809,8 @@ reaches a verb that spends (`bin/lib/playbook.py`).
 | `RENT_OPEN_MAX` | 3 | Jobs open at once; ceiling 20. |
 | `RENT_AUTO_ACCEPT_HOURS` | 6 | Ceiling 168; `0` never auto-accepts. |
 | `RENT_POSTS_PER_DAY` | 1 | The mind's posts a day (tick's cap); ceiling 10. |
+
+The three `RENT_MAX_*` amounts are plain digits like `20` or `20.50` (no sign, no leading or trailing dot, no underscores, no exponents), and the `RENT_OPEN_MAX` and `RENT_AUTO_ACCEPT_HOURS` counts are plain digits; anything else is an error, never a default. `RENT_POSTS_PER_DAY` is the tick's cap, not read here, and works differently.
 
 Set RentAHuman's own wallet controls (`spendingCapPer24h`) to the same day
 cap, as a second fence the hand cannot lift.
@@ -3825,7 +3899,7 @@ The switch `GIVEAWAYS` and the caps (`GIVEAWAY_POOL_MAX_TINY`,
 `GIVEAWAY_SEASON_MAX_TINY`, `GIVEAWAY_ROUNDS_PER_WEEK`,
 `GIVEAWAY_MAX_PER_WINNER_TINY`, `GIVEAWAY_CLAWBACK_DAYS`,
 `GIVEAWAY_X_LOOKUPS_PER_ROUND`, `GIVEAWAY_CLUSTER`) are in
-`deploy/teeny.env.example`; with the switch off no round is opened, judged,
+`deploy/teeny.env.example`; `$TINY` caps and round amounts are scaled to 6-decimal atomic units in exact integer arithmetic (refusing extreme exponents instead of overflowing or underflowing to zero), and with the switch off no round is opened, judged,
 drawn or settled. `GIVEAWAY_AUTHORITY` (the giveaway wallet's address) and
 `GIVEAWAY_RPC_URL` (a Solana JSON-RPC for the round's cluster) are needed to
 settle and to draw. On devnet, `GIVEAWAY_DEVNET_MINT` names a Token-2022 test
@@ -3974,9 +4048,15 @@ search`) is not on the desk; the studio reads those hands itself.
 `<table>:<key>` names a row of `wallet_payments`, `surplus_runs`,
 `people_promises`, `media_assets`, `x_mentions`, `x_posts`, `stimuli` or
 `bounties`; `stats:<date>:<source>:<metric>` a `stats` row; `evolve:<id>` an
-archive entry; `file:<path>` a file inside the checkout. `gh:<repo>#<n>` is
-not checked offline and is listed under `unchecked`. A beat on X must also
-name a post `x_posts` holds, and a beat with no refs is reported. The answer
+archive entry; `file:<path>` a file inside the checkout (paths the OS cannot resolve, such as ones carrying a NUL byte or an OS path error, are reported as `no such file`). `gh:<repo>#<n>` is
+not checked offline and is listed under `unchecked`, but its owner must still be a shape GitHub can have (1-39 letters, digits
+and single inner hyphens, never a leading, trailing or doubled one): a
+ref whose owner breaks that shape is reported unsourced as malformed, not
+listed as unchecked. A beat on X must also
+name a post `x_posts` holds, and a beat with no refs is reported. A
+ledger table the audit cannot read (missing, the wrong schema, or a
+database it cannot open) does not crash it: refs into that table are
+reported unsourced, and refs into readable tables remain checkable. The answer
 is `{storylines: [{key, status, beats, refs, unsourced: [{beat_id, ref, why}]}],
 unsourced, unchecked, model_checked: false, clean}`. Nothing is struck. The
 model-checked half (a second model reads each storyline's fields against
@@ -4075,6 +4155,10 @@ kind and its parameters and nothing else, and the hand is frozen
 | `wallet_inflow` | `{at_least_usdc}` | the USDC balance rose by that much, with USDC paid out since added back |
 | `world_delta` | `{component, at_least}` | W's component rose by `at_least` (`hands/world report`) |
 | `stimuli_count` | `{kind, surface?, at_least}` | that many stimuli of that kind arrived between proposal and deadline |
+
+An amount parameter (`at_least`, `at_least_usdc`) must be a finite number
+above 0 and no more than 1,000,000,000; one written with more digits than a
+float can hold is a bad value like any other, refused `check_params`.
 
 A kind with a baseline (`stats_delta`, `wallet_inflow`, `world_delta`)
 records it at proposal when the data can be read then, else at the first

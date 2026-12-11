@@ -40,7 +40,7 @@ every transaction the giveaway wallet is asked to sign.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal, DecimalException
 from typing import Mapping
 
 from .. import hand
@@ -100,14 +100,14 @@ def to_atomic(value: object, what: str) -> int:
         raise ValueError(f"{what} is a positive number of $TINY")
     try:
         tokens = Decimal(str(value).strip())
-    except (InvalidOperation, ValueError):
+    except (DecimalException, ValueError):
         raise ValueError(f"{what} is a positive number of $TINY") from None
     if not tokens.is_finite() or tokens <= 0 or tokens > MAX_TINY:
         raise ValueError(f"{what} is above zero and at most {MAX_TINY} $TINY")
-    atomic = tokens * ATOMIC
-    if atomic != atomic.to_integral_value():
-        raise ValueError(f"{what} has at most {TINY_DECIMALS} decimals")
-    return int(atomic)
+    try:
+        return wallet_caps.decimal_to_units(tokens, TINY_DECIMALS)
+    except (OverflowError, ValueError):
+        raise ValueError(f"{what} has at most {TINY_DECIMALS} decimals") from None
 
 
 def display(atomic: int) -> str:

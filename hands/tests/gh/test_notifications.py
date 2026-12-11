@@ -127,6 +127,49 @@ class NotificationsTest(Scratch):
         notifications.ingest()
         self.assertEqual(self.gh.requests("GET", "/notifications")[1].query["since"], "2026-09-14T05:00:00Z")
 
+    def test_a_burst_over_one_page_is_read_whole_before_the_cursor_moves(self):
+        # GitHub answers newest first, 50 to a page: the oldest ten of a
+        # sixty-notification burst sit on page two, behind the cursor the
+        # first page alone would set. I read every page, so none is lost.
+        for i in range(60):
+            self.note(100 + i, "tiny-terminal/crabs", 100 + i,
+                      updated=f"2026-09-14T05:{i:02d}:00Z")
+            self.said(f"/repos/tiny-terminal/crabs/pulls/{100 + i}", "ana", f"note {i}")
+        newest_first = self.notes[::-1]
+        self.gh.route("GET", "/notifications", newest_first[50:],
+                      when=lambda seen: seen.query.get("page") == "2")
+        self.gh.route("GET", "/notifications", newest_first[:50],
+                      when=lambda seen: seen.query.get("page") in (None, "1"))
+        out = notifications.ingest()
+        self.assertEqual((out["read"], out["new"]), (60, {"offered": 60}))
+        self.assertEqual(out["cursor"], "2026-09-14T05:59:00Z")
+        refs = {s["ref"] for s in stimuli.recent(100)["stimuli"]}
+        self.assertEqual(len(refs), 60)
+        self.assertIn("tiny-terminal/crabs#100:opened", refs)
+
+    def test_a_page_that_is_not_a_list_fails_the_read_before_the_cursor_moves(self):
+        # Page two answering something that is not a list (an empty body
+        # reads as {} in the client) is not the end of the burst: treating
+        # it as one would move the cursor past the oldest notifications,
+        # which no later run would ever see. The read fails instead, the
+        # cursor stays, and the next run reads the whole burst.
+        for i in range(60):
+            self.note(100 + i, "tiny-terminal/crabs", 100 + i,
+                      updated=f"2026-09-14T05:{i:02d}:00Z")
+            self.said(f"/repos/tiny-terminal/crabs/pulls/{100 + i}", "ana", f"note {i}")
+        newest_first = self.notes[::-1]
+        self.gh.route("GET", "/notifications", {},
+                      when=lambda seen: seen.query.get("page") == "2")
+        self.gh.route("GET", "/notifications", newest_first[:50],
+                      when=lambda seen: seen.query.get("page") in (None, "1"))
+        with self.assertRaises(notifications.GitHubError):
+            notifications.ingest()
+        self.gh.route("GET", "/notifications", newest_first[50:],
+                      when=lambda seen: seen.query.get("page") == "2")
+        out = notifications.ingest()
+        self.assertEqual((out["read"], out["new"]), (60, {"offered": 60}))
+        self.assertEqual(out["cursor"], "2026-09-14T05:59:00Z")
+
     def test_my_rename_does_not_reset_stars_or_tell_me_a_comment_twice(self):
         # What I recorded while my account was still called teenydroid.
         conn = notifications.db()

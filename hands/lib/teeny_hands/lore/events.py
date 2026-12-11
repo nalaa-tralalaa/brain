@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import math
 import os
 import sqlite3
 import sys
@@ -41,14 +42,30 @@ def _brain() -> Path:
 
 
 def _when(value: Any) -> float | None:
+    """A time a ledger recorded, or None when it is not a time: a bool, a
+    non-finite or unreadably large number, or a stamp `_iso` cannot write
+    back. One such row is no event, never a lost source."""
+    if isinstance(value, bool):
+        return None
     if isinstance(value, (int, float)):
-        return float(value)
-    if not isinstance(value, str) or not value:
+        try:
+            at = float(value)
+        except OverflowError:
+            return None
+    elif isinstance(value, str) and value:
+        try:
+            at = dt.datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp()
+        except (ValueError, OverflowError, OSError):
+            return None
+    else:
+        return None
+    if not math.isfinite(at):
         return None
     try:
-        return dt.datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp()
-    except ValueError:
+        dt.datetime.fromtimestamp(at, dt.timezone.utc)
+    except (ValueError, OverflowError, OSError):
         return None
+    return at
 
 
 def _iso(at: float) -> str:
@@ -82,7 +99,7 @@ def generations(since: float) -> list[Json]:
             continue
         page = _brain() / "narrative" / "chronicle" / f"gen-{gen}.md"
         try:
-            chronicle = page.read_text(encoding="utf-8")[:CHRONICLE_CHARS]
+            chronicle = page.read_text(encoding="utf-8", errors="replace")[:CHRONICLE_CHARS]
         except OSError:
             chronicle = None
         out.append({
@@ -112,7 +129,15 @@ def bounties_paid(since: float) -> list[Json]:
         return []
     finally:
         conn.close()
-    return [{"kind": "bounty_paid", "at": _iso(r["paid_at"]), "bounty_id": r["id"], "title": r["title"]} for r in rows]
+    # A paid_at that is not a number sorts after every number in sqlite, so
+    # the WHERE above lets a torn row through; read each row's time here.
+    out = []
+    for r in rows:
+        at = _when(r["paid_at"])
+        if at is None or at < since:
+            continue
+        out.append({"kind": "bounty_paid", "at": _iso(at), "bounty_id": r["id"], "title": r["title"]})
+    return out
 
 
 def merged_prs(days: int) -> list[Json]:

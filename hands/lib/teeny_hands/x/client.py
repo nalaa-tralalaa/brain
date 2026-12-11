@@ -312,7 +312,9 @@ class XApi:
         """The first page of a recent search."""
         return self.search_page(query, options)["posts"]
 
-    def mentions_page(self, user_id: str, since_id: str | None = None, max_results: int = 20) -> Json:
+    def mentions_page(
+        self, user_id: str, since_id: str | None = None, max_results: int = 20, pagination_token: str | None = None
+    ) -> Json:
         """The newest page of posts that mention the account, after
         `since_id` when given. Replies to the account's posts are mentions
         too, so this is also how it reads its replies.
@@ -324,12 +326,15 @@ class XApi:
         params = [("max_results", str(min(max(max_results, 5), 100)))]
         if since_id:
             params.append(("since_id", since_id))
+        if pagination_token:
+            params.append(("pagination_token", pagination_token))
         params += _post_query()
         response = self.call("GET", f"/2/users/{percent_encode(user_id)}/mentions", params, user=True)
         meta = response.get("meta") if isinstance(response.get("meta"), Mapping) else {}
         return {
             "posts": model.to_posts(response.get("data"), response.get("includes")),
             "newestId": meta.get("newest_id"),
+            "nextToken": meta.get("next_token"),
         }
 
     def get_conversation(

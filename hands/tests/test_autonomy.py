@@ -120,6 +120,13 @@ class DoctorCheckTest(Scratch):
     def test_nothing_on_is_ok(self):
         self.assertEqual(self.check()["status"], "ok")
 
+    def test_a_deeply_nested_ledger_line_is_skipped_not_a_crash(self):
+        path = self.state / "evolve" / "archive.jsonl"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text('{"id": "a"}\n' + "[" * 20000 + "]" * 20000 + '\n{"id": "b"}\n')
+        rows = autonomy._jsonl(path)
+        self.assertEqual([r["id"] for r in rows], ["a", "b"])
+
     def test_auto_promote_is_refused_while_merge_is_below_l5(self):
         self.env("evolve.env", EVOLVE="1", EVOLVE_AUTO_PROMOTE="1")
         out = self.check()
@@ -266,6 +273,25 @@ class ReportTest(Scratch):
         self.assertIn("merge", buf.getvalue())
         self.assertIn("for L5: L5.human_merged 0/5", buf.getvalue())
 
+    def test_proofs_ladder_reads_a_ledger_that_is_not_a_database_as_a_clean_error(self):
+        (self.state / "hands.db").write_bytes(b"not a database, just text padding padding")
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            code = proofs.main(["--ladder"])
+        self.assertEqual(code, 1)
+        out = json.loads(buf.getvalue())
+        self.assertFalse(out["ok"])
+        self.assertIn("the ledger could not be read", out["error"])
+
+    def test_autonomy_report_reads_a_ledger_that_is_not_a_database_as_a_clean_error(self):
+        (self.state / "hands.db").write_bytes(b"not a database, just text padding padding")
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            code = autonomy.main(["report", "--root", str(self.root), "--state", str(self.state)])
+        self.assertEqual(code, 2)
+        out = json.loads(buf.getvalue())
+        self.assertFalse(out["ok"])
+        self.assertIn("the ledger could not be read", out["detail"])
 
 if __name__ == "__main__":
     unittest.main()

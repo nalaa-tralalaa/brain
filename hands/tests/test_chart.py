@@ -29,6 +29,12 @@ class FakeChart:
 
         class Handler(http.server.BaseHTTPRequestHandler):
             def do_GET(self) -> None:
+                outer.requests.append(self.path)
+                if outer.redirect_to is not None and not self.path.startswith("/redirected/"):
+                    self.send_response(302)
+                    self.send_header("Location", outer.redirect_to)
+                    self.end_headers()
+                    return
                 if "/ohlc" in self.path:
                     body = json.dumps(outer.rows).encode()
                     self.send_response(outer.status)
@@ -44,6 +50,8 @@ class FakeChart:
 
         self.rows: list = []
         self.status = 200
+        self.redirect_to: str | None = None
+        self.requests: list[str] = []
         outer = self
         self.server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
         self.base = f"http://127.0.0.1:{self.server.server_port}"
@@ -184,6 +192,12 @@ class ChartTest(unittest.TestCase):
             render.render([(int(T0 * 1000), 1e-320, 1.0, 0.0, 1.0)], path)
         self.assertFalse(path.exists())
 
+    def test_render_refuses_a_zero_first_open(self) -> None:
+        path = render.path_for("tiny", 7)
+        with self.assertRaises(hand.Refused):
+            render.render([(int(T0 * 1000), 0.0, 1.0, 0.0, 1.0)], path)
+        self.assertFalse(path.exists())
+
     def test_path_for_is_unique_per_read_even_within_one_second(self) -> None:
         paths = {render.path_for("tiny", 7) for _ in range(20)}
         self.assertEqual(len(paths), 20)
@@ -229,6 +243,158 @@ class ChartTest(unittest.TestCase):
         )
         self.assertEqual(done.returncode, 1)
         self.assertIn("bad arguments", done.stdout)
+        for bad_args in (["read", "--coin", "²"], ["read", "--coin", "café"], ["read", "--days", "١"], ["read", "--days", "9" * 5000]):
+            done = subprocess.run(
+                [sys.executable, "-I", "-B", str(CHART), *bad_args],
+                capture_output=True,
+                text=True,
+                env=os.environ,
+                timeout=60,
+                stdin=subprocess.DEVNULL,
+            )
+            self.assertEqual(done.returncode, 1, bad_args)
+            self.assertIn("bad arguments", done.stdout)
+        # The over-long value is refused like any other bad --days, not
+        # echoed back: argparse's ValueError path would print all 5000
+        # digits to stderr.
+        done = subprocess.run(
+            [sys.executable, "-I", "-B", str(CHART), "read", "--days", "9" * 5000],
+            capture_output=True,
+            text=True,
+            env=os.environ,
+            timeout=60,
+            stdin=subprocess.DEVNULL,
+        )
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("bad arguments", done.stdout)
+        self.assertNotIn("9" * 100, done.stderr)
+
+    def test_render_refuses_overflowing_span_and_formats_negative_price_consistently(self) -> None:
+        path = render.path_for("tiny", 7)
+        with self.assertRaises(hand.Refused):
+            render.render([(int(T0 * 1000), 1e308, 1e308, -1e308, 1e308)], path)
+        self.assertFalse(path.exists())
+        self.assertEqual(render._fmt(-0.001), "-0.00100000")
+
+    def test_chart_api_base_requires_https_or_loopback_http(self) -> None:
+        # Local file URIs, plain non-loopback HTTP, hostless URIs, and malformed
+        # bases must fail closed with HandError before urlopen is called.
+        local_dir = self.root / "local_api" / "coins" / "tiny"
+        local_dir.mkdir(parents=True)
+        (local_dir / "ohlc").write_text(json.dumps([[int(T0 * 1000), 1.0, 1.2, 0.9, 1.1]]))
+        for bad in (
+            f"file://{self.root / 'local_api'}",
+            "file:///etc/passwd",
+            "http://example.com/api",
+            "https:///no-host",
+            "http://[::1",
+        ):
+            with self.subTest(base=bad):
+                self.configure(CHART_API_BASE=bad)
+                with self.assertRaises(hand.HandError) as caught:
+                    candles.fetch("tiny", 7)
+                self.assertIn("CHART_API_BASE", str(caught.exception))
+
+    def test_fetch_preserves_exact_64bit_integer_timestamps_without_float_rounding(self) -> None:
+        # Converting ts through float64 rounded 2**53 + 1 down to 2**53 (false
+        # duplicate) and rounded 2**63 - 1 up to 2**63 (false overflow).
+        self.fake.rows = [
+            [2**53, 1.0, 1.2, 0.9, 1.1],
+            [2**53 + 1, 1.1, 1.3, 1.0, 1.2],
+            [2**63 - 1, 1.2, 1.4, 1.1, 1.3],
+        ]
+        out = candles.fetch("tiny", 7)
+        self.assertEqual(out["candles"], 3)
+        self.assertEqual([r[0] for r in candles.rows("tiny", 7)], [2**53, 2**53 + 1, 2**63 - 1])
+
+    def test_fetch_refuses_non_https_redirects_and_keeps_stored_window(self) -> None:
+        import urllib.request
+
+        candles.fetch("tiny", 7)
+        self.assertEqual(len(candles.rows("tiny", 7)), 8)
+        self.fake.redirect_to = "http://other.example/coins/tiny/ohlc"
+        with self.assertRaises(hand.HandError) as caught:
+            candles.fetch("tiny", 7)
+        self.assertIn("redirect target", str(caught.exception))
+        self.assertEqual(len(candles.rows("tiny", 7)), 8)
+
+        # An https base must also refuse downgrades to loopback plain HTTP.
+        handler = candles._SafeRedirectHandler(allow_local_http=False)
+        req = urllib.request.Request("https://proxy.example/api/coins/tiny/ohlc")
+        with self.assertRaises(hand.HandError) as downgrade:
+            handler.redirect_request(req, None, 302, "Found", {}, "http://127.0.0.1:8080/ohlc")
+        self.assertIn("redirect target", str(downgrade.exception))
+
+        # A loopback test base may still follow a redirect on loopback.
+        self.fake.redirect_to = f"{self.fake.base}/redirected/coins/tiny/ohlc"
+        self.fake.candles(3)
+        out = candles.fetch("tiny", 7)
+        self.assertEqual(out["candles"], 3)
+        self.assertEqual(len(candles.rows("tiny", 7)), 3)
+
+    def test_fetch_refuses_unsafe_coin_and_invalid_days_before_request(self) -> None:
+        candles.fetch("tiny", 7)
+        self.assertEqual(len(candles.rows("tiny", 7)), 8)
+        self.fake.requests.clear()
+        for bad_coin in ("", "../etc", "a/b", "tiny?foo=1", "tiny#frag", "café", "tiny\x00"):
+            with self.subTest(coin=bad_coin):
+                with self.assertRaises(hand.HandError) as caught:
+                    candles.fetch(bad_coin, 7)
+                self.assertIn("bad coin", str(caught.exception))
+        for bad_days in (0, -7, True, False, "7", 7.0, 2**63):
+            with self.subTest(days=bad_days):
+                with self.assertRaises(hand.HandError) as caught:
+                    candles.fetch("tiny", bad_days)  # type: ignore[arg-type]
+                self.assertIn("bad days", str(caught.exception))
+        self.assertEqual(self.fake.requests, [])
+        self.assertEqual(len(candles.rows("tiny", 7)), 8)
+
+    def test_rows_refuses_unsafe_coin_and_invalid_days_instead_of_crashing(self) -> None:
+        candles.fetch("tiny", 7)
+        for bad_coin in ("", "../etc", "a/b", "café", "tiny\x00"):
+            with self.subTest(coin=bad_coin):
+                with self.assertRaises(hand.HandError) as caught:
+                    candles.rows(bad_coin, 7)
+                self.assertIn("bad coin", str(caught.exception))
+        for bad_days in (0, -7, True, False, "7", 7.0, 2**63):
+            with self.subTest(days=bad_days):
+                with self.assertRaises(hand.HandError) as caught:
+                    candles.rows("tiny", bad_days)  # type: ignore[arg-type]
+                self.assertIn("bad days", str(caught.exception))
+        self.assertEqual(len(candles.rows("tiny", 7)), 8)
+
+    def test_path_for_refuses_traversal_coin_and_invalid_days_without_creating_dir(self) -> None:
+        chart_dir = self.root / "state" / "media" / "chart"
+        self.assertFalse(chart_dir.exists())
+        for bad_coin in ("", "../../evil", "a/b", "a\\b", "café", "tiny\x00", ".."):
+            with self.subTest(coin=bad_coin):
+                with self.assertRaises(hand.Refused) as caught:
+                    render.path_for(bad_coin, 7)
+                self.assertIn("bad coin", str(caught.exception))
+        for bad_days in (0, -7, True, False, "7", 7.0, 2**63):
+            with self.subTest(days=bad_days):
+                with self.assertRaises(hand.Refused) as caught:
+                    render.path_for("tiny", bad_days)  # type: ignore[arg-type]
+                self.assertIn("bad days", str(caught.exception))
+        self.assertFalse(chart_dir.exists())
+
+    def test_render_refuses_bool_non_numeric_wrong_arity_and_overflowing_int_candles(self) -> None:
+        path = render.path_for("tiny", 7)
+        bad_inputs: list[object] = [
+            [(int(T0 * 1000), True, True, False, True)],
+            [(int(T0 * 1000), "1.0", 2.0, 1.0, 1.5)],
+            [(int(T0 * 1000), None, 2.0, 1.0, 1.5)],
+            [(int(T0 * 1000), 1.0, 2.0)],
+            [42],
+            [(int(T0 * 1000), 10**400, 10**400, 10**400, 10**400)],
+            "not-a-candle-list",
+            42,
+        ]
+        for bad in bad_inputs:
+            with self.subTest(bad=bad):
+                with self.assertRaises(hand.Refused):
+                    render.render(bad, path)  # type: ignore[arg-type]
+                self.assertFalse(path.exists())
 
 
 if __name__ == "__main__":

@@ -729,6 +729,52 @@ class ReflectTest(unittest.TestCase):
         self.assertNotIn("not mine", (self.root / "state" / "diary" / "2026-09-14.md").read_text()
                          if (self.root / "state" / "diary" / "2026-09-14.md").exists() else "")
 
+    def test_an_answer_nested_too_deeply_is_asked_again_not_a_crash(self):
+        mod = _reflect_mod()
+        deep = "[" * 20000 + "]" * 20000
+        with self.assertRaises(mod.NoJSON) as caught:
+            mod._json('{"ops": ' + deep + "}")
+        self.assertIn("nested too deeply", str(caught.exception))
+
+    def test_a_deeply_nested_operation_is_skipped_by_the_salvage(self):
+        mod = _reflect_mod()
+        deep = "[" * 20000 + "]" * 20000
+        got = mod._salvage('{"ops": [' + deep + ', {"op": "add", "section": "people", "text": "cleo"}], "diary": "d"}')
+        self.assertEqual(got, {"ops": [], "diary": "d", "salvaged": True})
+
+    def test_a_deeply_nested_diary_note_is_skipped_not_a_crash(self):
+        mod = _reflect_mod()
+        deep = "[" * 20000 + "]" * 20000
+        (self.root / "state").mkdir(exist_ok=True)
+        (self.root / "state" / "diary-notes.jsonl").write_text(
+            '{"at": 1789369200, "text": "before"}\n' + deep + '\n{"at": 1789369201, "text": "after"}\n')
+        got = mod.diary_notes(0, 1789369300)
+        self.assertIsNotNone(got)
+        assert got is not None
+        self.assertIn("before", got)
+        self.assertIn("after", got)
+
+    def test_a_deeply_nested_retired_line_is_skipped_not_a_crash(self):
+        mod = _reflect_mod()
+        deep = "[" * 20000 + "]" * 20000
+        (self.root / "state" / "reflect").mkdir(parents=True, exist_ok=True)
+        (self.root / "state" / "reflect" / "retired.jsonl").write_text(
+            '{"id": "m7"}\n' + deep + '\n{"id": "m3"}\n')
+        page = mod.Page(sections=[mod.Section("people", [mod.Item(id="m1", text="ana")])])
+        self.assertEqual(mod._next_id(page), 8)
+
+    def test_a_deeply_nested_tick_line_is_skipped_not_a_crash(self):
+        mod = _reflect_mod()
+        deep = "[" * 20000 + "]" * 20000
+        tick_log = self.root / "state" / "tick" / "runs.jsonl"
+        tick_log.parent.mkdir(parents=True, exist_ok=True)
+        tick_log.write_text(
+            json.dumps({"at": "2026-09-14T06:00:00Z", "ok": True, "thought": "before", "results": []}) + "\n"
+            + deep + "\n"
+            + json.dumps({"at": "2026-09-14T07:00:00Z", "ok": True, "thought": "after", "results": []}) + "\n")
+        beats = mod._beats(0)
+        self.assertEqual([b["thought"] for b in beats], ["before", "after"])
+
     def test_an_operation_kind_that_is_not_a_string_is_dropped_not_a_crash(self):
         (self.brain / "MEMORY.md").write_text(MIGRATED_PAGE)
         self.answer({"ops": [{"op": []}, {"op": {}},

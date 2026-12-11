@@ -821,6 +821,16 @@ class RemakeTest(Fixture):
                 with self.assertRaises(hand.Refused):
                     self.drop(bad)
 
+    def test_an_id_too_big_for_the_ledger_is_refused_not_a_crash(self):
+        for big in (2**63, 10**30, 10**4300):
+            with self.subTest(big=big.bit_length()):
+                with self.assertRaises(hand.Refused) as caught:
+                    self.drop({"remake_id": big})
+                self.assertEqual(caught.exception.detail["rule"], "remake_id")
+                with self.assertRaises(hand.Refused) as caught:
+                    self.remake({"remake_id": big, "sound": SOUND})
+                self.assertEqual(caught.exception.detail["rule"], "remake_id")
+
     def test_a_dry_run_drop_changes_nothing(self):
         made = self.keys()
         self.env(DRY_RUN=1)

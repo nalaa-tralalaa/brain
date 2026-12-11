@@ -73,7 +73,8 @@ CREATE INDEX IF NOT EXISTS gh_actions_verb_at ON gh_actions (verb, at);
 
 Json = dict[str, Any]
 
-_REPO_NAME = re.compile(r"^[A-Za-z0-9._-]{1,100}$")
+# `\Z`, not `$`: "hello.git\n" is not a plain repository name either.
+_REPO_NAME = re.compile(r"^[A-Za-z0-9._-]{1,100}\Z")
 
 
 # --- the body ------------------------------------------------------------------------------

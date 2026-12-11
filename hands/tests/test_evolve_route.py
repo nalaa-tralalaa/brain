@@ -16,6 +16,7 @@ import sys
 import unittest
 import unittest.mock
 from pathlib import Path
+from types import SimpleNamespace
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
@@ -335,6 +336,39 @@ class FrozenDestination(unittest.TestCase):
             self.assertFalse(evolve_route.names_fence(where), where)
 
 
+class RoutedLogLinesThatDoNotParse(unittest.TestCase):
+    """A routed log torn by a partial write, or with a line nested too
+    deeply, still reads: the good records around the bad line come back
+    (evolve_route.read_log, the reader behind every routing and status
+    turn over state/evolve/routed.jsonl)."""
+
+    def test_a_torn_line_is_skipped_and_the_records_around_it_read(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "routed.jsonl"
+            path.write_bytes(b'{"family": "refusals:x:duplicate", "issue": 1}\n'
+                             b'{"family": "bad\xffline"}\n'
+                             b'{"family": "refusals:x:other", "issue": 2}\n')
+            self.assertEqual([r["issue"] for r in evolve_route.read_log(path)], [1, 2])
+
+    def test_a_line_nested_too_deeply_is_skipped_and_the_records_around_it_read(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "routed.jsonl"
+            path.write_text('{"family": "refusals:x:duplicate", "issue": 1}\n'
+                            + "[" * 200000 + "]" * 200000 + "\n"
+                            + '{"family": "refusals:x:other", "issue": 2}\n')
+            self.assertEqual([r["issue"] for r in evolve_route.read_log(path)], [1, 2])
+
+    def test_a_missing_log_reads_as_no_records_and_a_non_object_line_is_skipped(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "routed.jsonl"
+            self.assertEqual(evolve_route.read_log(path), [])
+            path.write_text('{"family": "refusals:x:duplicate", "issue": 1}\n[1, 2]\nnot json\n')
+            self.assertEqual([r["issue"] for r in evolve_route.read_log(path)], [1])
+
+
 class Families(unittest.TestCase):
     def test_a_refusal_family_is_its_hand_and_rule(self):
         self.assertEqual(evolve_route.family_of({"kind": "refusals", "rule": "duplicate", "verb": "upvote_moltbook"}),
@@ -350,6 +384,37 @@ class Families(unittest.TestCase):
         import re
         self.assertRegex(evolve_route.want_id("refusals:moltbook:duplicate"), r"^w:[a-z0-9:_-]{1,60}$")
         self.assertTrue(re.fullmatch(r"w:[a-z0-9:_-]{1,60}", evolve_route.want_id("act_failed:" + "x" * 80)))
+
+
+class AttemptsSort(unittest.TestCase):
+    """attempts() sorts by (at, gen, cand): a non-numeric gen or cand on an
+    entry sharing another's `at` used to raise TypeError, and decide() calls
+    attempts() for every routable finding, so finding selection could still
+    fail after the history() fix. Both now sort as 0."""
+
+    def entries(self, gen="aa/20261208T000000Z", cand=1):
+        at = "2026-12-08T00:00:00Z"
+        return {
+            "a": {"id": "a", "gen": 2, "cand": 1, "verdict": "rejected",
+                  "learning": {"id": "f1"}, "at": at},
+            "b": {"id": "b", "gen": gen, "cand": cand, "verdict": "rejected",
+                  "learning": {"id": "f1"}, "at": at},
+        }
+
+    def item(self):
+        return SimpleNamespace(id="f1", check={"kind": "refusals", "rule": "duplicate"})
+
+    def test_a_non_numeric_generation_sorts_as_zero(self):
+        self.assertEqual([e["id"] for e in evolve_route.attempts(self.entries(), self.item())], ["b", "a"])
+
+    def test_a_non_numeric_candidate_sorts_as_zero_when_the_generations_tie(self):
+        self.assertEqual([e["id"] for e in evolve_route.attempts(self.entries(gen=2, cand="x"), self.item())],
+                         ["b", "a"])
+
+    def test_a_non_finite_generation_sorts_as_zero(self):
+        for gen in (float("nan"), float("inf")):
+            self.assertEqual([e["id"] for e in evolve_route.attempts(self.entries(gen=gen), self.item())],
+                             ["b", "a"])
 
 
 if __name__ == "__main__":

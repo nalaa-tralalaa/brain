@@ -199,6 +199,16 @@ class CatalogTest(Scratch):
         self.assertEqual([t["no"] for t in got["threads"]], [4])
         self.assertEqual(got["dropped"]["general"], 3)
 
+    def test_a_thread_listed_twice_in_the_catalog_comes_once(self):
+        # The same thread on two catalog pages is one thread: a spark draw
+        # promises never two from one thread, and the catalog lists it once.
+        self.catalog("x",
+                     op(2, com="birds are drones that charge on power lines", replies=5),
+                     op(2, com="birds are drones that charge on power lines", replies=5),
+                     pages=2)
+        self.assertEqual([t["no"] for t in reads.catalog("x", 10)["threads"]], [2])
+        self.assertEqual(len(reads.sparks("x", 2, seed="s")["sparks"]), 1)
+
     def test_the_catalog_is_cached_ten_minutes(self):
         self.catalog("lit", op(1))
         reads.catalog("lit", 5)
@@ -225,20 +235,32 @@ class ThreadTest(Scratch):
         self.assertEqual([p["no"] for p in got["posts"]], [7, 8, 11])
         self.assertEqual(got["dropped"], {"screened": 1, "empty": 1, "pinned": 0, "general": 0})
 
-    def test_a_post_number_is_a_number_and_a_subject_is_clipped(self):
+    def test_only_this_threads_numbered_posts_leave_the_hand(self):
         # The catalog already refuses a bool or out-of-range thread number;
-        # a thread's posts get the same shaping, and a subject is read out
-        # clipped like the text it heads.
+        # a thread read must not echo one either (a string `no` would leave
+        # unscreened, address and all), nor a post from another thread, nor
+        # the same post twice.
         self.thread("x", 7,
-                    op(7, sub="fridge " * 700, com="my fridge hums in morse code"),
-                    {"no": True, "resto": 7, "time": int(T0), "com": "a bool is not a post number"},
-                    {"no": "8", "resto": 7, "time": int(T0), "com": "a string is not a post number"},
-                    {"no": 10 ** 12, "resto": 7, "time": int(T0), "com": "too large to be a post number"},
-                    {"no": 8, "resto": 7, "time": int(T0), "com": "what does it say"})
+                    op(6, com="the opening post of some other thread"),
+                    op(7, com="my fridge hums in morse code"),
+                    {"no": "jane@example.com", "resto": 7, "time": int(T0),
+                     "com": "a reply whose number is an address"},
+                    {"no": True, "resto": 7, "time": int(T0),
+                     "com": "a reply whose number is a bool"},
+                    {"no": 10 ** 12, "resto": 7, "time": int(T0),
+                     "com": "a reply whose number is out of range"},
+                    {"no": 8, "resto": 999, "time": int(T0),
+                     "com": "a reply belonging to another thread"},
+                    {"no": 9, "resto": False, "time": int(T0),
+                     "com": "a reply posing as an opening post"},
+                    {"no": 10, "resto": 7, "time": int(T0),
+                     "com": "it says buy eggs"},
+                    {"no": 10, "resto": 7, "time": int(T0),
+                     "com": "it says buy eggs again"})
         got = reads.thread("x", 7, 20)
-        self.assertEqual([p["no"] for p in got["posts"]], [7, 8])
-        self.assertEqual(len(got["posts"][0]["subject"]), reads._TEXT_CHARS + 1)
-        self.assertTrue(got["posts"][0]["subject"].endswith("…"))
+        self.assertEqual([(p["no"], p["op"]) for p in got["posts"]],
+                         [(7, True), (10, False)])
+        self.assertNotIn("jane@example.com", json.dumps(got))
 
     def test_a_missing_thread_is_an_error(self):
         self.chan.route("GET", "/x/thread/5.json", {}, status=404)
@@ -281,3 +303,9 @@ class SparksTest(Scratch):
 
     def test_there_are_never_more_sparks_than_threads(self):
         self.assertEqual(len(reads.sparks("lit", 20, seed="s")["sparks"]), 10)
+    
+    def test_a_subject_is_clipped_like_the_catalog(self):
+        self.thread("x", 7, op(7, sub="a" * 1000, com="my fridge hums"))
+        got = reads.thread("x", 7, 20)     
+        self.assertEqual(len(got["posts"][0]["subject"]), 500)
+

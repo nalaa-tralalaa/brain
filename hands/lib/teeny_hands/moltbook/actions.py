@@ -71,6 +71,11 @@ except ImportError:  # the guard hand is not installed: nothing is published
 POST_TYPES = ("text", "link", "image")
 Json = dict[str, Any]
 
+#: The note _settle() leaves on a challenge a 429 kept pending, and the
+#: prefix verify() reads to tell that row (not counted yet) from an
+#: unreadable one (counted when it was left pending).
+RATE_LIMITED_NOTE = "rate limited"
+
 
 # --- the body ---------------------------------------------------------------------------------
 
@@ -174,7 +179,7 @@ def _cached(conn: sqlite3.Connection, kind: str, needle: str) -> list[Any]:
                           (kind, needle)):
         try:
             out.append(json.loads(value))
-        except ValueError:
+        except (ValueError, RecursionError):
             continue
     return out
 
@@ -194,19 +199,26 @@ def _known_comment(conn: sqlite3.Connection, cid: str) -> tuple[bool, str | None
         known = True
         try:
             post_id = json.loads(payload or "{}").get("post_id")
-        except (ValueError, AttributeError):
+        except (ValueError, AttributeError, RecursionError):
             post_id = None
         if isinstance(post_id, str) and post_id:
             return True, post_id
     for got in _cached(conn, "comments", cid):
         if not isinstance(got, Mapping):
             continue
-        for node, _ in _walk(got.get("comments")):
-            if str(node.get("id")) == cid:
-                known = True
-                post_id = node.get("post_id") or got.get("post_id")
-                if isinstance(post_id, str) and post_id:
-                    return True, post_id
+        try:
+            for node, _ in _walk(got.get("comments")):
+                if str(node.get("id")) == cid:
+                    known = True
+                    post_id = node.get("post_id") or got.get("post_id")
+                    if isinstance(post_id, str) and post_id:
+                        return True, post_id
+        except RecursionError:
+            # A cached answer nested past the recursion limit parses (the
+            # JSON scanner recurses deeper than Python) but its tree cannot
+            # be walked: skip it and keep checking the remaining answers,
+            # like any other unreadable one.
+            continue
     return known, None
 
 
@@ -222,7 +234,7 @@ def _known_post(conn: sqlite3.Connection, pid: str) -> bool:
         try:
             if json.loads(payload or "{}").get("post_id") == pid:
                 return True
-        except (ValueError, AttributeError):
+        except (ValueError, AttributeError, RecursionError):
             continue
     for got in _cached(conn, "comments", pid):
         if isinstance(got, Mapping) and got.get("post_id") == pid:
@@ -404,7 +416,7 @@ def _settle(conn: sqlite3.Connection, api: RestApi, kind: str, table: str, row_i
         correct, why = _answer(api, code, answer)
     except hand.Refused:
         status("needs_verification")
-        pending("needs_verification", f"rate limited before the answer {answer} was sent")
+        pending("needs_verification", f"{RATE_LIMITED_NOTE} before the answer {answer} was sent")
         raise
     if correct:
         status("verified")
@@ -1077,12 +1089,30 @@ def pending_list(status: str | None = None) -> Json:
 
 
 def verify(pending_id: int, answer: str, api: RestApi | None = None) -> Json:
-    """The operator's answer to a challenge the hand left pending."""
+    """The operator's answer to a challenge the hand left pending.
+
+    Serialised under one lock from the first lookup through completion,
+    _answer() included: without it a competing call can record `failed`
+    (a network error is enough) while an accepted answer is still in
+    flight, and the recheck below would then discard the acceptance.
+    The second call waits, re-reads the row, and refuses as a sequential
+    duplicate without sending its answer. One lock for every challenge,
+    not one per id: the lock file is never removed, so a per-id name
+    would leave a stray file per challenge (typos included), and
+    operator verifies are rare enough that waiting is fine. The answer
+    is parsed before the lock is taken, so bad input creates no file.
+    expiry.sweep() does not take this lock, so the expired-in-flight
+    cases below still apply."""
     try:
         value = float(answer)
     except ValueError:
         raise hand.HandError("--answer must be a number") from None
     formatted = f"{value:.2f}"
+    with hand.lock("moltbook-verify"):
+        return _verify(pending_id, formatted, api)
+
+
+def _verify(pending_id: int, formatted: str, api: RestApi | None = None) -> Json:
     conn = rules.db()
     row = conn.execute("SELECT * FROM moltbook_pending WHERE id = ?", (pending_id,)).fetchone()
     if row is None or row["status"] != "needs_verification":
@@ -1094,13 +1124,72 @@ def verify(pending_id: int, answer: str, api: RestApi | None = None) -> Json:
     table = "moltbook_posts" if row["kind"] == "post" else "moltbook_comments"
     column = "post_id" if row["kind"] == "post" else "comment_id"
     with hand.transaction(conn):
-        conn.execute("UPDATE moltbook_pending SET status = ?, note = ? WHERE id = ?", ("verified" if correct else "failed", f"operator answered {formatted}: {why}", pending_id))
-        if row["content_id"]:
-            conn.execute(f"UPDATE {table} SET status = ? WHERE {column} = ?", ("verified" if correct else "verification_failed", row["content_id"]))
+        # Recheck inside the transaction: another verify may have read the
+        # same pending row before this one committed and completed it first
+        # (BEGIN IMMEDIATE serialises the writes but cannot see that the
+        # row read above is stale). Refuse the second completion instead of
+        # counting one challenge twice toward the lockout. One status is
+        # not a second completion: expiry.sweep() runs every beat and can
+        # mark the row expired while /verify is in flight, and a correct
+        # answer Moltbook accepted still verifies (and resets the count),
+        # as it did before this recheck.
+        fresh = conn.execute("SELECT * FROM moltbook_pending WHERE id = ?", (pending_id,)).fetchone()
+        expired_in_flight = fresh is not None and fresh["status"] == "expired" and correct
+        # A rate-limited row was left pending uncounted (see below), so if
+        # the sweep expired it while a wrong answer was in flight, that
+        # answer is still the challenge's first failure and is recorded
+        # here, in this transaction, before refusing: sweep() only changes
+        # the status, and without it the same answer would have counted.
+        # The note check keeps a row that already recorded an operator
+        # answer from counting twice.
+        if (fresh is not None and fresh["status"] == "expired" and not correct
+                and str(fresh["note"] or "").startswith(RATE_LIMITED_NOTE)
+                and "operator answered" not in str(fresh["note"] or "")):
+            conn.execute("UPDATE moltbook_pending SET note = coalesce(note || '; ', '') || ? WHERE id = ?",
+                         (f"operator answered {formatted}: {why}", pending_id))
+            if "expired unanswered" not in str(fresh["note"] or ""):
+                rules.set_failures(conn, rules.failures(conn) + 1)
+            expired_counted = True
+        else:
+            expired_counted = False
+        if expired_counted:
+            pass  # committed below, then refused with the count standing
+        elif fresh is None or (fresh["status"] != "needs_verification" and not expired_in_flight):
+            # The answer is already sent, so say so and what Moltbook
+            # replied, instead of reading as if nothing happened.
+            state = "gone" if fresh is None else f"now {fresh['status']}"
+            raise hand.Refused(
+                f"the answer {formatted} was already sent to Moltbook, which replied {why!r}, but challenge"
+                f" {pending_id} is no longer waiting ({state}), so nothing was recorded here",
+                id=pending_id,
+            )
+        note = f"operator answered {formatted}: {why}"
+        if expired_in_flight:
+            note += "; the row had expired while the answer was in flight"
+        if not expired_counted:
+            conn.execute("UPDATE moltbook_pending SET status = ?, note = ? WHERE id = ?", ("verified" if correct else "failed", note, pending_id))
+            if fresh["content_id"]:
+                conn.execute(f"UPDATE {table} SET status = ? WHERE {column} = ?", ("verified" if correct else "verification_failed", fresh["content_id"]))
         if correct:
             rules.set_failures(conn, 0)
+        elif expired_counted:
+            pass  # the first failure was recorded above
+        elif str(fresh["note"] or "").startswith(RATE_LIMITED_NOTE):
+            # Only this pending row was not counted yet: _settle() counts an
+            # unreadable challenge when it leaves it pending, but a 429 left
+            # it pending before the answer was sent, so this wrong answer is
+            # the challenge's first count. Counting every wrong answer would
+            # count an unreadable challenge twice and lock out after two
+            # failed challenges instead of three.
+            rules.set_failures(conn, rules.failures(conn) + 1)
+    if expired_counted:
+        raise hand.Refused(
+            f"the answer {formatted} was already sent to Moltbook, which replied {why!r}, but challenge"
+            f" {pending_id} expired while it was in flight; its first failure is recorded",
+            rule="verification_failed", id=pending_id, consecutive_failures=rules.failures(conn))
     if not correct:
-        raise hand.Refused(f"Moltbook did not accept {formatted} ({why})", rule="verification_failed", id=pending_id)
+        raise hand.Refused(f"Moltbook did not accept {formatted} ({why})", rule="verification_failed", id=pending_id,
+                           consecutive_failures=rules.failures(conn))
     return {"verified": pending_id, "answer": formatted, "kind": row["kind"], "id": row["content_id"]}
 
 

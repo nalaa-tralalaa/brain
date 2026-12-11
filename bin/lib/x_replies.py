@@ -155,7 +155,10 @@ def _hands(name: str, args: list[str], body: Json | None) -> tuple[int, Json]:
     lines = done.stdout.strip().splitlines()
     try:
         out = json.loads(lines[-1]) if lines else {}
-    except ValueError:
+    except (ValueError, RecursionError):
+        # json recurses per level: a hand answer nested too deeply is a
+        # RecursionError, not a ValueError, so it reads as raw like any
+        # other unreadable last line instead of crashing the run.
         out = {"raw": done.stdout[-300:]}
     return done.returncode, out if isinstance(out, dict) else {"raw": out}
 
@@ -176,7 +179,10 @@ def answer_of(text: str) -> Json:
     if found:
         try:
             got = json.loads(found.group())
-        except ValueError:
+        except (ValueError, RecursionError):
+            # json recurses per level: a turn nested too deeply is a
+            # RecursionError, not a ValueError, so it skips like any
+            # other unreadable answer instead of crashing the run.
             got = None
         if isinstance(got, dict):
             reply = got.get("reply")

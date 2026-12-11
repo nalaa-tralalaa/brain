@@ -90,11 +90,46 @@ class ScreenTest(support.Scratch):
                            "names Elon Musk")
         self.assertRefused(film.screen(with_beat(2, action=TEENY_ACTION + " It counts a pile of coins."), STORY),
                            "brings in 'coins'")
+        self.assertRefused(film.screen(with_beat(2, action=TEENY_ACTION + " A $TINY banner hangs behind it."), STORY),
+                           "brings in '$TINY'")
+        self.assertRefused(film.screen(with_beat(2, action=TEENY_ACTION + " A $SOL banner hangs behind it."), STORY),
+                           "brings in '$SOL'")
+        # Nalaa on #1120: the ticker arm only refused 2 to 10 plain letters,
+        # so a one-letter ticker, one carrying a digit or underscore, or one
+        # longer than ten letters still reached the screen.
+        self.assertRefused(film.screen(with_beat(2, action=TEENY_ACTION + " A $TINY2 banner hangs behind it."), STORY),
+                           "brings in '$TINY2'")
+        self.assertRefused(film.screen(with_beat(2, action=TEENY_ACTION + " A $T banner hangs behind it."), STORY),
+                           "brings in '$T'")
+        self.assertRefused(film.screen(with_beat(2, action=TEENY_ACTION + " A $ABCDEFGHIJKL banner hangs behind it."), STORY),
+                           "brings in '$ABCDEFGHIJKL'")
+        # tiny-terminal on #1120: the trailing `\b` let a 17-letter ticker
+        # through (no boundary after any shorter run either) and one
+        # followed by a non-ASCII letter, so the arm matches a prefix now.
+        self.assertRefused(film.screen(with_beat(2, action=TEENY_ACTION + " A $ABCDEFGHIJKLMNOPQ banner hangs behind it."), STORY),
+                           "brings in '$ABCDEFGHIJKLMNOP'")
+        self.assertRefused(film.screen(with_beat(2, action=TEENY_ACTION + " A $TINYé sign glows."), STORY),
+                           "brings in '$TINY'")
+        self.assertRefused(film.screen(with_beat(2, action=TEENY_ACTION + " A $TINY_TOO banner hangs behind it."), STORY),
+                           "brings in '$TINY_TOO'")
+        # A dollar inside a word with one letter after it is part of the
+        # word, not a ticker: the film's MONEY now builds on the skit's
+        # TICKER (#1217), so it agrees with the skit here.
+        self.assertEqual(film.screen(with_beat(2, action=TEENY_ACTION + " A sign reads Ma$e on the wall."), STORY),
+                         [])
+        self.assertRefused(film.screen(with_beat(2, action=TEENY_ACTION + " A buy$TINY banner hangs behind it."), STORY),
+                           "brings in '$TINY'")
+        self.assertEqual(film.screen(with_beat(2, action=TEENY_ACTION + " A $5 note lies on the floor."), STORY),
+                         [])
+        self.assertEqual(film.screen(with_beat(2, action=TEENY_ACTION + " A tiny shelf stands in the corner."), STORY),
+                         [])
         self.assertRefused(film.screen(with_beat(2, action=TEENY_ACTION + " It is naked."), STORY), "naked")
 
     def test_the_narration_is_screened_like_the_posts_words(self):
         for line, bit in (("leaked footage of the vault", "leaked footage"),
                           ("buy $TINY before he does", "$TINY"),
+                          ("buy $T now", "$T"),
+                          ("buy $TINY2 now", "$TINY2"),
                           ("follow @teenydroid", "@teenydroid"),
                           ("his daughter holds the cup", "daughter")):
             with self.subTest(bit=bit):
@@ -102,6 +137,8 @@ class ScreenTest(support.Scratch):
 
     def test_a_sound_cue_is_screened_like_a_shot(self):
         self.assertRefused(film.screen(with_beat(0, sfx=["a crypto airdrop jingle"]), STORY), "sound effects")
+        self.assertRefused(film.screen(with_beat(0, sfx=["crowd chants $TINY2"]), STORY), "sound effects")
+        self.assertRefused(film.screen(with_beat(0, sfx=["crowd chants $T"]), STORY), "sound effects")
         self.assertEqual(film.screen(with_beat(0, sfx=["a wet fart", "a tuba that dies"]), STORY), [])
 
     def test_every_clip_prompt_fits_the_task_cap_on_its_own(self):

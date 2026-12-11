@@ -362,9 +362,15 @@ def people_in(batch: Iterable[Mapping[str, Any]]) -> list[tuple[str, str]]:
                 pair = (s["surface"], key(s["who"]))
             elif (s.get("surface"), s.get("kind")) == ("self", "follow_up"):
                 ref = str((s.get("payload") or {}).get("ref") or "")
-                if ref.startswith("promise:") and ref[8:].isdigit():
+                text = ref[8:] if ref.startswith("promise:") else ""
+                # isdigit() is wider than int(): a superscript ref
+                # ("promise:\u00b2") passes it and then raises, as does one
+                # past Python's conversion limit or SQLite's integer range.
+                # A ref shaped that way names no promise, and the rest of
+                # the batch still reads.
+                if text.isascii() and text.isdigit() and len(text) <= 18:
                     conn = conn or db()
-                    row = conn.execute("SELECT surface, who FROM people_promises WHERE id = ?", (int(ref[8:]),)).fetchone()
+                    row = conn.execute("SELECT surface, who FROM people_promises WHERE id = ?", (int(text),)).fetchone()
                     if row:
                         pair = (row["surface"], row["who"])
             if pair and pair not in found:
@@ -400,10 +406,19 @@ def prompt_block(batch: Iterable[Mapping[str, Any]], exclude: Iterable[tuple[str
     lines: list[str] = []
     conn = db()
     try:
-        for surface, who in [p for p in people_in(batch) if p not in skip][:MAX_IN_PROMPT]:
-            rec = record(surface, who, conn)
+        shown = 0
+        for surface, who in people_in(batch):
+            if shown >= MAX_IN_PROMPT:
+                break
+            if (surface, who) in skip:
+                continue
+            try:
+                rec = record(surface, who, conn)
+            except hand.HandError:
+                continue  # one malformed identity must not empty the whole block
             if not rec or not (rec["regular"] or rec.get("promises")):
                 continue
+            shown += 1
             lines.append(f"- {who} on {surface}: wrote {rec['messages']} time(s) on {rec['days']} day(s), "
                          f"first {rec.get('first_wrote', '?')}, last {rec.get('last_wrote', '?')}.")
             lines += [f"  {line}" for line in _ledger(rec)]

@@ -115,6 +115,37 @@ class DryRunTest(Scratch):
         self.secrets("DRY_RUN=0\n")
         self.assertFalse(hand.dry_run())
 
+    def test_a_value_that_is_not_a_switch_does_not_turn_it_off(self):
+        # "on unless 0" (docs/governance.md): a typo in the file must not
+        # send every hand live, any more than a typo lifts a number cap.
+        for value in ("ture", "2", "enabled", "banana"):
+            self.secrets(f"DRY_RUN={value}\n")
+            self.assertTrue(hand.dry_run(), value)
+        for value in ("0", "false", "no", "off"):
+            self.secrets(f"DRY_RUN={value}\n")
+            self.assertFalse(hand.dry_run(), value)
+
+    def test_a_flag_keeps_its_default_when_its_value_is_not_a_switch(self):
+        self.secrets("VOICE_CHECK=ture\nLIKES=banana\n")
+        self.assertTrue(hand.flag("VOICE_CHECK", True))
+        self.assertFalse(hand.flag("LIKES", False))
+        self.secrets("VOICE_CHECK=off\nLIKES=yes\n")
+        self.assertFalse(hand.flag("VOICE_CHECK", True))
+        self.assertTrue(hand.flag("LIKES", False))
+
+    def test_a_permissive_switch_falls_to_its_safe_side_on_a_typo(self):
+        # Where the default is the open side, keep-the-default would let a
+        # mistyped off value keep it open (BOX_NETWORK=closed left a tool
+        # its host network). safe= names the restrictive side instead.
+        self.secrets("BOX_NETWORK=closed\nBABYSIT_DEPLOY_ALL=never\nBABYSIT_SITTER=disabled\n")
+        self.assertFalse(hand.flag("BOX_NETWORK", True, safe=False))
+        self.assertFalse(hand.flag("BABYSIT_DEPLOY_ALL", True, safe=False))
+        self.assertFalse(hand.flag("BABYSIT_SITTER", True, safe=False))
+        self.secrets("BOX_NETWORK=1\n")
+        self.assertTrue(hand.flag("BOX_NETWORK", True, safe=False))
+        self.secrets("")
+        self.assertTrue(hand.flag("BOX_NETWORK", True, safe=False))
+
     def test_environment_can_force_it_on_but_never_off(self):
         self.secrets("DRY_RUN=0\n")
         os.environ["DRY_RUN"] = "1"
@@ -282,6 +313,23 @@ class RunContractTest(Scratch):
 
     def test_bad_json_on_stdin_is_an_error(self):
         code, out = self.run_hand("def go(a, body): return {}", "go", stdin="{nope")
+        self.assertEqual(code, 1)
+        self.assertIn("not JSON", out["error"])
+
+    def test_deeply_nested_json_on_stdin_is_an_error(self):
+        # A body nested too deeply is a bad body, not a raw RecursionError:
+        # read_body() turns it into the same clean HandError as malformed JSON.
+        code, out = self.run_hand("def go(a, body): return {}", "go", stdin="[" * 20000 + "]" * 20000)
+        self.assertEqual(code, 1)
+        self.assertIn("not JSON", out["error"])
+
+    def test_a_huge_integer_on_stdin_is_an_error(self):
+        # A JSON integer longer than the interpreter's conversion limit
+        # raises a plain ValueError from json.loads, not a JSONDecodeError,
+        # so read_body() used to let it escape as a raw error instead of
+        # the clean HandError a malformed body already gets.
+        code, out = self.run_hand("def go(a, body): return {}", "go",
+                                  stdin='{"x": ' + "1" * 10000 + "}")
         self.assertEqual(code, 1)
         self.assertIn("not JSON", out["error"])
 

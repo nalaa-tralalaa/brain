@@ -56,7 +56,11 @@ MIN_GAP_DAYS = 6
 MIN_OPTIONS, MAX_OPTIONS = 2, 4
 TEXT_MAX = 280
 #: A reply's vote: after any leading @handles, a number first.
-_VOTE = re.compile(r"^(?:@\w+[\s,:]*)*(?:vote\s*[:#]?\s*)?#?([1-9])(?!\d)", re.IGNORECASE)
+# A decimal ("2.5", "2,5") is a rating, not option 2: the number must not
+# run into a fraction. A full stop ending the reply ("2.") still counts.
+# The handle run is possessive, so a refused decimal cannot backtrack into
+# a handle's last digit ("@a1, 2.5" is no vote, not a vote for 1).
+_VOTE = re.compile(r"^(?:@\w++[\s,:]*+)*+(?:vote\s*[:#]?\s*)?#?([1-9])(?!\d)(?![.,]\d)", re.IGNORECASE)
 
 
 def db() -> sqlite3.Connection:
@@ -189,37 +193,42 @@ def open_vote(body: Any) -> Json:
     if not isinstance(text, str) or not text.strip() or len(text) > TEXT_MAX:
         raise hand.HandError(f"the vote needs a text of 1 to {TEXT_MAX} characters")
     if (not isinstance(options, list) or not MIN_OPTIONS <= len(options) <= MAX_OPTIONS
-            or not all(isinstance(o, int) and not isinstance(o, bool) for o in options) or len(set(options)) != len(options)):
+            or not all(isinstance(o, int) and not isinstance(o, bool) and 1 <= o < 10**18 for o in options) or len(set(options)) != len(options)):
         raise hand.HandError(f"options are {MIN_OPTIONS} to {MAX_OPTIONS} distinct request ids")
     if "@" in text:
         raise hand.Refused("a vote post mentions no one", rule="mention")
     missing = [str(i) for i in range(1, len(options) + 1) if not re.search(rf"(?<!\d){i}(?!\d)", text)]
     if missing:
         raise hand.Refused(f"the text must number every option; it misses {', '.join(missing)}", rule="numbers")
-    conn = db()
-    try:
-        settle(conn)
-        busy = conn.execute("SELECT id FROM votes WHERE status = 'open'").fetchone()
-        if busy:
-            raise hand.Refused(f"vote {busy['id']} is still open", rule="open")
-        last = conn.execute("SELECT max(opened_at) AS at FROM votes").fetchone()["at"]
-        if last is not None and hand.now() - last < MIN_GAP_DAYS * DAY:
-            raise hand.Refused("one vote a week", rule="weekly")
-        for rid in options:
-            row = conn.execute("SELECT status FROM build_requests WHERE id = ?", (rid,)).fetchone() if _has(conn, "build_requests") else None
-            if row is None or row["status"] != "pending":
-                raise hand.Refused(f"request {rid} is not a pending request", rule="option")
-    finally:
-        conn.close()
-    posted = xpost.post(text, anchor="requests:" + ",".join(str(rid) for rid in options))
-    if posted.get("dry_run") or not posted.get("id"):
-        return {"opened": False, "post": posted}
-    now = hand.now()
-    conn = db()
-    try:
-        with hand.transaction(conn):
-            cur = conn.execute("INSERT INTO votes (post_id, options, opened_at, closes_at, status) VALUES (?, ?, ?, ?, 'open')",
-                               (str(posted["id"]), json.dumps(options), now, now + OPEN_DAYS * DAY))
-    finally:
-        conn.close()
-    return {"opened": True, "vote": cur.lastrowid, "post_id": str(posted["id"]), "closes_at": now + OPEN_DAYS * DAY}
+    # The checks, the post and the record are one step under the lock, the
+    # way firsts.announce and ladder.propose do it: without it two runs
+    # starting together both pass "no vote open" / "one vote a week" before
+    # either records, post two votes, and only the later winner ever binds.
+    with hand.lock("vote-open", timeout=60):
+        conn = db()
+        try:
+            settle(conn)
+            busy = conn.execute("SELECT id FROM votes WHERE status = 'open'").fetchone()
+            if busy:
+                raise hand.Refused(f"vote {busy['id']} is still open", rule="open")
+            last = conn.execute("SELECT max(opened_at) AS at FROM votes").fetchone()["at"]
+            if last is not None and hand.now() - last < MIN_GAP_DAYS * DAY:
+                raise hand.Refused("one vote a week", rule="weekly")
+            for rid in options:
+                row = conn.execute("SELECT status FROM build_requests WHERE id = ?", (rid,)).fetchone() if _has(conn, "build_requests") else None
+                if row is None or row["status"] != "pending":
+                    raise hand.Refused(f"request {rid} is not a pending request", rule="option")
+        finally:
+            conn.close()
+        posted = xpost.post(text, anchor="requests:" + ",".join(str(rid) for rid in options))
+        if posted.get("dry_run") or not posted.get("id"):
+            return {"opened": False, "post": posted}
+        now = hand.now()
+        conn = db()
+        try:
+            with hand.transaction(conn):
+                cur = conn.execute("INSERT INTO votes (post_id, options, opened_at, closes_at, status) VALUES (?, ?, ?, ?, 'open')",
+                                   (str(posted["id"]), json.dumps(options), now, now + OPEN_DAYS * DAY))
+        finally:
+            conn.close()
+        return {"opened": True, "vote": cur.lastrowid, "post_id": str(posted["id"]), "closes_at": now + OPEN_DAYS * DAY}

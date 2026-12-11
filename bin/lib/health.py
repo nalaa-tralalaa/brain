@@ -1055,7 +1055,7 @@ def _lines(path: Path) -> list[Json]:
     for line in raw:
         try:
             value = json.loads(line)
-        except ValueError:
+        except (ValueError, RecursionError):
             continue
         if isinstance(value, dict):
             out.append(value)
@@ -1084,7 +1084,7 @@ def doctor_checks() -> dict[str, list[str]]:
     `warn`): their names only, never their detail."""
     try:
         report = json.loads((hand.state_dir() / "doctor.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return {}
     out: dict[str, list[str]] = {}
     for c in report.get("checks", []) if isinstance(report, dict) else []:

@@ -93,6 +93,37 @@ def refused(rule):
     return {"action": "hand", "status": "refused", "result": {"ok": False, "refused": "no", "rule": rule}}
 
 
+class RunLogLinesThatDoNotParse(unittest.TestCase):
+    """evolve_outcomes._jsonl: a run log is append-only and read back on
+    every scoring, so one bad line is skipped and the good lines around it
+    still read — the same defect class as evolve.read_jsonl (#1103), in the
+    sibling reader that one did not touch."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.path = Path(self.tmp.name) / "runs.jsonl"
+
+    def test_a_line_nested_too_deeply_is_skipped_not_a_crash(self):
+        nested = "[" * 200_000 + "]" * 200_000
+        with self.assertRaises(RecursionError):
+            json.loads(nested)
+        self.path.write_text('{"id": "good", "at": 1}\n' + nested + '\n{"id": "good2", "at": 2}\n')
+        self.assertEqual([r["id"] for r in eo._jsonl(self.path)], ["good", "good2"])
+
+    def test_a_line_torn_by_a_partial_write_is_skipped_not_a_crash(self):
+        self.path.write_bytes(b'{"id": "good", "at": 1}\n{"id": "bad\xff", "at": 2}\n{"id": "good2", "at": 2}\n')
+        self.assertEqual([r["id"] for r in eo._jsonl(self.path)], ["good", "good2"])
+
+    def test_a_corrupt_id_is_skipped_not_read_under_a_wrong_id(self):
+        self.path.write_bytes(b'{"id": "g1", "at": 1}\n{"id": "g1\xff", "at": 2}\n')
+        self.assertEqual(sorted(eo.read_archive(self.path)), ["g1"])
+
+    def test_a_genuine_replacement_character_in_an_id_still_reads(self):
+        self.path.write_text('{"id": "g1\ufffd", "at": 1}\n', encoding="utf-8")
+        self.assertEqual(sorted(eo.read_archive(self.path)), ["g1\ufffd"])
+
+
 class Validate(unittest.TestCase):
     """A check is closed and validated in code at proposal time: what the
     code cannot count is sent back to the proposer, never stored."""

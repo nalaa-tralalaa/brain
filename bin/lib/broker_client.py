@@ -454,7 +454,13 @@ def _fail(message: str) -> int:
 
 
 def _object(text: str) -> dict:
-    value = json.loads(text)
+    try:
+        value = json.loads(text)
+    except RecursionError:
+        # A body nested too deeply raises RecursionError, not ValueError:
+        # it is still a malformed argument, not a traceback out of the
+        # client — main() already turns a ValueError into a clean error.
+        raise ValueError("not a JSON object") from None
     if not isinstance(value, dict):
         raise ValueError("not a JSON object")
     return value

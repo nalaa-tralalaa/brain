@@ -33,7 +33,12 @@ from . import store
 Json = dict[str, Any]
 
 #: A GitHub ref's form: gh:<owner/repo>#<n>, n a positive issue/PR number.
-GH_REF = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}/(?!\.{1,2}#)[A-Za-z0-9._-]{1,100}#[0-9]*[1-9][0-9]*")
+#: The owner is 1-39 ASCII letters, digits and single inner hyphens
+#: (never a leading, trailing or doubled one) and the repo is never "."
+#: or ".." and never ends in ".git" -- the same shapes the dripsplan
+#: slug check refuses. A ref GitHub cannot have is unsourced, not
+#: merely unchecked.
+GH_REF = re.compile(r"(?=[A-Za-z0-9-]{1,39}/)[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*/(?!\.{1,2}#)(?![^#]*\.git#)[A-Za-z0-9._-]{1,100}#[0-9]*[1-9][0-9]*")
 
 #: The ledger tables a ref may name, each with the column its key is.
 TABLES = {
@@ -54,8 +59,16 @@ class Resolver:
         self.conn: sqlite3.Connection | None = None
         self.tables: set[str] = set()
         if path.is_file():
-            self.conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
-            self.tables = {r[0] for r in self.conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+            try:
+                self.conn = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True)
+                self.tables = {r[0] for r in self.conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+            except sqlite3.Error:
+                # A ledger I cannot read at all resolves nothing, like a
+                # missing one: every ref into it is unsourced, and the
+                # audit still reports instead of dying on the open.
+                if self.conn is not None:
+                    self.conn.close()
+                self.conn = None
         self._archive: dict[str, Json] | None = None
 
     def close(self) -> None:
@@ -65,7 +78,13 @@ class Resolver:
     def _row(self, table: str, where: str, params: tuple[Any, ...]) -> bool:
         if self.conn is None or table not in self.tables:
             return False
-        return self.conn.execute(f"SELECT 1 FROM {table} WHERE {where} LIMIT 1", params).fetchone() is not None
+        try:
+            return self.conn.execute(f"SELECT 1 FROM {table} WHERE {where} LIMIT 1", params).fetchone() is not None
+        except sqlite3.Error:
+            # The table is there but not in the shape the ref names (an
+            # older schema, a half-finished migration): it proves
+            # nothing, so the ref is unsourced, never a crashed audit.
+            return False
 
     def resolve(self, ref: str) -> str | None:
         """None when REF resolves, "unchecked" when it cannot be checked
@@ -81,10 +100,13 @@ class Resolver:
             return None if key in self._archive else "no such evolve entry"
         if kind == "file":
             root = hand.root().resolve()
-            target = (root / key).resolve()
-            if not target.is_relative_to(root):
-                return "outside the checkout"
-            return None if target.is_file() else "no such file"
+            try:
+                target = (root / key).resolve()
+                if not target.is_relative_to(root):
+                    return "outside the checkout"
+                return None if target.is_file() else "no such file"
+            except (ValueError, OSError, RuntimeError):
+                return "no such file"
         if kind == "stats":
             parts = key.split(":")
             if len(parts) != 3:
@@ -106,9 +128,9 @@ def audit(key: str | None = None) -> Json:
     conn = store.db()
     resolver = Resolver()
     try:
-        rows = conn.execute("SELECT * FROM storylines" + (" WHERE key = ?" if key else "") + " ORDER BY created_at, key",
-                            (key,) if key else ()).fetchall()
-        if key and not rows:
+        rows = conn.execute("SELECT * FROM storylines" + (" WHERE key = ?" if key is not None else "") + " ORDER BY created_at, key",
+                            (key,) if key is not None else ()).fetchall()
+        if key is not None and not rows:
             raise hand.Refused("unknown storyline", storyline=key)
         out, unsourced_total, unchecked = [], 0, []
         for row in rows:
@@ -119,11 +141,20 @@ def audit(key: str | None = None) -> Json:
                 if beat["surface"] == "x" and resolver.resolve(f"x_posts:{beat['post_id']}") is not None:
                     unsourced.append({"beat_id": beat["id"], "ref": f"x_posts:{beat['post_id']}",
                                       "why": "the post is not in the X ledger"})
-                if not beat["refs"]:
+                # The refs column is just JSON: an older or torn write can
+                # hold a shape store.beat never writes. Only a list cites
+                # anything -- a mapping's keys are not the refs they name,
+                # and a bare number is not a list to walk -- and an entry
+                # that is not a string is no source ref, flagged beside
+                # the real refs instead of crashing the audit on it.
+                stored = beat["refs"] if isinstance(beat["refs"], list) else []
+                if not stored:
                     unsourced.append({"beat_id": beat["id"], "ref": None, "why": "the beat cites nothing"})
-                for ref in beat["refs"]:
+                for ref in stored:
                     refs += 1
-                    why = resolver.resolve(ref)
+                    why = resolver.resolve(ref) if isinstance(ref, str) else "not a source ref"
+                    if not isinstance(ref, str):
+                        ref = None
                     if why == "unchecked":
                         unchecked.append({"storyline": row["key"], "beat_id": beat["id"], "ref": ref})
                     elif why is not None:

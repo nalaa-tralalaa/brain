@@ -72,6 +72,7 @@ import os
 import re
 import sys
 import tomllib
+import unicodedata
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -139,6 +140,18 @@ class PolicyError(Exception):
     pass
 
 
+def _number(text: str) -> int:
+    """A decimal field's value, however many digits it is written with:
+    leading zeros carry no value, and anything still too long to convert
+    is bigger than every bound or step a field can use, so it reads as
+    one instead of raising past the callers that only catch PolicyError."""
+    first = next((i for i, char in enumerate(text) if unicodedata.decimal(char) != 0), len(text))
+    digits = text[first:]
+    if not digits:
+        return 0
+    return int(digits) if len(digits) <= 9 else 10**9
+
+
 def _field(spec: str, low: int, high: int, where: str) -> list[int]:
     """One cron field (minute or hour) as the values it matches."""
     values: set[int] = set()
@@ -146,18 +159,18 @@ def _field(spec: str, low: int, high: int, where: str) -> list[int]:
         step = 1
         if "/" in part:
             part, step_s = part.split("/", 1)
-            if not step_s.isdigit() or int(step_s) == 0:
+            if not step_s.isdecimal() or _number(step_s) == 0:
                 raise PolicyError(f"{where}: bad step in {spec!r}")
-            step = int(step_s)
+            step = _number(step_s)
         if part == "*":
             start, end = low, high
         elif "-" in part:
             a, b = part.split("-", 1)
-            if not (a.isdigit() and b.isdigit()):
+            if not (a.isdecimal() and b.isdecimal()):
                 raise PolicyError(f"{where}: bad range in {spec!r}")
-            start, end = int(a), int(b)
-        elif part.isdigit():
-            start = int(part)
+            start, end = _number(a), _number(b)
+        elif part.isdecimal():
+            start = _number(part)
             end = high if step > 1 else start
         else:
             raise PolicyError(f"{where}: unsupported field {spec!r} (use numbers, *, ranges, lists and steps)")

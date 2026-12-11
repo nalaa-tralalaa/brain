@@ -156,6 +156,28 @@ class ReadsTest(Twitr):
         self.assertEqual(post["inReplyToUserId"], "1000")
         self.assertEqual(post["metrics"]["replies"], 2)
 
+    def test_a_counter_that_is_not_a_plain_number_is_left_out_not_a_crash(self):
+        # "²".isdigit() is True but int("²") raises, and a digit string past
+        # Python's conversion limit raises too: either one used to crash the
+        # whole read instead of dropping just that counter.
+        post = twitr.to_post({"id": "5", "text": "t", "likeCount": "²", "replyCount": "9" * 5000, "retweetCount": "7"})
+        self.assertEqual(post["metrics"], {"id": "5", "likes": 0, "replies": 0, "reposts": 7, "quotes": 0})
+        user = twitr.to_user({"id": "42", "followers": "²", "following": "3"}, "someone")
+        self.assertNotIn("followers", user)
+        self.assertEqual(user["following"], 3)
+
+    def test_a_search_id_that_is_not_a_plain_number_does_not_crash_the_page(self):
+        self.core.answer(200, {"items": [{"id": "²", "text": "odd"}, {"id": "12", "text": "new"}]})
+        page = twitr.client().search_page("teeny", SearchOptions(since_id="10"))
+        self.assertEqual([p["id"] for p in page["posts"]], ["12"])
+        self.assertEqual(page["newestId"], "12")
+        # Without the since_id filter the unreadable id stays in the page;
+        # it is only left out of newestId.
+        self.core.answer(200, {"items": [{"id": "²", "text": "odd"}, {"id": "12", "text": "new"}]})
+        page = twitr.client().search_page("teeny", SearchOptions())
+        self.assertEqual([p["id"] for p in page["posts"]], ["²", "12"])
+        self.assertEqual(page["newestId"], "12")
+
     def test_the_post_a_reply_answers_is_kept(self):
         post = twitr.to_post({"id_str": "5", "full_text": "t", "in_reply_to_status_id_str": "3"})
         self.assertEqual(post["inReplyToId"], "3")

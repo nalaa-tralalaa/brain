@@ -109,12 +109,52 @@ class StatsTest(unittest.TestCase):
         self.assertEqual(out["written"]["reddit"], {"karma": 65.0, "karma_post": 4.0, "karma_comment": 61.0})
         self.assertNotIn("reddit", out.get("skipped", {}))
 
+    def test_a_partial_reddit_karma_read_is_not_a_zero_for_the_missing_half(self):
+        # A profile read can bring back only one half (the other malformed
+        # or absent, reddit/ledger leaves it NULL): the snapshot keeps the
+        # half it read and writes no total and no zero for the half it did
+        # not, so the board never shows a karma that was never measured.
+        from teeny_hands.reddit import rules
+
+        conn = rules.db()
+        conn.execute("INSERT INTO reddit_account (handle, karma_post, karma_comment, age_days, checked_at)"
+                     " VALUES ('teenydroid', NULL, 61, 9, ?)", (T0,))
+        conn.close()
+        out = collect.snapshot()
+        self.assertEqual(out["written"]["reddit"], {"karma_comment": 61.0})
+        self.assertNotIn(("2026-09-14", "reddit", "karma", 61.0), self.rows())
+        self.assertNotIn(("2026-09-14", "reddit", "karma_post", 0.0), self.rows())
+
     def test_a_failing_source_does_not_stop_the_others(self):
         self.fake.route("GET", "/agents/me", {"success": False, "error": "down"}, status=500)
         out = collect.snapshot()
         self.assertIn("moltbook", out["failed"])
         # The ledger's numbers do not need the profile read.
         self.assertEqual(set(out["written"]), {"x", "moltbook_ledger", "github"})
+
+    def test_a_non_finite_or_huge_number_is_left_out_not_stored(self):
+        # 1e999 in a JSON answer reads as inf, and a 400-digit count does
+        # not fit a float: neither is a number the ledger can hold, and
+        # neither stops the rest of the snapshot landing.
+        self.fake.route("GET", "/agents/me",
+                        {"success": True, "agent": {"karma": float("inf"), "follower_count": 7}})
+        self.fake.route("GET", "/users/tiny-terminal",
+                        {"login": "tiny-terminal", "followers": 10 ** 400, "public_repos": 3})
+        self.fake.route("GET", "/users/tiny-terminal/repos",
+                        [{"stargazers_count": 5}, {"stargazers_count": float("inf")},
+                         {"stargazers_count": float("nan")}, {"stargazers_count": 10 ** 400},
+                         {"stargazers_count": True}, {"stargazers_count": 2},
+                         {"stargazers_count": 100, "fork": True}])
+        out = collect.snapshot()
+        self.assertEqual(out["written"]["moltbook"], {"followers": 7.0})
+        self.assertEqual(out["written"]["github"], {"public_repos": 3.0, "stars": 7.0})
+        self.assertNotIn(("2026-09-14", "moltbook", "karma"), {(r[0], r[1], r[2]) for r in self.rows()})
+        # Finite counts that sum past a float leave stars out entirely,
+        # rather than storing inf.
+        self.fake.route("GET", "/users/tiny-terminal/repos",
+                        [{"stargazers_count": 1e308}, {"stargazers_count": 1e308}])
+        out = collect.snapshot()
+        self.assertEqual(out["written"]["github"], {"public_repos": 3.0})
 
     def test_report_and_get(self):
         collect.snapshot()

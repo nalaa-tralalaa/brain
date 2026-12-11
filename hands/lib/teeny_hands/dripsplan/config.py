@@ -31,7 +31,8 @@ _SLUG = re.compile(
     r"(?=[^/]{1,39}/)[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?"
     r"/(?!\.{1,2}\Z)(?![^\n]*\.git\Z)[A-Za-z0-9._-]{1,100}\Z")
 _ADDR = re.compile(r"^0x[0-9a-fA-F]{40}\Z")
-_INT = re.compile(r"^[+-]?\d+$")
+_INT = re.compile(r"^[+-]?[0-9]+\Z")
+_MAX_YAML_DEPTH = 32
 
 
 class ConfigError(Exception):
@@ -42,32 +43,65 @@ class ConfigError(Exception):
         super().__init__("; ".join(issues))
 
 
+def _single_closed(text):
+    """How a single-quoted scalar ends: "closed" if it ends on a real
+    closing quote, "unterminated" if no closing quote exists, "trailing"
+    if the quote closes early and text follows it.
+
+    `''` inside is one escaped apostrophe, so a scalar ending in `''` may
+    never close at all: `'abc''` is `abc` plus an escaped quote and no
+    close, while `'a'''` closes after its escaped quote. Scan past the
+    escapes and check the last quote really closes.
+    """
+    i = 1
+    while i < len(text):
+        if text[i] == "'":
+            if i + 1 < len(text) and text[i + 1] == "'":
+                i += 2
+                continue
+            return "closed" if i == len(text) - 1 else "trailing"
+        i += 1
+    return "unterminated"
+
+
 def _scalar(raw):
     text = raw.strip()
     if len(text) >= 2 and text[0] == text[-1] and text[0] in "\"'":
         if text[0] == "'":
+            closed = _single_closed(text)
+            if closed == "unterminated":
+                raise ConfigError(
+                    [f"unterminated single-quoted scalar: {text!r}"])
+            if closed == "trailing":
+                raise ConfigError(
+                    [f"text after closing quote in single-quoted scalar: {text!r}"])
             return text[1:-1].replace("''", "'")
         try:
             decoded = json.loads(text)
         except ValueError:
             raise ConfigError([f"bad double-quoted scalar: {text!r}"]) from None
         return decoded if isinstance(decoded, str) else text[1:-1]
-    if text.startswith('"'):
-        raise ConfigError([f"unterminated double-quoted scalar: {text!r}"])
+    if text.startswith(("'", '"')):
+        raise ConfigError([f"unterminated quoted scalar: {text!r}"])
     return text
 
 
-def _value(text):
+def _value(text, _depth=0):
     """A scalar, or an inline list like [70, 30]. Ints stay ints."""
+    if _depth > _MAX_YAML_DEPTH:
+        raise ConfigError(["config is nested too deeply"])
     text = text.strip()
     if text.startswith("[") and text.endswith("]"):
         inner = text[1:-1].strip()
         if not inner:
             return []
-        return [_value(part) for part in inner.split(",")]
+        return [_value(part, _depth + 1) for part in inner.split(",")]
     scalar = _scalar(text)
     if _INT.match(scalar):
-        return int(scalar)
+        try:
+            return int(scalar)
+        except ValueError:
+            raise ConfigError([f"integer scalar is too large: {scalar[:32]!r}..."]) from None
     return scalar
 
 
@@ -156,6 +190,41 @@ def _strip_comment(text):
     return "".join(out).rstrip()
 
 
+def _split_key(body, lineno):
+    """A mapping line's key and the rest after its colon. A quoted key is
+    the name it quotes (`"entries":` and `'entries':` are `entries`, as
+    in JSON), so the closing quote is found first and the colon after
+    it is the separator -- a colon inside the quotes is part of the name
+    being quoted, never the separator."""
+    if body[:1] in ("'", '"'):
+        quote, i = body[0], 1
+        while i < len(body):
+            ch = body[i]
+            if quote == '"' and ch == "\\":
+                i += 2
+                continue
+            if ch == quote:
+                if quote == "'" and body[i + 1:i + 2] == "'":
+                    i += 2  # '' inside is one escaped apostrophe
+                    continue
+                rest = body[i + 1:].lstrip(" \t")
+                if not rest.startswith(":"):
+                    raise ConfigError(
+                        [f"line {lineno}: expected 'key: value', got: {body!r}"])
+                try:
+                    return _scalar(body[:i + 1]), rest[1:].strip()
+                except ConfigError as err:
+                    raise ConfigError(
+                        [f"line {lineno}: {err.issues[0]}"]) from None
+            i += 1
+        raise ConfigError([f"line {lineno}: unterminated quoted key: {body!r}"])
+    if ":" not in body:
+        raise ConfigError(
+            [f"line {lineno}: expected 'key: value', got: {body!r}"])
+    key, _, rest = body.partition(":")
+    return key.strip(), rest.strip()
+
+
 def _read_yaml(text):
     """The subset of YAML this tool accepts: mappings, lists, scalars.
 
@@ -177,10 +246,7 @@ def _read_yaml(text):
                 raise ConfigError([f"line {lineno}: list item at top level"])
             current.append(_value(body[2:]))
             continue
-        if ":" not in body:
-            raise ConfigError([f"line {lineno}: expected 'key: value', got: {body!r}"])
-        key, _, rest = body.partition(":")
-        key, rest = key.strip(), rest.strip()
+        key, rest = _split_key(body, lineno)
         if indent == 0:
             if key in doc:
                 raise ConfigError([f"line {lineno}: '{key}' given twice"])
@@ -213,6 +279,9 @@ def read(path):
 
 def read_text(text, source="<config>"):
     """Parse JSON config text, or fall back to the YAML subset."""
+    # A UTF-8 BOM is how some editors save the file, not part of its first
+    # key: left on, JSON will not parse and YAML names the key "\ufeffentries".
+    text = text.removeprefix("\ufeff")
 
     def no_repeats(pairs):
         out = {}
@@ -224,6 +293,8 @@ def read_text(text, source="<config>"):
 
     try:
         doc = json.loads(text, object_pairs_hook=no_repeats)
+    except RecursionError:
+        raise ConfigError([f"{source}: JSON is nested too deeply"]) from None
     except ValueError:
         try:
             return _read_yaml(text)
@@ -370,5 +441,5 @@ def main(argv):
               f"weights sum to {sum(validated['weights'])}")
         return 0
     print(f"call plan for {source} (dry run, nothing signed, nothing sent):")
-    print(write_json(plan(path, source)), end="")
+    print(write_json(emit(validated, source)), end="")
     return 0

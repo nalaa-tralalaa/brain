@@ -218,10 +218,24 @@ def check_paths(files: Iterable[str], root: Path) -> str | None:
 
 
 def _spec_words(item: Json) -> list[str]:
-    """The interface, failure modes and states as text: what the privacy check reads."""
+    """The interface, failure modes, states and the code it builds on as
+    text: what the privacy check reads."""
     return [str(item.get("interface") or ""),
             *(f"{m.get('when', '')} {m.get('then', '')}" for m in item.get("failure_modes") or [] if isinstance(m, dict)),
-            *(str(x) for x in item.get("states") or [])]
+            *(str(x) for x in item.get("states") or []),
+            *(f"{e.get('path')} {e.get('what')}" for e in item.get("existing") or [] if isinstance(e, dict))]
+
+
+def _existing_lines(item: Json, heading: str = "##") -> list[str]:
+    """What my code already does that the change builds on (cycle_exists.apply):
+    nothing for an item the check found nothing for."""
+    found = [e for e in item.get("existing") or [] if isinstance(e, dict) and e.get("path")]
+    if not found:
+        return []
+    return [f"{heading} Already in code",
+            "Extend or reuse these rather than building beside them:",
+            *[f"- `{e['path']}" + (f":{e['line']}" if e.get("line") else "") + "`"
+              + (f": {_clause(e['what'])}." if e.get("what") else "") for e in found], ""]
 
 
 def _spec_lines(item: Json, heading: str = "##") -> list[str]:
@@ -232,17 +246,35 @@ def _spec_lines(item: Json, heading: str = "##") -> list[str]:
         lines += [f"{heading} How it is called", str(item["interface"]).strip(), ""]
     modes = [m for m in item.get("failure_modes") or [] if isinstance(m, dict)]
     if modes:
-        lines += [f"{heading} When things go wrong", *[f"- When {_clause(m['when'])}: {_clause(m['then'])}." for m in modes], ""]
+        lines += [f"{heading} When things go wrong", *[f"- When {_case(m['when'])}: {_clause(m['then'])}." for m in modes], ""]
     if item.get("states"):
         lines += [f"{heading} What it keeps between runs", *[f"- {str(x).strip()}" for x in item["states"]], ""]
     return lines
 
 
 def _done_when(item: Json) -> list[str]:
-    """The acceptance tests, then one per failure mode."""
+    """The acceptance tests, then one per failure mode. What it does then is
+    under "When things go wrong" just above, so the line names only the case."""
     return [*item["acceptance"],
-            *(f"a test shows that when {_clause(m['when'])}, {_clause(m['then'])}"
+            *(f"a test for the case when {_case(m['when'])}"
               for m in item.get("failure_modes") or [] if isinstance(m, dict))]
+
+
+def _case(value: Any) -> str:
+    """A failure mode's "when" as the rest of a sentence that already says
+    "when": its own leading "When" dropped, and a capital that only started
+    a sentence lowered ("The ledger is empty" → "the ledger is empty"), but
+    never a name or a constant (`TEENY_WAKE_CAP`, "X", "CI")."""
+    text = re.sub(r"^when\b[\s,:]*", "", _clause(value), flags=re.IGNORECASE)
+    word = text.split(" ", 1)[0]
+    if word in _STARTERS or len(word) > 4 and word.endswith("ing") and word[0].isupper() and word[1:].islower():
+        text = text[0].lower() + text[1:]
+    return text
+
+
+#: Words that are capitalized only because they start the synthesizer's sentence.
+_STARTERS = frozenset("A An The Two Three Both Each Every Any Some No One Another Its It Their My This That "
+                      "These Those There Nothing Something".split())
 
 
 # --- privacy -------------------------------------------------------------------
@@ -411,6 +443,7 @@ def render(item: Json, cycle: str, frozen: bool) -> str:
         "## What I would change",
         item["change"].strip(),
         "",
+        *_existing_lines(item),
         *_spec_lines(item),
         "## Where",
         *[f"- `{f}`" for f in item["files"]],
@@ -673,6 +706,7 @@ def brief(item: Json, issue: int | None, repo: str, frozen: bool) -> str:
         "## Change",
         item["change"].strip(),
         "",
+        *_existing_lines(item),
         *_spec_lines(item),
         "## Files",
         *[f"- `{f}`" for f in item["files"]],

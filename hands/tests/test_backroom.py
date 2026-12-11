@@ -346,3 +346,25 @@ class ProgramTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class ChanSparksTest(unittest.TestCase):
+    def test_sparks_nested_too_deeply_are_unreadable_not_a_crash(self):
+        import os
+        import stat
+
+        # json recurses per level: sparks nested past the limit are a
+        # RecursionError, not a ValueError, and the hand is still
+        # unreadable instead of crashing the room.
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        hands = root / "hands"
+        hands.mkdir()
+        chan = hands / "chan"
+        chan.write_text("#!/usr/bin/env python3\nimport sys\nsys.stdout.write('[' * 20000 + ']' * 20000 + '\\n')\n")
+        chan.chmod(chan.stat().st_mode | stat.S_IEXEC)
+        sparks = backroom.chan_sparks(root, dict(os.environ))
+        with self.assertRaises(backroom.BackroomError) as caught:
+            sparks(1, "seed")
+        self.assertIn("could not be read", str(caught.exception))
+

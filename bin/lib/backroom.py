@@ -471,7 +471,10 @@ def chan_sparks(root: Path, environ: dict[str, str]) -> Sparks:
         try:
             done = subprocess.run(argv, capture_output=True, text=True, timeout=120, env=environ)
             got = json.loads((done.stdout.strip().splitlines() or ["{}"])[-1])
-        except (OSError, subprocess.TimeoutExpired, ValueError) as exc:
+        except (OSError, subprocess.TimeoutExpired, ValueError, RecursionError) as exc:
+            # json recurses per level: sparks nested too deeply are a
+            # RecursionError, not a ValueError, and the hand is still
+            # unreadable instead of crashing the room.
             raise BackroomError(f"hands/chan could not be read: {exc}") from None
         if not isinstance(got, dict) or not got.get("ok"):
             raise BackroomError(f"hands/chan failed: {str(got.get('error') if isinstance(got, dict) else got)[:200]}")

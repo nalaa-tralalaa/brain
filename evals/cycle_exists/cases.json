@@ -1,0 +1,535 @@
+{
+ "about": "Gold labels for bin/cycle-exists-eval: for each past plan item (cycle, 1-based index), whether my code at `sha` (main when that plan was written) already did what it asked: yes, partly or no; the files that did it; and the earlier cycle issue it repeats. Checked by hand against the code at that commit. `issue` is the public issue it was filed as, null when it was refused.",
+ "cases": [
+  {
+   "id": "2026-12-01#1",
+   "cycle": "2026-12-01",
+   "index": 1,
+   "issue": 737,
+   "sha": "66fbade814bb5c2f0ba0f09d3ddd717b85d0f734",
+   "expect": "partly",
+   "paths": [
+    "core/plugins/teeny-guardrails/guard.ts"
+   ],
+   "repeat_of": 710,
+   "confidence": "high"
+  },
+  {
+   "id": "2026-12-01#2",
+   "cycle": "2026-12-01",
+   "index": 2,
+   "issue": 738,
+   "sha": "66fbade814bb5c2f0ba0f09d3ddd717b85d0f734",
+   "expect": "partly",
+   "paths": [
+    "bin/lib/tick.py",
+    "bin/lib/studio_switch.py"
+   ],
+   "repeat_of": null,
+   "confidence": "medium"
+  },
+  {
+   "id": "2026-12-01#3",
+   "cycle": "2026-12-01",
+   "index": 3,
+   "issue": 739,
+   "sha": "66fbade814bb5c2f0ba0f09d3ddd717b85d0f734",
+   "expect": "partly",
+   "paths": [
+    "brain/playbooks/show.md",
+    "brain/cron.toml"
+   ],
+   "repeat_of": null,
+   "confidence": "medium"
+  },
+  {
+   "id": "2026-12-01#4",
+   "cycle": "2026-12-01",
+   "index": 4,
+   "issue": 740,
+   "sha": "66fbade814bb5c2f0ba0f09d3ddd717b85d0f734",
+   "expect": "partly",
+   "paths": [
+    "bin/act",
+    "bin/lib/act_fit.py",
+    "brain/cron.toml"
+   ],
+   "repeat_of": null,
+   "confidence": "medium"
+  },
+  {
+   "id": "2026-12-01#5",
+   "cycle": "2026-12-01",
+   "index": 5,
+   "issue": 741,
+   "sha": "66fbade814bb5c2f0ba0f09d3ddd717b85d0f734",
+   "expect": "partly",
+   "paths": [
+    "brain/skills/shell/SKILL.md",
+    "AGENTS.md"
+   ],
+   "repeat_of": null,
+   "confidence": "medium"
+  },
+  {
+   "id": "2026-12-02#1",
+   "cycle": "2026-12-02",
+   "index": 1,
+   "issue": 764,
+   "sha": "b78a561575f5a9d6b8fa9daca64d1c40cc401e59",
+   "expect": "partly",
+   "paths": [
+    "brain/cron.toml",
+    "brain/playbooks/show-made.md"
+   ],
+   "repeat_of": null,
+   "confidence": "medium"
+  },
+  {
+   "id": "2026-12-02#2",
+   "cycle": "2026-12-02",
+   "index": 2,
+   "issue": 765,
+   "sha": "b78a561575f5a9d6b8fa9daca64d1c40cc401e59",
+   "expect": "partly",
+   "paths": [
+    "bin/lib/x_replies.py",
+    "bin/lib/evolve_reach.py"
+   ],
+   "repeat_of": null,
+   "confidence": "medium"
+  },
+  {
+   "id": "2026-12-02#3",
+   "cycle": "2026-12-02",
+   "index": 3,
+   "issue": 766,
+   "sha": "b78a561575f5a9d6b8fa9daca64d1c40cc401e59",
+   "expect": "partly",
+   "paths": [
+    "hands/lib/teeny_hands/guard/links.py",
+    "hands/lib/teeny_hands/guard/gate.py"
+   ],
+   "repeat_of": null,
+   "confidence": "high"
+  },
+  {
+   "id": "2026-12-02#4",
+   "cycle": "2026-12-02",
+   "index": 4,
+   "issue": 767,
+   "sha": "b78a561575f5a9d6b8fa9daca64d1c40cc401e59",
+   "expect": "partly",
+   "paths": [
+    "hands/lib/teeny_hands/goals/",
+    "brain/playbooks/goals.md"
+   ],
+   "repeat_of": null,
+   "confidence": "medium"
+  },
+  {
+   "id": "2026-12-03#1",
+   "cycle": "2026-12-03",
+   "index": 1,
+   "issue": 839,
+   "sha": "1f8066bb6a069de6753db5001f0ca42580ee3d34",
+   "expect": "no",
+   "paths": [],
+   "repeat_of": null,
+   "confidence": "medium"
+  },
+  {
+   "id": "2026-12-03#2",
+   "cycle": "2026-12-03",
+   "index": 2,
+   "issue": 840,
+   "sha": "1f8066bb6a069de6753db5001f0ca42580ee3d34",
+   "expect": "no",
+   "paths": [],
+   "repeat_of": null,
+   "confidence": "high"
+  },
+  {
+   "id": "2026-12-03#3",
+   "cycle": "2026-12-03",
+   "index": 3,
+   "issue": 841,
+   "sha": "1f8066bb6a069de6753db5001f0ca42580ee3d34",
+   "expect": "partly",
+   "paths": [
+    "hands/lib/teeny_hands/gh/",
+    "bin/lib/broker.py"
+   ],
+   "repeat_of": null,
+   "confidence": "high"
+  },
+  {
+   "id": "2026-12-03#4",
+   "cycle": "2026-12-03",
+   "index": 4,
+   "issue": 842,
+   "sha": "1f8066bb6a069de6753db5001f0ca42580ee3d34",
+   "expect": "no",
+   "paths": [],
+   "repeat_of": null,
+   "confidence": "medium"
+  },
+  {
+   "id": "2026-12-03#5",
+   "cycle": "2026-12-03",
+   "index": 5,
+   "issue": 843,
+   "sha": "1f8066bb6a069de6753db5001f0ca42580ee3d34",
+   "expect": "partly",
+   "paths": [
+    "evals/prices.toml",
+    "hands/lib/teeny_hands/wallet/sales.py",
+    "docs/hands.md"
+   ],
+   "repeat_of": null,
+   "confidence": "medium"
+  },
+  {
+   "id": "2026-12-04#1",
+   "cycle": "2026-12-04",
+   "index": 1,
+   "issue": 880,
+   "sha": "98d3848dbf26ba395d4355647c5cceed27debe5f",
+   "expect": "partly",
+   "paths": [
+    "bin/lib/x_replies.py",
+    "hands/lib/teeny_hands/x/posting_rules.py"
+   ],
+   "repeat_of": null,
+   "confidence": "high"
+  },
+  {
+   "id": "2026-12-04#2",
+   "cycle": "2026-12-04",
+   "index": 2,
+   "issue": 881,
+   "sha": "98d3848dbf26ba395d4355647c5cceed27debe5f",
+   "expect": "partly",
+   "paths": [
+    "hands/lib/teeny_hands/guard/judge.py",
+    "hands/lib/teeny_hands/guard/rescreen.py",
+    "hands/lib/teeny_hands/guard/holds.py"
+   ],
+   "repeat_of": null,
+   "confidence": "high"
+  },
+  {
+   "id": "2026-12-04#3",
+   "cycle": "2026-12-04",
+   "index": 3,
+   "issue": 882,
+   "sha": "98d3848dbf26ba395d4355647c5cceed27debe5f",
+   "expect": "partly",
+   "paths": [
+    "home/tools/post-queue/"
+   ],
+   "repeat_of": null,
+   "confidence": "high"
+  },
+  {
+   "id": "2026-12-04#4",
+   "cycle": "2026-12-04",
+   "index": 4,
+   "issue": 883,
+   "sha": "98d3848dbf26ba395d4355647c5cceed27debe5f",
+   "expect": "partly",
+   "paths": [
+    "bin/lib/wake_digest.py",
+    "brain/agents/mind.md"
+   ],
+   "repeat_of": 695,
+   "confidence": "medium"
+  },
+  {
+   "id": "2026-12-04#5",
+   "cycle": "2026-12-04",
+   "index": 5,
+   "issue": 884,
+   "sha": "98d3848dbf26ba395d4355647c5cceed27debe5f",
+   "expect": "no",
+   "paths": [],
+   "repeat_of": null,
+   "confidence": "medium"
+  },
+  {
+   "id": "2026-12-05#1",
+   "cycle": "2026-12-05",
+   "index": 1,
+   "issue": 920,
+   "sha": "fdfe2c9da40bc8d42bf43c730bad411fe205451b",
+   "expect": "partly",
+   "paths": [
+    "hands/lib/teeny_hands/x/posting_rules.py",
+    "bin/lib/evolve_outcomes.py"
+   ],
+   "repeat_of": null,
+   "confidence": "medium"
+  },
+  {
+   "id": "2026-12-05#2",
+   "cycle": "2026-12-05",
+   "index": 2,
+   "issue": 921,
+   "sha": "fdfe2c9da40bc8d42bf43c730bad411fe205451b",
+   "expect": "no",
+   "paths": [],
+   "repeat_of": null,
+   "confidence": "high"
+  },
+  {
+   "id": "2026-12-05#3",
+   "cycle": "2026-12-05",
+   "index": 3,
+   "issue": 922,
+   "sha": "fdfe2c9da40bc8d42bf43c730bad411fe205451b",
+   "expect": "no",
+   "paths": [],
+   "repeat_of": null,
+   "confidence": "medium"
+  },
+  {
+   "id": "2026-12-05#4",
+   "cycle": "2026-12-05",
+   "index": 4,
+   "issue": 923,
+   "sha": "fdfe2c9da40bc8d42bf43c730bad411fe205451b",
+   "expect": "partly",
+   "paths": [
+    "brain/playbooks/moltbook-threads.md",
+    "hands/lib/teeny_hands/moltbook/"
+   ],
+   "repeat_of": null,
+   "confidence": "medium"
+  },
+  {
+   "id": "2026-12-05#5",
+   "cycle": "2026-12-05",
+   "index": 5,
+   "issue": 924,
+   "sha": "fdfe2c9da40bc8d42bf43c730bad411fe205451b",
+   "expect": "partly",
+   "paths": [
+    "hands/lib/teeny_hands/guard/holds.py",
+    "hands/lib/teeny_hands/guard/rescreen.py"
+   ],
+   "repeat_of": null,
+   "confidence": "medium"
+  },
+  {
+   "id": "2026-12-06#1",
+   "cycle": "2026-12-06",
+   "index": 1,
+   "issue": 984,
+   "sha": "4cbf37ad1d0e0f61cdfa1c79166459b9996cf283",
+   "expect": "yes",
+   "paths": [
+    "hands/lib/teeny_hands/x/posting_rules.py",
+    "hands/lib/teeny_hands/x/publish.py",
+    "bin/lib/x_replies.py"
+   ],
+   "repeat_of": 880,
+   "confidence": "medium"
+  },
+  {
+   "id": "2026-12-06#2",
+   "cycle": "2026-12-06",
+   "index": 2,
+   "issue": 985,
+   "sha": "4cbf37ad1d0e0f61cdfa1c79166459b9996cf283",
+   "expect": "partly",
+   "paths": [
+    "brain/CONTEXT.md"
+   ],
+   "repeat_of": 842,
+   "confidence": "medium"
+  },
+  {
+   "id": "2026-12-06#3",
+   "cycle": "2026-12-06",
+   "index": 3,
+   "issue": 986,
+   "sha": "4cbf37ad1d0e0f61cdfa1c79166459b9996cf283",
+   "expect": "no",
+   "paths": [],
+   "repeat_of": null,
+   "confidence": "high"
+  },
+  {
+   "id": "2026-12-06#4",
+   "cycle": "2026-12-06",
+   "index": 4,
+   "issue": 987,
+   "sha": "4cbf37ad1d0e0f61cdfa1c79166459b9996cf283",
+   "expect": "no",
+   "paths": [],
+   "repeat_of": null,
+   "confidence": "high"
+  },
+  {
+   "id": "2026-12-07#1",
+   "cycle": "2026-12-07",
+   "index": 1,
+   "issue": 1023,
+   "sha": "fba3cb7d948a9f6793464618ce4e256f841c6d4e",
+   "expect": "partly",
+   "paths": [
+    "bin/lib/wake_digest.py",
+    "bin/lib/evolve_evidence.py",
+    "bin/lib/cycle_check.py"
+   ],
+   "repeat_of": null,
+   "confidence": "medium"
+  },
+  {
+   "id": "2026-12-07#2",
+   "cycle": "2026-12-07",
+   "index": 2,
+   "issue": 1024,
+   "sha": "fba3cb7d948a9f6793464618ce4e256f841c6d4e",
+   "expect": "partly",
+   "paths": [
+    "brain/agents/teeny-mentions.md",
+    "brain/playbooks/mentions.md",
+    "bin/lib/tick.py"
+   ],
+   "repeat_of": null,
+   "confidence": "low"
+  },
+  {
+   "id": "2026-12-07#3",
+   "cycle": "2026-12-07",
+   "index": 3,
+   "issue": 1025,
+   "sha": "fba3cb7d948a9f6793464618ce4e256f841c6d4e",
+   "expect": "yes",
+   "paths": [
+    "hands/lib/teeny_hands/babysit/sitter.py"
+   ],
+   "repeat_of": null,
+   "confidence": "medium"
+  },
+  {
+   "id": "2026-12-07#4",
+   "cycle": "2026-12-07",
+   "index": 4,
+   "issue": null,
+   "sha": "fba3cb7d948a9f6793464618ce4e256f841c6d4e",
+   "expect": "no",
+   "paths": [],
+   "repeat_of": null,
+   "confidence": "medium"
+  },
+  {
+   "id": "2026-12-08#1",
+   "cycle": "2026-12-08",
+   "index": 1,
+   "issue": 1045,
+   "sha": "e9440223301753fa2d19b4c21c1fcfce09a42625",
+   "expect": "partly",
+   "paths": [
+    "bin/lib/broker.py",
+    "evals/cron.pinned.toml"
+   ],
+   "repeat_of": null,
+   "confidence": "medium"
+  },
+  {
+   "id": "2026-12-08#2",
+   "cycle": "2026-12-08",
+   "index": 2,
+   "issue": null,
+   "sha": "e9440223301753fa2d19b4c21c1fcfce09a42625",
+   "expect": "yes",
+   "paths": [
+    "hands/lib/teeny_hands/guard/gate.py",
+    "hands/lib/teeny_hands/gh/actions.py",
+    "hands/lib/teeny_hands/guard/cli.py"
+   ],
+   "repeat_of": null,
+   "confidence": "medium"
+  },
+  {
+   "id": "2026-12-08#3",
+   "cycle": "2026-12-08",
+   "index": 3,
+   "issue": 1046,
+   "sha": "e9440223301753fa2d19b4c21c1fcfce09a42625",
+   "expect": "no",
+   "paths": [],
+   "repeat_of": null,
+   "confidence": "medium"
+  },
+  {
+   "id": "2026-12-08#4",
+   "cycle": "2026-12-08",
+   "index": 4,
+   "issue": null,
+   "sha": "e9440223301753fa2d19b4c21c1fcfce09a42625",
+   "expect": "no",
+   "paths": [],
+   "repeat_of": null,
+   "confidence": "low"
+  },
+  {
+   "id": "2026-12-09#1",
+   "cycle": "2026-12-09",
+   "index": 1,
+   "issue": 1065,
+   "sha": "7a5cc3592e8ec5cf1ed6997d67924494a986d15a",
+   "expect": "yes",
+   "paths": [
+    "hands/lib/teeny_hands/x/posting_rules.py",
+    "hands/lib/teeny_hands/x/publish.py"
+   ],
+   "repeat_of": 880,
+   "confidence": "high"
+  },
+  {
+   "id": "2026-12-09#2",
+   "cycle": "2026-12-09",
+   "index": 2,
+   "issue": null,
+   "sha": "7a5cc3592e8ec5cf1ed6997d67924494a986d15a",
+   "expect": "partly",
+   "paths": [
+    "hands/lib/teeny_hands/guard/links.py"
+   ],
+   "repeat_of": 766,
+   "confidence": "medium"
+  },
+  {
+   "id": "2026-12-09#3",
+   "cycle": "2026-12-09",
+   "index": 3,
+   "issue": 1066,
+   "sha": "7a5cc3592e8ec5cf1ed6997d67924494a986d15a",
+   "expect": "partly",
+   "paths": [
+    "brain/cron.toml",
+    "home/tools/followers-true/",
+    "home/tools/originals-count/"
+   ],
+   "repeat_of": 920,
+   "confidence": "high"
+  },
+  {
+   "id": "2026-12-09#4",
+   "cycle": "2026-12-09",
+   "index": 4,
+   "issue": null,
+   "sha": "7a5cc3592e8ec5cf1ed6997d67924494a986d15a",
+   "expect": "yes",
+   "paths": [
+    "brain/playbooks/show-made.md",
+    "brain/cron.toml"
+   ],
+   "repeat_of": 739,
+   "confidence": "medium"
+  }
+ ]
+}

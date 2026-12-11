@@ -154,10 +154,12 @@ def raw_catalog(board: str, api: RestApi | None = None) -> list[Mapping[str, Any
     """A board's threads as the catalog lists them, every page."""
     got = CACHE.cached("catalog", (board,), lambda: _get(api, f"/{board}/catalog.json"))
     threads: list[Mapping[str, Any]] = []
+    seen: set[int] = set()
     for page in got if isinstance(got, list) else []:
         for thread in (page.get("threads") if isinstance(page, Mapping) else None) or []:
             no = thread.get("no") if isinstance(thread, Mapping) else None
-            if isinstance(no, int) and not isinstance(no, bool) and 0 < no < client._MAX_NO:
+            if isinstance(no, int) and not isinstance(no, bool) and 0 < no < client._MAX_NO and no not in seen:
+                seen.add(no)
                 threads.append(thread)
     return threads
 
@@ -239,16 +241,24 @@ def thread(board: Any, no: Any, max_posts: int, api: RestApi | None = None) -> J
         raise hand.HandError(f"no thread {number} on /{name}/ (gone, or never there)")
     dropped = Dropped()
     out: list[Json] = []
+    seen: set[int] = set()
     for post in posts:
         if len(out) >= max_posts:
             break
         if not isinstance(post, Mapping):
             continue
-        # A post number is a number, as in the catalog: a bool, a string or
-        # an out-of-range value from the API is not a post to read out.
-        no = post.get("no")
-        if not isinstance(no, int) or isinstance(no, bool) or not 0 < no < client._MAX_NO:
+        # Only this thread's own numbered posts: the OP is the requested
+        # number with resto 0, a reply names it in resto. Anything else
+        # (a string or bool `no`, which would leave unscreened, another
+        # thread's post, the same post twice) is not a post of this thread.
+        post_no, resto = post.get("no"), post.get("resto")
+        if (isinstance(post_no, bool) or not isinstance(post_no, int)
+                or not 0 < post_no < client._MAX_NO or post_no in seen
+                or isinstance(resto, bool) or not isinstance(resto, int)
+                or (post_no != number if resto == 0
+                    else resto != number or post_no == number)):
             continue
+        seen.add(post_no)
         text = _clip(plain(post.get("com")), _TEXT_CHARS)
         subject = plain(post.get("sub"))
         if not text and not subject:
@@ -257,7 +267,7 @@ def thread(board: Any, no: Any, max_posts: int, api: RestApi | None = None) -> J
         if not clean(f"{subject}\n{text}"):
             dropped.screened += 1
             continue
-        entry: Json = {"no": no, "op": post.get("resto") == 0}
+        entry: Json = {"no": post_no, "op": resto == 0}
         if subject:
             # Screened whole above; read out clipped, like the text.
             entry["subject"] = _clip(subject, _TEXT_CHARS)

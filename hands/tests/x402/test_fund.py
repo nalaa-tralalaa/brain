@@ -9,7 +9,7 @@ from __future__ import annotations
 from wallet.support import T0, USDC_MAINNET, Scratch, balances, token_accounts
 from teeny_hands import hand, stimuli  # noqa: E402
 from teeny_hands.wallet import chains, store  # noqa: E402
-from teeny_hands.x402 import fund  # noqa: E402
+from teeny_hands.x402 import fund, settings as x402_settings  # noqa: E402
 
 EVM_OWN = "0x" + "1" * 40
 DLN = "0xeF4fB24aD0916217251F553c0596F8Edc630EB66"
@@ -185,7 +185,23 @@ class FundTest(Scratch):
         self.refused("caps")
         self.configure(X402_FUND_MAX_PER_DAY_USD=None)
         self.refused("caps")
+        for bad in ("1e-999999999", "1e-1000000", "1.00000000000000000000000000001"):
+            self.configure(X402_FUND_FLOOR_USD=bad, X402_FUND_TARGET_USD="10", X402_FUND_MAX_PER_DAY_USD="20")
+            self.refused("caps")
+            self.configure(X402_FUND_FLOOR_USD="2", X402_FUND_TARGET_USD="10", X402_FUND_MAX_PER_DAY_USD="20",
+                           X402_FUND_KEEP_SOL=bad)
+            self.refused("caps")
         self.assertEqual(self.moved(), [])
+
+    def test_an_underscored_or_exponent_amount_is_an_error(self):
+        # Decimal reads underscores, exponents and Unicode digits, so 5_0,
+        # 5e1 and the Arabic-Indic 50 would silently load as a $50 floor.
+        base = {"X402_FUND_FLOOR_USD": "5", "X402_FUND_TARGET_USD": "60",
+                "X402_FUND_MAX_PER_DAY_USD": "100"}
+        for value in ("5_0", "5e1", "\u0665\u0660", ".50", "50.", "+50"):
+            with self.subTest(value=value), self.assertRaises(x402_settings.SettingsError):
+                x402_settings.fund({**base, "X402_FUND_FLOOR_USD": value})
+        self.assertEqual(x402_settings.fund({**base, "X402_FUND_FLOOR_USD": "5.25"}).floor_micro, 5_250_000)
 
     # --- the source -----------------------------------------------------------------------
 

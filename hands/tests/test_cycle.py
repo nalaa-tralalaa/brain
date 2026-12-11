@@ -127,8 +127,25 @@ class SpecTest(unittest.TestCase):
             self.assertIn("How it is called\n`bin/x-replies` queues each quote mention", text)
             self.assertIn("- When the mentions call fails: it queues nothing and says why.", text)
             self.assertIn("What it keeps between runs\n- queued → sent", text)
-            self.assertIn("- [ ] a test shows that when two runs overlap, the second waits for the lock", text)
+            self.assertIn("- [ ] a test for the case when two runs overlap\n", text)
+            self.assertNotIn("the second waits for the lock\n- [ ]", text)
             self.assertIn("- [ ] a test shows a quote mention reaches the reply queue", text)
+
+    def test_a_failure_mode_reads_as_part_of_its_sentence(self):
+        # 2026-12-08 (#1045, #1046): "a test shows that when The ledger is empty, Print {…}",
+        # each one repeating a line of "When things go wrong" word for word.
+        it = item(failure_modes=[{"when": "The ledger is empty.", "then": "Print a zero count and exit 0."},
+                                 {"when": "When Writing the state file fails", "then": "Keep counting in memory"},
+                                 {"when": "TEENY_WAKE_CAP_PER_DAY is zero", "then": "Use 30"},
+                                 {"when": "X answers 429", "then": "Wait for the next run"},
+                                 {"when": "Moltbook is down", "then": "Skip it"}])
+        text = cycle_file.render(it, "2026-12-08", False)
+        self.assertIn("- When the ledger is empty: Print a zero count and exit 0.", text)
+        self.assertIn("- When writing the state file fails: Keep counting in memory.", text)
+        for case in ("the ledger is empty", "writing the state file fails", "TEENY_WAKE_CAP_PER_DAY is zero",
+                     "X answers 429", "Moltbook is down"):
+            self.assertIn(f"- [ ] a test for the case when {case}\n", text)
+        self.assertNotIn("Print a zero count", text.split("## Done when")[1])
 
     def test_the_new_fields_pass_the_privacy_check_too(self):
         db = Path(tempfile.mkdtemp()) / "hands.db"
@@ -629,7 +646,7 @@ class RunTest(unittest.TestCase):
         self.ran.clear()
         cycle.STAGE_FNS["synthesize"] = self.fake("synthesize")
         self.assertTrue(cycle.run("2026-11-30", gh=FakeGh(), now=NOW)["ok"])
-        self.assertEqual(self.ran, ["synthesize", "file", "implement"])
+        self.assertEqual(self.ran, ["synthesize", "exists", "file", "implement"])
         self.assertFalse((self.cycles / "2026-11-30" / "error.json").exists())
 
     def test_one_stage_again(self):
@@ -643,6 +660,129 @@ class RunTest(unittest.TestCase):
         (self.cycles / "STOP").write_text("")
         self.assertIn("STOP", cycle.run("2026-11-30", gh=FakeGh(), now=NOW)["skipped"])
         self.assertEqual(self.ran, [])
+
+
+class StatusTest(unittest.TestCase):
+    """status(): a torn, deeply nested or wrong-shaped cost line is skipped,
+    not a crash — the ledger is append-only, and a run killed mid-write
+    leaves a partial last line behind."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.saved = cycle.CYCLES
+        cycle.CYCLES = Path(self.tmp.name) / "cycles"
+        self.day = cycle.CYCLES / "2026-12-09"
+        self.day.mkdir(parents=True)
+
+    def tearDown(self):
+        cycle.CYCLES = self.saved
+        self.tmp.cleanup()
+
+    def _write_costs(self, text):
+        (self.day / "cost.jsonl").write_text(text)
+
+    def test_a_torn_last_line_is_skipped_not_a_crash(self):
+        self._write_costs('{"cost_usd": 1.5}\n{"cost_usd": 0.5}\n{"cost_usd": 2.0, "sta')
+        self.assertEqual(cycle.status()["cost_usd"], 2.0)
+
+    def test_a_wrong_shaped_cost_line_is_skipped_not_a_crash(self):
+        self._write_costs('{"cost_usd": 1.5}\n42\n["x"]\n"oops"\n{"cost_usd": 0.5}\n')
+        self.assertEqual(cycle.status()["cost_usd"], 2.0)
+
+    def test_a_deeply_nested_cost_line_is_skipped_not_a_crash(self):
+        self._write_costs('{"cost_usd": 1.5}\n' + "[" * 2000 + "]" * 2000 + "\n")
+        self.assertEqual(cycle.status()["cost_usd"], 1.5)
+
+    def test_invalid_utf8_bytes_spoil_only_their_own_line(self):
+        # Invalid UTF-8 used to raise UnicodeDecodeError on read_text() and
+        # discard the whole ledger; now only the undecodable line is
+        # skipped and the valid rows around it still count.
+        (self.day / "cost.jsonl").write_bytes(b'{"cost_usd": 1.5}\n\xff\xfe\n')
+        out = cycle.status()
+        self.assertEqual(out["cost_usd"], 1.5)
+        self.assertFalse(out["cost_read_error"])
+
+    def test_an_unreadable_cost_ledger_reports_zero_and_a_read_error(self):
+        # A ledger that cannot be read at all still reads as no costs, but
+        # now says so: without the flag a failed read looks like a genuine
+        # zero. A directory in place of the ledger raises OSError on read.
+        (self.day / "cost.jsonl").mkdir()
+        out = cycle.status()
+        self.assertEqual(out["cost_usd"], 0)
+        self.assertTrue(out["cost_read_error"])
+
+    def test_a_readable_cost_ledger_reports_no_read_error(self):
+        self._write_costs('{"cost_usd": 1.5}\n{"cost_usd": 0.5}\n')
+        out = cycle.status()
+        self.assertEqual(out["cost_usd"], 2.0)
+        self.assertFalse(out["cost_read_error"])
+
+    def test_clean_cost_lines_still_sum(self):
+        self._write_costs('{"cost_usd": 1.5}\n{"cost_usd": 0.5}\n')
+        self.assertEqual(cycle.status()["cost_usd"], 2.0)
+
+    def test_no_cycle_days_yet_still_reports_cost_read_error(self):
+        # The early return used to omit cost_read_error, so status() had
+        # two shapes and status()["cost_read_error"] raised KeyError with
+        # no cycle days yet (tiny-terminal, review 2026-12-09).
+        self.day.rmdir()
+        out = cycle.status()
+        self.assertEqual(out, {"cycles": 0, "cost_read_error": False})
+
+    def test_a_string_cost_is_not_summed_and_does_not_crash(self):
+        self._write_costs('{"cost_usd": 1.5}\n{"cost_usd": "0.5"}\n')
+        out = cycle.status()
+        self.assertEqual(out["cost_usd"], 1.5)
+        json.loads(json.dumps(out))  # the report stays valid JSON
+
+    def test_a_bool_cost_is_not_summed(self):
+        self._write_costs('{"cost_usd": 1.5}\n{"cost_usd": true}\n')
+        self.assertEqual(cycle.status()["cost_usd"], 1.5)
+
+    def test_a_nan_cost_does_not_poison_the_total(self):
+        self._write_costs('{"cost_usd": 1.5}\n{"cost_usd": NaN}\n')
+        out = cycle.status()
+        self.assertEqual(out["cost_usd"], 1.5)
+        json.loads(json.dumps(out))  # no bare NaN in the report
+
+    def test_a_huge_integer_cost_is_skipped_not_a_crash(self):
+        # math.isfinite converts to float, so a 400-digit JSON integer
+        # raises OverflowError there; it must be skipped, not crash.
+        self._write_costs('{"cost_usd": 1.5}\n{"cost_usd": ' + "1" * 400 + "}\n")
+        self.assertEqual(cycle.status()["cost_usd"], 1.5)
+
+    def test_a_total_past_float_range_stays_valid_json(self):
+        self._write_costs('{"cost_usd": 1e308}\n{"cost_usd": 1e308}\n')
+        out = cycle.status()
+        self.assertEqual(out["cost_usd"], 0.0)
+        json.loads(json.dumps(out))  # no Infinity in the report
+
+
+class AppendCostRowTest(unittest.TestCase):
+    """_append_cost_row: a torn last line is terminated before the next row,
+    so the new cost is not fused into the fragment and silently lost."""
+
+    def test_a_torn_last_line_is_terminated_before_the_next_row(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp) / "cost.jsonl"
+            log.write_bytes(b'{"cost_usd": 1.5, "sta')  # torn, no newline
+            cycle._append_cost_row(log, {"stage": "audit", "cost_usd": 2.0})
+            lines = log.read_text().splitlines()
+            self.assertEqual(len(lines), 2)
+            self.assertEqual(json.loads(lines[1])["cost_usd"], 2.0)
+
+    def test_a_clean_ledger_gets_no_extra_blank_line(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp) / "cost.jsonl"
+            log.write_text('{"cost_usd": 1.5}\n')
+            cycle._append_cost_row(log, {"stage": "audit", "cost_usd": 2.0})
+            self.assertEqual(log.read_text(), '{"cost_usd": 1.5}\n{"stage": "audit", "cost_usd": 2.0}\n')
+
+    def test_append_creates_a_missing_ledger(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp) / "cost.jsonl"
+            cycle._append_cost_row(log, {"stage": "audit", "cost_usd": 2.0})
+            self.assertEqual(json.loads(log.read_text())["cost_usd"], 2.0)
 
 
 class SynthesizeTest(unittest.TestCase):
@@ -743,6 +883,20 @@ class ClaudeRunTest(unittest.TestCase):
         self.assertEqual(json.loads(stream[0])["type"], "cycle_try")
         self.assertEqual([json.loads(l)["type"] for l in stream[1:]], ["system", "assistant", "result"])
 
+    def test_a_stream_line_nested_too_deeply_is_skipped_not_a_traceback(self):
+        # A stream line nested deeper than this interpreter can parse (json
+        # recurses per level; 20000-deep breaks it on both 3.11 and 3.12)
+        # used to crash the stage with a RecursionError traceback. It is
+        # skipped the same way a line that is not JSON is, and the result
+        # event after it still answers the turn.
+        deep = "[" * 20000 + "]" * 20000
+        answer = self.run_fake('{"type": "assistant", "message": ' + deep + '}',
+                               '{"type": "result", "result": "the plan", "total_cost_usd": 0.5, "num_turns": 1}',
+                               tools=None, stage="synthesize")
+        self.assertTrue(answer["ok"])
+        self.assertEqual(answer["text"], "the plan")
+        self.assertEqual(answer["events"], 1)
+
     def test_the_stall_watchdog_is_on(self):
         self.run_fake('{"type": "result", "result": "x"}', tools=None)
         self.assertIn("CLAUDE_ENABLE_STREAM_WATCHDOG=1", self.env)
@@ -808,8 +962,78 @@ class GatherTest(unittest.TestCase):
             self.assertEqual(cycle_gather.last_cycle(cycles, "2026-11-30")["cycle"], "2026-11-29")
             self.assertIsNone(cycle_gather.last_cycle(cycles, "2026-11-28")["cycle"])
 
+    def test_last_cycle_skips_a_filing_nested_too_deeply(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cycles = Path(tmp)
+            deep = "[" * 20000 + "]" * 20000
+            for d in ("2026-11-28", "2026-11-29"):
+                (cycles / d).mkdir()
+            (cycles / "2026-11-28" / "filed.json").write_text(json.dumps({"tracking": 1, "issues": []}))
+            (cycles / "2026-11-29" / "filed.json").write_text(deep)
+            self.assertEqual(cycle_gather.last_cycle(cycles, "2026-11-30")["cycle"], "2026-11-28")
+
+    def test_last_cycle_with_no_readable_filing_says_none(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cycles = Path(tmp)
+            (cycles / "2026-11-29").mkdir()
+            (cycles / "2026-11-29" / "filed.json").write_text("[" * 20000 + "]" * 20000)
+            self.assertIsNone(cycle_gather.last_cycle(cycles, "2026-11-30")["cycle"])
+
 
 class PromptsTest(unittest.TestCase):
+    def test_the_claude_audit_is_told_how_its_shell_takes_a_command(self):
+        # 2026-12-06 and -07: every audit sent one `cd …/facts && ls && cat … | head`, was
+        # refused whole, and never ran the `sqlite3 -readonly` it was allowed.
+        text = cycle.prompt_file("audit", "claude", date="d", facts="f", root="r", repo="o/r", cycles="c",
+                                 directive="", facts_inline="")
+        self.assertIn("one of those commands on its own", text)
+        self.assertIn("query each of your three ledgers at least once", text)
+        for ledger in ("state/hands.db", "state/openclaw/state/openclaw.sqlite",
+                       "state/openclaw/agents/mind/agent/openclaw-agent.sqlite"):
+            self.assertIn(ledger, text)
+        allowed = [t for t in cycle.AUDIT_TOOLS if t.startswith("Bash(")]
+        self.assertIn("Bash(sqlite3 -readonly:*)", allowed)
+        # The shell never reads a file: that is the Read tool's, which is kept from secrets/.
+        for reader in ("cat", "head", "tail", "jq"):
+            self.assertFalse(any(t.startswith(f"Bash({reader}") for t in allowed), reader)
+        core = cycle.prompt_file("audit", "core", date="d", facts="f", root="r", repo="o/r", cycles="c",
+                                 directive="", facts_inline="")
+        self.assertNotIn("one of those commands on its own", core)
+
+    def test_the_claude_audit_looks_for_what_already_does_it(self):
+        # 2026-12-08: #1045 asked for a new wake cap in the core beside MIND_WAKES_PER_DAY, and
+        # #1025 for a babysitter skip beside sitter.fingerprint; the plan cannot read code.
+        text = cycle.prompt_file("audit", "claude", date="d", facts="f", root="r", repo="o/r", cycles="c",
+                                 directive="", facts_inline="")
+        self.assertIn("## Already in code", text)
+        self.assertIn("bin/lib/broker.py", text)
+        self.assertIn("ls home/tools", text)
+        self.assertIn("`run.py`, `run.sh` or `run`", text)
+        self.assertIn("--limit 200", text)
+        self.assertIn("a search you didn't run is not one", text)
+        core = cycle.prompt_file("audit", "core", date="d", facts="f", root="r", repo="o/r", cycles="c",
+                                 directive="", facts_inline="")
+        self.assertNotIn("## Already in code", core)
+        plan = (REPO / "brain" / "cycle" / "synthesize.md").read_text()
+        self.assertIn("`Already in code`", plan)
+        self.assertIn("MIND_", (REPO / "bin" / "lib" / "broker.py").read_text())
+
+    def test_the_plan_knows_where_a_tool_may_write_and_read(self):
+        # 2026-12-05/06: #984 wrote state/home/reply-target/ and #1023 notes/, which a tool cannot.
+        plan = (REPO / "brain" / "cycle" / "synthesize.md").read_text()
+        for words in ("state/box/tools/<name>/", "state/home/work/", "never `notes/`", "not `state/hands.db`"):
+            self.assertIn(words, plan)
+        # The plan's words are a copy of the tool contract's two rows. Any change to either row,
+        # what a tool may write or what it may read, fails here until the plan says the same.
+        contract = (REPO / "home" / "README.md").read_text()
+        self.assertIn(
+            "| Working folder | `state/box/tools/<name>/`, also `HOME`; `TMPDIR` is its `tmp/`. It stays "
+            "between runs. The tool can also write `state/home/work/`, a folder it shares with the mind; "
+            "nothing else, no code and no notes |", contract)
+        self.assertIn(
+            "| Can read | the system, the checkout's code (all of it but `secrets/`, `.git` and `state/`) and "
+            "the mind's home, `state/home/`. Not `secrets/`, `.git` or the rest of `state/` |", contract)
+
     def test_the_plan_is_told_it_has_no_tools(self):
         text = (REPO / "brain" / "cycle" / "synthesize.md").read_text()
         self.assertIn("You have no tools in this turn", text)

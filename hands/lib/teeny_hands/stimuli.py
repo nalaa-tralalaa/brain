@@ -35,6 +35,7 @@ by a turn that has no acting tools.
 from __future__ import annotations
 
 import json
+import math
 import secrets
 from typing import Any, Iterable, Mapping
 
@@ -129,15 +130,31 @@ def add(surface: str, kind: str, ref: str, text: str, who: str | None = None,
             raise hand.HandError(f"a stimulus needs a {name}")
     if not isinstance(text, str) or not text.strip():
         raise hand.HandError("a stimulus needs text")
+    # The columns below are stored stripped, so the id is too: a padded
+    # kind or ref is the same event, and has() must find it under the
+    # clean spelling instead of the inbox filing it twice.
+    kind, ref = kind.strip(), ref.strip()
     now = hand.now()
+    # `at` can be a stranger's timestamp (hands/hn passes an item's time
+    # through): keep it only when it is a usable finite number, otherwise
+    # file the event at now instead of crashing the insert or storing
+    # text in the REAL `at` column.
+    when = now
+    if isinstance(at, (int, float)) and not isinstance(at, bool):
+        try:
+            stamp = float(at)
+        except OverflowError:
+            stamp = math.nan
+        if math.isfinite(stamp):
+            when = stamp
     conn = db()
     with hand.transaction(conn):
         cur = conn.execute(
             "INSERT OR IGNORE INTO stimuli (id, surface, kind, ref, who, text, payload, at, status, updated_at)"
             " VALUES (?,?,?,?,?,?,?,?,?, ?)",
-            (f"{surface}:{kind}:{ref}", surface, kind.strip(), ref.strip(), who,
+            (f"{surface}:{kind}:{ref}", surface, kind, ref, who,
              _clip(text, NUDGE_TEXT_CHARS if surface == "nudge" else MAX_TEXT_CHARS),
-             json.dumps(dict(payload or {}), ensure_ascii=False), at if at is not None else now,
+             json.dumps(dict(payload or {}), ensure_ascii=False), when,
              "filed" if surface in FILED_SURFACES else "pending", now),
         )
     return cur.rowcount == 1
@@ -146,7 +163,7 @@ def add(surface: str, kind: str, ref: str, text: str, who: str | None = None,
 def has(surface: str, kind: str, ref: str) -> bool:
     """Whether the inbox already holds this event, whatever its status: a
     caller that pays to screen an event (hands/hn) asks first."""
-    row = db().execute("SELECT 1 FROM stimuli WHERE id = ?", (f"{surface}:{kind}:{ref.strip()}",)).fetchone()
+    row = db().execute("SELECT 1 FROM stimuli WHERE id = ?", (f"{surface}:{kind.strip()}:{ref.strip()}",)).fetchone()
     return row is not None
 
 
@@ -161,7 +178,7 @@ def again(surface: str, kind: str, ref: str, payload: Mapping[str, Any]) -> bool
         cur = conn.execute(
             "UPDATE stimuli SET status = 'pending', tick = NULL, taken_at = NULL, payload = ?, updated_at = ?"
             " WHERE id = ? AND status = 'done'",
-            (json.dumps(dict(payload), ensure_ascii=False), now, f"{surface}:{kind}:{ref}"),
+            (json.dumps(dict(payload), ensure_ascii=False), now, f"{surface}:{kind.strip()}:{ref.strip()}"),
         )
     return cur.rowcount == 1
 
@@ -213,7 +230,7 @@ def close(surface: str, ref: str) -> int:
     with hand.transaction(conn):
         cur = conn.execute(
             "UPDATE stimuli SET status = 'done', updated_at = ? WHERE status = 'pending' AND surface = ? AND ref = ?",
-            (now, surface, ref),
+            (now, surface, ref.strip()),
         )
     return cur.rowcount
 
@@ -331,9 +348,9 @@ def follow_up(due_at: float, about: str, ref: str | None = None) -> Json:
     now = hand.now()
     if not isinstance(about, str) or not about.strip():
         raise hand.HandError("a follow-up needs `about`")
-    if not isinstance(due_at, (int, float)) or due_at <= now:
+    if isinstance(due_at, bool) or not isinstance(due_at, (int, float)) or (isinstance(due_at, float) and not math.isfinite(due_at)) or due_at <= now:
         raise hand.HandError("a follow-up is due in the future")
-    if due_at - now > MAX_FOLLOW_UP_SECS:
+    if due_at > now + MAX_FOLLOW_UP_SECS:
         raise hand.HandError(f"a follow-up is due within {MAX_FOLLOW_UP_SECS // 86400} days")
     ref = ref.strip() if isinstance(ref, str) and ref.strip() else None
     conn = db()

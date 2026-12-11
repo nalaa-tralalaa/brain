@@ -30,9 +30,10 @@ cannot be read or written (it is never rewritten).
 """
 import datetime as dt
 import fcntl
+from fractions import Fraction
 import json
+import math
 import os
-import statistics
 import subprocess
 import sys
 import time
@@ -42,7 +43,9 @@ MAX_SHARE = 0.25      # an implausible reading is more than 25% away ...
 MAX_ABS = 30          # ... and more than 30 followers away
 AGREE_SHARE = 0.02    # two readings agree when within 2%
 LOCK_WAIT_SECS = 10
+MAX_LOCK_WAIT_SECS = 60
 CALL_TIMEOUT_SECS = 60
+MAX_READ_TIMEOUT_SECS = 300
 METRIC = "x.followers"
 
 
@@ -71,28 +74,51 @@ def stamp(when):
     return when.strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def _env_seconds(name, default, *, max_value, allow_zero=False):
+    raw = os.environ.get(name)
+    if raw is None:
+        return default
+    if not raw or not raw.isascii() or raw != raw.strip() or "_" in raw:
+        return default
+    try:
+        value = float(raw)
+    except ValueError:
+        return default
+    if not math.isfinite(value) or value < 0 or value > max_value or (not allow_zero and value == 0):
+        return default
+    return value
+
+
 def read_raw():
     """The newest raw count and when it was read: (int, str)."""
     cli = os.environ.get("TEENY_CLI", "bin/teeny")
-    timeout = float(os.environ.get("FOLLOWERS_TRUE_READ_TIMEOUT", CALL_TIMEOUT_SECS))
+    timeout = _env_seconds("FOLLOWERS_TRUE_READ_TIMEOUT", CALL_TIMEOUT_SECS, max_value=MAX_READ_TIMEOUT_SECS)
     try:
         proc = subprocess.run([cli, "pulse"], capture_output=True, text=True, timeout=timeout)
     except subprocess.TimeoutExpired:
         raise ReadFailed(f"pulse timed out after {timeout:g}s") from None
+    except UnicodeDecodeError:
+        # text=True decodes strictly inside the run: an answer that is not
+        # UTF-8 is a failed read, like one that is not JSON, not a crash.
+        raise ReadFailed("pulse did not answer UTF-8 text") from None
     except OSError as exc:
         raise ReadFailed(f"could not run {cli}: {exc}") from None
     try:
         answer = json.loads(proc.stdout)
-    except ValueError:
+    except (ValueError, RecursionError):
         raise ReadFailed(f"pulse did not answer JSON: {(proc.stdout + proc.stderr)[:200]}") from None
     if not isinstance(answer, dict) or answer.get("status") != "ok":
         raise ReadFailed(f"pulse refused: {json.dumps(answer)[:200]}")
-    for row in answer.get("audience") or []:
+    audience = answer.get("audience")
+    for row in audience if isinstance(audience, list) else []:
         if isinstance(row, dict) and row.get("metric") == METRIC:
             value = row.get("value")
             if not is_count(value):
                 raise ReadFailed(f"{METRIC} is not a count: {value!r}")
-            return value, str(row.get("read_at") or "")
+            read_at = row.get("read_at")
+            if not isinstance(read_at, str) or not read_at:
+                raise ReadFailed(f"{METRIC} has no read_at: {read_at!r}")
+            return value, read_at
     raise ReadFailed(f"pulse has no {METRIC}")
 
 
@@ -135,8 +161,28 @@ def window(rows):
     return out[-WINDOW:]
 
 
+def _median(values):
+    ordered = sorted(values)
+    mid = len(ordered) // 2
+    if len(ordered) % 2:
+        return ordered[mid]
+    total = ordered[mid - 1] + ordered[mid]
+    return total // 2 if total % 2 == 0 else Fraction(total, 2)
+
+
+def _json_median(value):
+    if isinstance(value, Fraction):
+        try:
+            return float(value)
+        except OverflowError:
+            # Even-length median of ints with an odd sum always has denominator 2;
+            # emit the exact half-integer string instead of silently truncating 0.5.
+            return f"{value.numerator // value.denominator}.5"
+    return value
+
+
 def agree(a, b):
-    return abs(a - b) <= AGREE_SHARE * max(abs(a), abs(b), 1)
+    return abs(a - b) <= Fraction(str(AGREE_SHARE)) * max(abs(a), abs(b), 1)
 
 
 def judge(rows, raw):
@@ -146,13 +192,13 @@ def judge(rows, raw):
     current = last["accepted"] if last else raw
     line = {"raw": raw}
     if len(kept) < WINDOW:
-        median = statistics.median(kept) if kept else None
-        line.update(accepted=raw, verdict="accepted", median5=median)
+        median = _median(kept) if kept else None
+        line.update(accepted=raw, verdict="accepted", median5=_json_median(median))
         return line
-    median = statistics.median(kept)
-    line["median5"] = median
+    median = _median(kept)
+    line["median5"] = _json_median(median)
     gap = abs(raw - median)
-    if not (gap > MAX_SHARE * median and gap > MAX_ABS):
+    if not (gap > Fraction(str(MAX_SHARE)) * median and gap > MAX_ABS):
         line.update(accepted=raw, verdict="accepted")
     elif last is not None and last.get("pending") and agree(raw, last["raw"]):
         line.update(accepted=raw, verdict="confirmed", pending_raw=last["raw"])
@@ -166,7 +212,7 @@ def judge(rows, raw):
 def lock(path):
     """An exclusive lock beside the series, waited for up to LOCK_WAIT_SECS.
     The open file holds it; None when another run kept it."""
-    wait = float(os.environ.get("FOLLOWERS_TRUE_LOCK_WAIT", LOCK_WAIT_SECS))
+    wait = _env_seconds("FOLLOWERS_TRUE_LOCK_WAIT", LOCK_WAIT_SECS, max_value=MAX_LOCK_WAIT_SECS, allow_zero=True)
     fh = open(path + ".lock", "a")
     deadline = time.monotonic() + wait
     while True:
@@ -232,15 +278,34 @@ def record():
 
 
 def summary(rows, days, at=None):
-    since = (at or now()) - dt.timedelta(days=days)
-    picked = []
+    end = at or now()
+    since = end - dt.timedelta(days=days)
+    parsed = []
     for row in rows:
         try:
             when = dt.datetime.strptime(str(row.get("at")), "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=dt.timezone.utc)
         except ValueError:
             continue
-        if when >= since:
+        parsed.append((row, when))
+    # A stamp after now is not by itself a reason to drop a line: record
+    # stamps with the local clock, so the newest line can be a real
+    # reading written while the clock ran ahead, and dropping it hides
+    # the newest snapshot until the wall clock catches up. The window is
+    # judged by order instead: a future-stamped line that a later line
+    # is stamped before is out of order -- the clock jumped ahead and
+    # came back -- and counting it would put it in every stats run until
+    # its date arrives. A future-stamped line with no earlier line after
+    # it is the newest reading and stays.
+    picked = []
+    earliest_following = None
+    for row, when in reversed(parsed):
+        out_of_order = (when > end and earliest_following is not None
+                        and earliest_following < when)
+        if when >= since and not out_of_order:
             picked.append(row)
+        if earliest_following is None or when < earliest_following:
+            earliest_following = when
+    picked.reverse()
     values = [row["accepted"] for row in picked]
     steps = [abs(b - a) for a, b in zip(values, values[1:])]
     return {"first": values[0] if values else None, "last": values[-1] if values else None,
@@ -256,6 +321,8 @@ def stats(args):
     if len(args) > 1:
         return None
     if args:
+        if not (args[0].isascii() and args[0].isdigit()):
+            return None
         try:
             days = int(args[0])
         except ValueError:

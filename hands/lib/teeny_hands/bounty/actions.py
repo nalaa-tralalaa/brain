@@ -29,7 +29,6 @@ import datetime as _dt
 import json
 import re
 import sqlite3
-from decimal import Decimal, InvalidOperation
 from typing import Any, Mapping
 
 from .. import hand
@@ -119,12 +118,11 @@ def open_bounty(body: Any) -> Json:
     if not isinstance(rules_text, str) or not 1 <= len(rules_text.strip()) <= 2000:
         raise hand.Refused("rules are 1-2000 characters", rule="rules")
     try:
-        prize = Decimal(str(body.get("prize_usdc")).strip())
-    except (InvalidOperation, ValueError):
-        raise hand.Refused("prize_usdc is a decimal number", rule="prize") from None
-    if not prize.is_finite() or prize <= 0 or prize * caps.MICRO != (prize * caps.MICRO).to_integral_value():
+        prize_raw = caps.dollars_to_micro(body.get("prize_usdc"), "prize_usdc")
+    except caps.CapsError as exc:
+        raise hand.Refused(str(exc), rule="prize") from None
+    if prize_raw <= 0:
         raise hand.Refused("prize_usdc is above zero, at most 6 decimals", rule="prize")
-    prize_raw = int(prize * caps.MICRO)
     try:
         the_caps = caps.load(hand.secrets())
     except caps.CapsError as exc:
@@ -410,16 +408,32 @@ def entries(bounty_id: int) -> Json:
 # --- pick, claim -------------------------------------------------------------------------
 
 
+def _id(value: Any) -> int | None:
+    """An id from a JSON body, exactly: a whole number, or its plain digits.
+    int() alone would round 1.9 onto entry 1, read True as bounty 1 and
+    accept "1_2" or " 12 " — a mistyped id naming a real row."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value if value >= 1 else None
+    if isinstance(value, str) and re.fullmatch(r"[0-9]+", value):
+        try:
+            number = int(value)
+        except ValueError:
+            return None
+        return number if number >= 1 else None
+    return None
+
+
 def pick(body: Any) -> Json:
     """A: the winner, after the deadline, announced in public by the post in
     `text` (it must carry the bounty's tag). Nothing is recorded unless the
     announcement went out."""
     if not isinstance(body, Mapping):
         raise hand.HandError("pick takes {bounty_id, entry_id, reasons, text}")
-    try:
-        bounty_id, entry_id = int(body.get("bounty_id")), int(body.get("entry_id"))
-    except (TypeError, ValueError):
-        raise hand.Refused("bounty_id and entry_id are numbers from the inputs", rule="ids") from None
+    bounty_id, entry_id = _id(body.get("bounty_id")), _id(body.get("entry_id"))
+    if bounty_id is None or entry_id is None:
+        raise hand.Refused("bounty_id and entry_id are numbers from the inputs", rule="ids")
     reasons = body.get("reasons")
     if isinstance(reasons, list):
         reasons = "; ".join(str(r) for r in reasons)
@@ -466,10 +480,9 @@ def claim(body: Any) -> Json:
     """The winner's address, from a reply or comment the winning account made."""
     if not isinstance(body, Mapping):
         raise hand.HandError("claim takes {bounty_id, address, source_id}")
-    try:
-        bounty_id = int(body.get("bounty_id"))
-    except (TypeError, ValueError):
-        raise hand.Refused("bounty_id is a number", rule="ids") from None
+    bounty_id = _id(body.get("bounty_id"))
+    if bounty_id is None:
+        raise hand.Refused("bounty_id is a number", rule="ids")
     address, source_id = body.get("address"), str(body.get("source_id") or "")
     if not solana.is_address(address) or address == caps.TINY_MINT or address in caps.USDC_MINTS.values():
         raise hand.Refused("address is not a valid Solana wallet address", rule="address")

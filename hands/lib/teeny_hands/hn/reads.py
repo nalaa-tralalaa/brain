@@ -101,12 +101,33 @@ def alive(item: Any) -> bool:
     return isinstance(item, Mapping) and not item.get("deleted") and not item.get("dead")
 
 
+def kids(item: Mapping[str, Any]) -> list[int]:
+    """An item's reply ids; [] when the answer's kids is not a list, so a
+    shape-corrupt kids neither crashes the walk nor, as a string, is read
+    character by character as reply ids. Entries that are not usable ids
+    ([2, None], ["x"]) are dropped the same way, so one bad entry neither
+    fails the whole thread nor stops the inbox sweep."""
+    got = item.get("kids")
+    if not isinstance(got, list):
+        return []
+    out = []
+    for kid in got:
+        try:
+            out.append(client.item_id(kid))
+        except hand.HandError:
+            continue
+    return out
+
+
 def shape(item: Mapping[str, Any]) -> Json:
     """An item for a reader: its text as plain text, and the page it is on."""
     out: Json = {}
-    for key in ("id", "type", "by", "time", "title", "url", "score", "descendants", "parent", "kids"):
+    for key in ("id", "type", "by", "time", "title", "url", "score", "descendants", "parent"):
         if item.get(key) not in (None, ""):
             out[key] = item[key]
+    clean = kids(item)
+    if clean:
+        out["kids"] = clean
     if item.get("text"):
         out["text"] = _clip(plain(item["text"]))
     if isinstance(item.get("title"), str):
@@ -159,7 +180,7 @@ def walk(root: Mapping[str, Any], max_depth: int, budget: Budget,
     under it are judged on their own. True as well when the budget ran out
     with comments still unread."""
     out: list[tuple[Json, int]] = []
-    stack = [(kid, 1) for kid in reversed(root.get("kids") or [])]
+    stack = [(kid, 1) for kid in reversed(kids(root))]
     while stack:
         if budget.left <= 0:
             return out, True
@@ -171,7 +192,7 @@ def walk(root: Mapping[str, Any], max_depth: int, budget: Budget,
         if alive(got):
             out.append((dict(got), depth))
         if depth < max_depth:
-            stack.extend((k, depth + 1) for k in reversed(got.get("kids") or []))
+            stack.extend((k, depth + 1) for k in reversed(kids(got)))
     return out, False
 
 
@@ -197,14 +218,32 @@ def raw_user(name: str, api: RestApi | None = None) -> Any:
     return CACHE.cached("user", (who,), lambda: _get(api, f"/user/{who}.json"))
 
 
+def submitted_ids(got: Any) -> list[int]:
+    """A user's submitted item ids, once each: only exact integers in HN's
+    id range count, so a string, a bool, a repeat, or a number no item can
+    have is left out wherever the list is read (`user`, the inbox sweep)."""
+    submitted = got.get("submitted") if isinstance(got, Mapping) and isinstance(got.get("submitted"), list) else []
+    ids: list[int] = []
+    seen: set[int] = set()
+    for entry in submitted:
+        if type(entry) is not int or entry in seen:
+            continue
+        seen.add(entry)
+        try:
+            ids.append(client.item_id(entry))
+        except hand.HandError:
+            continue
+    return ids
+
+
 def user(name: str, api: RestApi | None = None) -> Json:
     got = raw_user(name, api)
     if not isinstance(got, Mapping):
         raise hand.HandError(f"no Hacker News user {name}")
-    submitted = got.get("submitted") if isinstance(got.get("submitted"), list) else []
+    ids = submitted_ids(got)
     out: Json = {k: got[k] for k in ("id", "created", "karma") if k in got}
-    out["submitted"] = len(submitted)
-    out["recent"] = sorted(submitted, reverse=True)[:USER_RECENT]
+    out["submitted"] = len(ids)
+    out["recent"] = sorted(ids, reverse=True)[:USER_RECENT]
     if got.get("about"):
         out["about"] = _clip(plain(got["about"]))
     return {"user": out}
@@ -212,7 +251,7 @@ def user(name: str, api: RestApi | None = None) -> Json:
 
 def _hit(hit: Mapping[str, Any]) -> Json:
     tags = hit.get("_tags") if isinstance(hit.get("_tags"), list) else []
-    out: Json = {"id": int(hit["objectID"]) if str(hit.get("objectID", "")).isdigit() else hit.get("objectID")}
+    out: Json = {"id": int(hit["objectID"]) if str(hit.get("objectID", "")).isdecimal() else hit.get("objectID")}
     kind = next((t for t in tags if t in ("story", "comment", "poll", "job")), None)
     if kind:
         out["type"] = kind

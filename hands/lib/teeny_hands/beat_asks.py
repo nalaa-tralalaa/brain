@@ -209,6 +209,21 @@ def _tell_pitch(row: Mapping[str, Any], ended: str) -> None:
         print(f"beat_asks: could not tell the beat pitch {row['id']} ended: {exc}", file=sys.stderr)
 
 
+def _ledger_id(key: str) -> int | None:
+    """A request/task id from a stored ref; None when it names no ledger.
+
+    isdigit() alone lets superscripts through to an int() that refuses
+    them, and an over-long digit string hits the int() digit limit.
+    """
+    if not key.isdecimal():
+        return None
+    try:
+        value = int(key)
+    except ValueError:
+        return None
+    return value if -(2**63) <= value <= 2**63 - 1 else None
+
+
 def refresh() -> list[Json]:
     """Brings every open ask's last known status up to date and closes the
     ones that ended. Answers the ones closed (id, intent, ended)."""
@@ -226,11 +241,12 @@ def refresh() -> list[Json]:
         rows = conn.execute("SELECT * FROM beat_asks WHERE status = 'open' ORDER BY id").fetchall()
         for row in rows:
             kind, _, key = str(row["ref"]).partition(":")
+            ref_id = _ledger_id(key)
             try:
-                if kind == "request" and key.isdigit():
-                    last, ended = _request_state(int(key))
-                elif kind == "task" and key.isdigit():
-                    last, ended = _task_state(int(key))
+                if kind == "request" and ref_id is not None:
+                    last, ended = _request_state(ref_id)
+                elif kind == "task" and ref_id is not None:
+                    last, ended = _task_state(ref_id)
                 elif kind == "pitch":
                     if hand.now() - float(row["created_at"]) < STUDIO_HOURS * 3600:
                         last, ended = "on the studio's desk", None

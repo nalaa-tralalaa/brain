@@ -121,12 +121,83 @@ export function lastCall(totals: Totals): string | undefined {
     .reverse()[0]
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
+function isNonNegativeNumber(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0
+}
+
+function isTimestamp(value: unknown): value is string {
+  return typeof value === 'string' && !Number.isNaN(Date.parse(value))
+}
+
+/** Token and call counts are whole numbers; a fractional count is a malformed payload, not a figure to show. */
+function isCount(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
+}
+
+function isValidTokens(value: unknown): value is Tokens {
+  if (!isRecord(value)) return false
+  return (
+    isCount(value.input) &&
+    isCount(value.output) &&
+    isCount(value.reasoning) &&
+    isCount(value.cached) &&
+    isCount(value.total) &&
+    // Reasoning is part of output and cached is part of input (see Tokens):
+    // a part larger than its whole cannot be shown as a real count. Nor can
+    // a total that is not input plus output: the counter would show a figure
+    // its own breakdown does not add up to.
+    value.reasoning <= value.output &&
+    value.cached <= value.input &&
+    value.total === value.input + value.output
+  )
+}
+
+function isValidLaneTotals(value: unknown): value is LaneTotals {
+  if (!isRecord(value)) return false
+  return (
+    isCount(value.calls) &&
+    isValidTokens(value.tokens) &&
+    (value.first === undefined || isTimestamp(value.first)) &&
+    (value.last === undefined || isTimestamp(value.last))
+  )
+}
+
+function isValidInference(value: unknown): value is Inference {
+  if (!isRecord(value)) return false
+  return (
+    typeof value.id === 'string' &&
+    isTimestamp(value.at) &&
+    (value.lane === 'mascot' || value.lane === 'brain') &&
+    typeof value.source === 'string' &&
+    typeof value.model === 'string' &&
+    isValidTokens(value.tokens) &&
+    (value.kind === undefined || typeof value.kind === 'string') &&
+    (value.input === undefined || (Array.isArray(value.input) && value.input.every((m) => isRecord(m) && typeof m.text === 'string' && (m.role === 'user' || m.role === 'assistant' || m.role === 'tool') && (m.tool === undefined || typeof m.tool === 'string')))) &&
+    (value.reasoning === undefined || typeof value.reasoning === 'string') &&
+    (value.output === undefined || typeof value.output === 'string') &&
+    (value.responseId === undefined || typeof value.responseId === 'string') &&
+    (value.digest === undefined || typeof value.digest === 'string') &&
+    (value.promptDigest === undefined || typeof value.promptDigest === 'string') &&
+    (value.durationMs === undefined || isNonNegativeNumber(value.durationMs))
+  )
+}
+
+export function isValidTotals(value: unknown): value is Totals {
+  if (!isRecord(value) || !isRecord(value.lanes)) return false
+  if (value.sources !== undefined && (!isRecord(value.sources) || !Object.values(value.sources).every(isValidLaneTotals))) return false
+  return LANES.every((lane) => Object.hasOwn(value.lanes as Record<string, unknown>, lane) && isValidLaneTotals((value.lanes as Record<string, unknown>)[lane]))
+}
+
 /** The live ledger is GET /ledger on the bot. Unreachable, it is empty and says so. */
 export async function loadLedger(options: { limit?: number; lane?: Lane } = {}): Promise<LedgerFeed> {
   const query = new URLSearchParams({ limit: String(options.limit ?? 60) })
   if (options.lane) query.set('lane', options.lane)
   const feed = await readApi<LedgerFeed>(`/ledger?${query}`, {
-    check: (body) => Array.isArray((body as LedgerFeed).entries) && Boolean((body as LedgerFeed).totals),
+    check: (body) => isRecord(body) && isTimestamp(body.generatedAt) && Array.isArray(body.entries) && body.entries.every(isValidInference) && isValidTotals(body.totals),
   })
   if (!feed) return { source: 'unavailable', generatedAt: new Date().toISOString(), entries: [] }
   return { ...feed, source: 'live' }
@@ -138,7 +209,7 @@ export type TotalsReading = { source: 'live'; totals: Totals } | { source: 'unav
 export async function loadTotals(): Promise<TotalsReading> {
   const feed = await readApi<LedgerFeed>('/ledger?limit=1', {
     revalidate: 0,
-    check: (body) => Boolean((body as LedgerFeed).totals),
+    check: (body) => isRecord(body) && isValidTotals(body.totals),
   })
   return feed?.totals ? { source: 'live', totals: feed.totals } : { source: 'unavailable' }
 }

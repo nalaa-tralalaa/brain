@@ -44,7 +44,7 @@
 #   prompt = "Read this week's agent papers and write what is worth trying."
 #
 # At most 240 agent runs a day across every job; the browser operator and
-# the mind's own hourly wake use 96 of them.
+# the mind's own base wake (twice a day) use 74 of them.
 
 # Proves cron fires in this checkout.
 [jobs.heartbeat]

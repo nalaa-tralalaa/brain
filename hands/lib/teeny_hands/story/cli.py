@@ -23,10 +23,12 @@ from . import audit, desk, runs, store
 
 def _bounded(low: int, high: int, name: str):
     def parse(value: str) -> int:
-        number = int(value)
-        if not low <= number <= high:
+        if not value.isascii() or not value.isdigit():
             raise argparse.ArgumentTypeError(f"{name} is {low}..{high}")
-        return number
+        stripped = value.lstrip("0") or "0"
+        if len(stripped) > 10 or not low <= int(stripped) <= high:
+            raise argparse.ArgumentTypeError(f"{name} is {low}..{high}")
+        return int(stripped)
     return parse
 
 

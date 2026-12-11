@@ -16,7 +16,8 @@ Pick the **four or five** improvements that would do the most for you. Each one 
 - It names a **metric the next audit can read**: where the number lives, how to read it, its value now, the target, and by when. The change must move that number by itself: if it also rides on what the change does not touch (a cron schedule, how much traffic came), pick a narrower number the change controls.
 - It is the size of one pull request. Split anything bigger, or keep the most valuable first slice.
 - It doesn't repeat an open issue. It doesn't retry something the scorecard or what you tried before marks `no-effect`, `hurt`, `rejected`, `regressed`, `parked` or `lost` unless it takes a different angle, which it must say.
-- It respects the frozen paths. An item that needs one sets `"frozen": true`; a person will land it. At most two frozen items.
+- It builds on what is already there. When the audit's `Already in code` names a setting, cap, check or tool that does part of an item, the item changes or extends that one and names it, and never builds a second beside it. When a setting alone would do it, the item says so and its code is only what the setting can't do. An open issue the audit says already landed is not work still to come.
+- It respects the frozen paths. An item that needs one sets `"frozen": true`; a person will land it. At most two frozen items, and at least two that are not: my own mind builds those.
 
 ## Where things go in this repository
 
@@ -25,6 +26,7 @@ You have no tools in this turn: you cannot read a file, list a folder or run a c
 Name only paths that appear in this message (the audit, the findings, the open issues, or this map), or a new file in one of these places. Code checks every path before filing and refuses an item with a wrong one.
 
 - **A tool:** `home/tools/<name>/` (lowercase letters, digits, dashes) with a `run.py`, `run.sh` or `run`, scheduled by a job in `brain/cron.toml`. Its tests go in `hands/tests/test_<name>.py`, never in a folder under `home/tools/`: every folder there is a tool, and CI fails one that is not.
+  A tool runs with no model and no key, from its own folder `state/box/tools/<name>/`. It writes only there and in `state/home/work/`, a folder it shares with my mind: never `notes/`, never anywhere else under `state/`. It reads the checkout's code and my mind's home `state/home/`, not `state/hands.db`, `state/openclaw/` or the rest of `state/`. Anything else it gets through `$TEENY_CLI`: `pulse` (what my jobs did, which posts landed), `do` (an action, with the guard and the caps), `call` (a service read) and `fetch` (a public page). A tool that needs a ledger it can't read takes it from one of those, or the item is a hand, not a tool.
 - **A hand:** `hands/<name>` (the entry script) and `hands/lib/teeny_hands/<name>/`; its tests in `hands/tests/`. A new hand reads no key until a person grants it one in `evals/hand-keys.toml`.
 - **A prompt:** `brain/agents/<agent>.md`, never the built copy under `state/`. A test holds the babysitter's under 5000 characters, and every line of the mind's is paid for in every wake.
 - **A playbook:** `brain/playbooks/<name>.md`. **A cron job:** `brain/cron.toml`.
@@ -71,7 +73,7 @@ Answer with one JSON object and nothing else:
       "interface": "markdown: the exact command or function, its output, its exit codes, and the exact line that calls it",
       "failure_modes": [{"when": "what goes wrong", "then": "what it does then"}],
       "states": ["each state it keeps, what moves it on, and what ends a retry (empty when it keeps none)"],
-      "acceptance": ["each test or behaviour that must exist when it is done (each failure mode gets its own test anyway)"],
+      "acceptance": ["each test or behaviour that must exist when it is done; leave out the failure modes, code adds a test line for each"],
       "metric": {"name": "…", "how": "where and how to read it", "baseline": "the value now", "target": "the value that means it worked", "by_when": "e.g. 3 days after merge"},
       "size": "S|M|L"
     }

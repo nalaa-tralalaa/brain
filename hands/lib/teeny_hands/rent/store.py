@@ -97,6 +97,11 @@ def need(conn: sqlite3.Connection, job_id: Any) -> dict[str, Any]:
         number = int(job_id)
     except (TypeError, ValueError):
         raise hand.Refused("job is a rent job's number (hands/rent list)") from None
+    if number > 2**63 - 1:
+        # Past SQLite's INTEGER range it names no job; binding it would
+        # crash instead of refusing. The id is not echoed back: past
+        # Python's int-to-string digit limit, formatting it would too.
+        raise hand.Refused("job is a rent job's number (hands/rent list)")
     found = row(conn, number)
     if found is None:
         raise hand.Refused(f"no rent job #{number}")

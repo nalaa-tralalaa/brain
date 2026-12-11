@@ -80,7 +80,7 @@ def _records() -> dict[str, tuple[str, float]]:
         try:
             row = json.loads(line)
             ref, sha, at = row["ref"], row["sha256"], float(row["at"])
-        except (ValueError, KeyError, TypeError):
+        except (ValueError, KeyError, TypeError, RecursionError):
             continue
         if isinstance(ref, str) and REF.fullmatch(ref) and isinstance(sha, str):
             found[ref] = (sha, at)

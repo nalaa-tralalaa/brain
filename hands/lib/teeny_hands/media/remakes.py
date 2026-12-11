@@ -350,7 +350,7 @@ def render_of(body: Any) -> Json:
         raise hand.Refused(f"not taken here: {', '.join(unknown)} (the render replays what remake-keys stored)",
                            rule="body")
     remake_id = body.get("remake_id")
-    if isinstance(remake_id, bool) or not isinstance(remake_id, int) or remake_id < 1:
+    if isinstance(remake_id, bool) or not isinstance(remake_id, int) or not 1 <= remake_id <= 2**63 - 1:
         raise hand.Refused("remake_id is the id remake-keys answered", rule="remake_id")
     sound = body.get("sound")
     if sound is not None and not isinstance(sound, str):
@@ -1150,7 +1150,7 @@ def drop_with(body: Any, fmt: Format) -> Json:
     if not isinstance(body, dict) or set(body) != {field}:
         raise hand.Refused(f"{fmt.drop_verb} takes {{{field}}} and nothing else", rule="body")
     remake_id = body[field]
-    if isinstance(remake_id, bool) or not isinstance(remake_id, int) or remake_id < 1:
+    if isinstance(remake_id, bool) or not isinstance(remake_id, int) or not 1 <= remake_id <= 2**63 - 1:
         raise hand.Refused(f"{field} is the id {fmt.keys_verb} answered", rule=field)
     if hand.dry_run():
         return {"dry_run": True, "would_drop": remake_id}

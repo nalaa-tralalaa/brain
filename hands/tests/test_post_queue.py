@@ -57,6 +57,58 @@ class PostQueueTest(unittest.TestCase):
         self.assertEqual(code, 0, data)
         return data["entry"]
 
+    def test_an_extra_positional_argument_is_refused_not_discarded(self):
+        # A word past the command's own arguments used to be silently
+        # dropped: `sent <id> later` closed the entry and `add <ref> 0
+        # <expiry> urgent` queued it, so a mistyped command looked like
+        # it had done what was asked.
+        entry = self.add("notes/draft.md")
+        for argv in (["add", "notes/other.md", "0", T3, "urgent", "--now", T0],
+                     ["next", T0, "later"],
+                     ["refused", entry["id"], "gap", "later", "--now", T0],
+                     ["sent", entry["id"], "later", "--now", T0],
+                     ["stats", T0, "later"]):
+            with self.subTest(argv=argv):
+                code, _ = self.run_tool(*argv)
+                self.assertEqual(code, 1)
+        entries = post_queue.load_queue(self.queue)
+        self.assertEqual([(e["ref"], e["status"]) for e in entries],
+                         [("notes/draft.md", "queued")])
+
+    def test_a_value_named_twice_is_refused_not_discarded(self):
+        # The plain-word form and the flag form name the same value, so
+        # giving both used to discard one silently: `refused <id> voice
+        # --reason gap` recorded a retryable gap refusal instead of the
+        # needs-rewrite the voice word asked for. A repeated flag and a
+        # flag that belongs to another command were discarded the same way.
+        entry = self.add("notes/draft.md")
+        for argv in (["next", T0, "--now", T1],
+                     ["refused", entry["id"], "voice", "--reason", "gap",
+                      "--now", T0],
+                     ["stats", T0, "--since", T1],
+                     ["refused", entry["id"], "--reason", "voice",
+                      "--reason", "gap", "--now", T0],
+                     ["next", "--now", T0, "--now", T1],
+                     ["sent", entry["id"], "--reason", "gap", "--now", T0],
+                     ["next", "--kind", "release", "--now", T0]):
+            with self.subTest(argv=argv):
+                code, _ = self.run_tool(*argv)
+                self.assertEqual(code, 1)
+        entries = post_queue.load_queue(self.queue)
+        self.assertEqual([(e["ref"], e["status"], e["refusals"])
+                          for e in entries],
+                         [("notes/draft.md", "queued", [])])
+
+    def test_a_conflicting_value_is_refused_before_the_queue_is_touched(self):
+        # The refusal is a usage error, so it must not create the queue
+        # directory or its lock file on the way to saying no.
+        queue = Path(self.tmp.name) / "new-post-queue" / "q.jsonl"
+        with contextlib.redirect_stderr(io.StringIO()):
+            code = post_queue.main(["--queue", str(queue), "next", T0,
+                                    "--now", T1])
+        self.assertEqual(code, 1)
+        self.assertFalse(queue.parent.exists())
+
     def test_add_twice_leaves_one_entry(self):
         first = self.add("notes/draft-embryo.md", "5")
         code, data = self.run_tool("add", "notes/draft-embryo.md", "5", "--now", T0)
@@ -113,6 +165,53 @@ class PostQueueTest(unittest.TestCase):
         _, stats = self.run_tool("stats", "--days", "7", "--now", T3)
         self.assertEqual(stats["no_slot_refused"], 2)
         self.assertEqual(stats["refused"], 2)
+
+    def test_next_orders_by_utc_ready_time_not_the_raw_offset_string(self):
+        # A legacy row ready at 05:00+05:00 was ready at 00:00Z, an hour
+        # before a row ready at 01:00Z, so I return the offset row first
+        # even though its raw stored string sorts later.
+        rows = [
+            {"id": "offset01", "ref": "notes/offset.md", "priority": 0,
+             "kind": "thought", "status": "queued",
+             "ready": "2026-01-01T05:00:00+05:00",
+             "added": "2026-01-01T05:00:00+05:00", "expires": None,
+             "next_try": None, "refusals": [], "refusal_count": 0},
+            {"id": "zulu0001", "ref": "notes/zulu.md", "priority": 0,
+             "kind": "thought", "status": "queued",
+             "ready": "2026-01-01T01:00:00Z",
+             "added": "2026-01-01T01:00:00Z", "expires": None,
+             "next_try": None, "refusals": [], "refusal_count": 0},
+        ]
+        Path(self.queue).write_text(
+            "".join(json.dumps(row) + chr(10) for row in rows),
+            encoding="utf-8")
+        code, data = self.run_tool("next", "--now", "2026-01-01T02:00:00Z")
+        self.assertEqual(code, 0)
+        self.assertEqual(data["entry"]["id"], "offset01")
+
+    def test_next_orders_by_sub_second_ready_time(self):
+        # I keep the fraction in my age key, so a row ready at
+        # .100Z is older than one ready at .900Z even when the
+        # younger row carries the higher priority.
+        rows = [
+            {"id": "late0900", "ref": "notes/late.md", "priority": 1,
+             "kind": "thought", "status": "queued",
+             "ready": "2026-01-01T01:00:00.900Z",
+             "added": "2026-01-01T01:00:00.900Z", "expires": None,
+             "next_try": None, "refusals": [], "refusal_count": 0},
+            {"id": "early0100", "ref": "notes/early.md", "priority": 0,
+             "kind": "thought", "status": "queued",
+             "ready": "2026-01-01T01:00:00.100Z",
+             "added": "2026-01-01T01:00:00.100Z", "expires": None,
+             "next_try": None, "refusals": [], "refusal_count": 0},
+        ]
+        Path(self.queue).write_text(
+            "".join(json.dumps(row) + chr(10) for row in rows),
+            encoding="utf-8")
+        code, data = self.run_tool("next", "--now", "2026-01-01T02:00:00Z")
+        self.assertEqual(code, 0)
+        self.assertEqual(data["entry"]["id"], "early0100")
+
 
     def test_legacy_entry_without_new_fields_still_loads_and_runs(self):
         legacy = {"id": "legacy01", "ref": "notes/legacy.md", "priority": 4,
@@ -481,6 +580,72 @@ class PostQueueTest(unittest.TestCase):
         self.assertIn("python3 -I repo/home/tools/post-queue/run.py next", text)
         self.assertNotIn("bin/box post-queue", text)
         self.assertIn("voice-data-gate", text)
+
+    def test_non_utf8_and_huge_int_queue_files_exit_2_cleanly(self):
+        # Invalid UTF-8 bytes or a JSON integer past Python's int_max_str_digits
+        # limit must report an unreadable queue (exit 2), not crash with a traceback.
+        cases = [
+            b"\xff\xfe\x00not-utf8\n",
+            (f'{{"id": "a1", "ref": "r", "status": "queued", "priority": {"9" * 5000}}}\n').encode("utf-8"),
+        ]
+        for raw in cases:
+            with self.subTest(sample=raw[:24]):
+                Path(self.queue).write_bytes(raw)
+                err = io.StringIO()
+                with contextlib.redirect_stdout(io.StringIO()), \
+                        contextlib.redirect_stderr(err):
+                    with self.assertRaises(SystemExit) as caught:
+                        post_queue.main(["--queue", self.queue, "next", "--now", T1])
+                self.assertEqual(caught.exception.code, 2)
+                self.assertNotIn("Traceback", err.getvalue())
+
+    def test_boundary_max_datetime_does_not_crash_next_or_refused(self):
+        # Near datetime.MAXYEAR, next_score's 24h stale check must not overflow
+        # at + STALE_WINDOW, and gap/cap retries that would overflow the calendar
+        # must fail cleanly (exit 1) without mutating the entry.
+        entry = self.add("notes/max-year.md", "1", expiry="9999-12-31T23:59:59Z", now=T0)
+        code, data = self.run_tool("next", "--now", "9999-12-31T20:00:00Z")
+        self.assertEqual(code, 0)
+        self.assertEqual(data["entry"]["id"], entry["id"])
+
+        for reason, when in (("gap", "9999-12-31T20:00:00Z"), ("cap", "9999-12-31T23:00:00Z")):
+            with self.subTest(reason=reason):
+                err = io.StringIO()
+                with contextlib.redirect_stderr(err):
+                    code, data = self.run_tool("refused", entry["id"], "--reason", reason, "--now", when)
+                self.assertEqual(code, 1)
+                self.assertIsNone(data)
+                self.assertNotIn("Traceback", err.getvalue())
+                # Queue entry stays intact and active when the refusal overflows.
+                stored = post_queue.load_queue(self.queue)[0]
+                self.assertEqual(stored["status"], "queued")
+                self.assertEqual(stored["refusal_count"], 0)
+
+    def test_non_ascii_digits_and_empty_flags_are_rejected_cleanly(self):
+        # Non-ASCII digits / underscores for priority and --days, or explicit
+        # empty flag values (--now "", --days "", --ready "", --expires "", --since ""),
+        # must fail with exit 1 instead of silently parsing or falling back.
+        bad_invocations = [
+            ["add", "notes/a.md", "٥", "--now", T0],
+            ["add", "notes/a.md", "1_0", "--now", T0],
+            ["add", "notes/a.md", "9" * 5000, "--now", T0],
+            ["add", "notes/a.md", "--ready", "", "--now", T0],
+            ["add", "notes/a.md", "--expires", "", "--now", T0],
+            ["next", "--now", ""],
+            ["stats", "--days", "٥", "--now", T1],
+            ["stats", "--days", "1_0", "--now", T1],
+            ["stats", "--days", "9" * 5000, "--now", T1],
+            ["stats", "--days", "", "--now", T1],
+            ["stats", "--since", "", "--now", T1],
+        ]
+        for argv in bad_invocations:
+            with self.subTest(argv=argv):
+                err = io.StringIO()
+                with contextlib.redirect_stderr(err):
+                    code, data = self.run_tool(*argv)
+                self.assertEqual(code, 1)
+                self.assertIsNone(data)
+                self.assertNotIn("Traceback", err.getvalue())
 
 
 if __name__ == "__main__":

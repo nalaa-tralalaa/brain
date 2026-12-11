@@ -800,6 +800,21 @@ class RestartAndHalts(EvolveCase):
         self.assertIn("gen", out)
         self.assertEqual(out["problems"][0]["kind"], "fallback")
 
+    def test_a_resumed_run_re_observes_when_its_evidence_cannot_be_read(self):
+        # A restart cut gen 1 off after it observed: the resumed run reads
+        # gen 1's evidence.json back, and a file nested too deeply to parse
+        # raises RecursionError out of the bare read instead of re-observing.
+        self.propose(1, [self.playbook_edit("One.")])
+        out = self.run_gen(1)
+        self.assertIn("gen", out)
+        (evolve.gen_dir(1) / "result.json").unlink()
+        (evolve.gen_dir(1) / "evidence.json").write_bytes(
+            b'{"outcomes": ' + b"[" * 1_000_000 + b"]" * 1_000_000 + b"}")
+        out = self.run_gen(1)
+        self.assertTrue(out["resumed"])
+        evidence = json.loads((evolve.gen_dir(1) / "evidence.json").read_text())
+        self.assertIn("outcomes", evidence)
+
     def test_a_doctor_red_for_a_day_files_one_public_issue_and_the_loop_still_tries(self):
         self.live()
         evolve.state_dir().mkdir(parents=True, exist_ok=True)
@@ -903,6 +918,17 @@ class Watch(EvolveCase):
 
     def test_nothing_merged_nothing_watched(self):
         self.assertEqual(evolve.watch(evolve.load_config())["watching"], None)
+
+    def test_a_fallback_file_nested_too_deeply_does_not_crash_the_watch(self):
+        # The watch reads state/spine-fallback.json to blame a last-good
+        # boot; nested too deeply it raises RecursionError, not the
+        # ValueError the read already handles, and the watch dies instead
+        # of watching on without the boot check.
+        self.merge_one(at=T0 - 3600 * 5)
+        (evolve.state_dir() / "spine-fallback.json").write_bytes(
+            b'{"from": ' + b"[" * 1_000_000 + b"]" * 1_000_000 + b"}")
+        out = evolve.watch(evolve.load_config())
+        self.assertEqual(out["watching"], "g1c1")
 
     def test_a_spike_in_holds_reverts_and_keeps_its_reasons_private(self):
         self.merge_one(at=T0 - 3600 * 5)

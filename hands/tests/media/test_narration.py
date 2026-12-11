@@ -78,6 +78,15 @@ class ClockTest(unittest.TestCase):
         with self.assertRaises(hand.Refused):
             narration.clock([{"narration": "late"}], timed((3.0, 3.5)))
 
+    def test_word_timings_that_run_backwards_or_are_not_finite_are_refused(self):
+        beats = [{"narration": "one"}, {"narration": "two"}]
+        with self.assertRaises(hand.Refused):
+            narration.clock(beats, timed((0.0, 10.0), (1.0, 2.0)))
+        with self.assertRaises(hand.Refused):
+            narration.clock([{"narration": "one"}], timed((0.0, float("nan"))))
+        with self.assertRaises(hand.Refused):
+            narration.clock([{"narration": "one"}], timed((1.0, 0.5)))
+
     def test_a_clip_is_bought_at_the_shortest_length_that_covers_its_beat(self):
         self.assertEqual(narration.buy({"t0": 2.0, "t1": 9.2}, [5, 10, 15]), 10)
         self.assertEqual(narration.buy({"t0": 0.0, "t1": 5.0}, [5, 10, 15]), 5)

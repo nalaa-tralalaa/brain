@@ -460,6 +460,31 @@ class DraftTest(Scratch):
         self.configure(TINKER_DRAFTER="voice")
         self.assertEqual(self.draft(["x"], n=1)[0], 0)
 
+    def test_a_superscript_digit_in_the_drafter_setting_is_refused_not_a_crash(self):
+        # isdigit() is True for superscripts ("²") but int() refuses them, so
+        # one such setting used to raise ValueError out of _drafter instead of
+        # the clean "no finished run" refusal; like any other unknown name it
+        # is refused, and no draft is asked for. An over-long digit string
+        # refuses int() the same way (Python's 4300-digit limit).
+        self.finished()
+        self.configure(TINKER_DRAFTER="²")
+        code, out, fake = self.draft(["x"])
+        self.assertEqual((code, out["rule"]), (2, "job"))
+        self.assertEqual(fake.requests, [])
+        # An over-long digit string refuses the same way whether int()
+        # refuses it (default 4300-digit limit) or SQLite refuses the
+        # oversized id (limit disabled, PYTHONINTMAXSTRDIGITS=0).
+        for limit in (4300, 0):
+            previous_limit = sys.get_int_max_str_digits()
+            try:
+                sys.set_int_max_str_digits(limit)
+                self.configure(TINKER_DRAFTER="9" * 5000)
+                code, out, fake = self.draft(["x"])
+                self.assertEqual((code, out["rule"]), (2, "job"))
+                self.assertEqual(fake.requests, [])
+            finally:
+                sys.set_int_max_str_digits(previous_limit)
+
     def test_the_daily_draft_cap_and_bad_bodies(self):
         self.finished()
         self.configure(TINKER_DRAFTS_PER_DAY="3")

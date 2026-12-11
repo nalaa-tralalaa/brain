@@ -51,12 +51,14 @@ class Finding:
 def path_finding(path: str) -> Finding | None:
     """Why a path may not be published, or None."""
     parts = [p for p in path.replace("\\", "/").split("/") if p]
-    for part in parts[:-1]:
+    # Case is not a disguise: .ENV, ID_RSA and SECRETS/ are the same files.
+    lowered = [p.lower() for p in parts]
+    for part in lowered[:-1]:
         for name, rule in _DIR_RULES:
             if part == name:
                 return Finding(path, rule)
-    if parts:
-        leaf = parts[-1]
+    if lowered:
+        leaf = lowered[-1]
         for pattern, rule in _PATH_RULES:
             # .pub halves of SSH keys are public.
             if fnmatch.fnmatch(leaf, pattern) and not (pattern == "id_*" and leaf.endswith(".pub")):

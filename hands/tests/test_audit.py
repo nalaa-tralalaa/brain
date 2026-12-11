@@ -283,6 +283,12 @@ class AuditTest(unittest.TestCase):
         self.assertEqual(rows[0]["at"], audit.iso(NOW))
         self.assertFalse(rows[0]["fallback"])
 
+    def test_a_deeply_nested_line_is_skipped_not_a_crash(self):
+        path = self.root / "state" / "boots.jsonl"
+        path.write_text('{"at": "2026-11-16T00:00:00Z"}\n' + "[" * 20000 + "]" * 20000 + '\n{"at": "2026-11-16T01:00:00Z"}\n')
+        rows = audit._jsonl(path)
+        self.assertEqual([r["at"] for r in rows], ["2026-11-16T00:00:00Z", "2026-11-16T01:00:00Z"])
+
     def test_a_stale_fallback_marker_does_not_flag_a_boot_of_another_commit(self):
         # #634: the marker stays until the operator clears it; boots of HEAD after it are not fallbacks.
         (self.root / "state").mkdir(exist_ok=True)
@@ -291,6 +297,24 @@ class AuditTest(unittest.TestCase):
         audit.record_boot("b" * 40, at=NOW)
         rows = [json.loads(line) for line in (self.root / "state" / "boots.jsonl").read_text().splitlines()]
         self.assertEqual([r["fallback"] for r in rows], [False, True])
+
+    def test_a_fallback_marker_nested_too_deeply_is_read_as_no_marker(self):
+        (self.root / "state" / "spine-fallback.json").write_text("[" * 20000 + "]" * 20000)
+        row = audit.record_boot("b" * 40, at=NOW)
+        self.assertFalse(row["fallback"])
+        rows = [json.loads(line) for line in (self.root / "state" / "boots.jsonl").read_text().splitlines()]
+        self.assertEqual(len(rows), 1)
+
+    def test_a_ledger_that_is_not_a_database_is_a_clean_error_not_a_traceback(self):
+        self.db.close()
+        (self.root / "state" / "hands.db").write_bytes(b"not a database, just text padding padding")
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            code = audit.main(["--json"])
+        self.assertEqual(code, 1)
+        out = json.loads(buf.getvalue())
+        self.assertFalse(out["ok"])
+        self.assertIn("the ledger could not be read", out["error"])
 
     def test_the_page_goes_beside_the_receipts_through_the_secret_gate(self):
         remote = self.root / "remote.git"

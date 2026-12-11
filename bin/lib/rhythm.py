@@ -125,7 +125,7 @@ def load() -> Json:
         state = json.loads(_path().read_text())
         if not isinstance(state, dict):
             state = {}
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         state = {}
     today = local().strftime("%Y-%m-%d")
     if state.get("day") != today:

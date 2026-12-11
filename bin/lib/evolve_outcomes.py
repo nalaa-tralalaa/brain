@@ -411,19 +411,30 @@ def _iso(at: float) -> str:
 
 
 def _jsonl(path: Path) -> list[Json]:
-    """A run log's records; a missing log is no runs."""
+    """A run log's records; a missing log is no runs. A line nested too
+    deeply or torn by a partial write is skipped, the same as a line that
+    does not parse: the log is append-only and read back on every scoring,
+    so one bad line must never take the run down. Decoding per line
+    (rather than errors="replace" on the whole file) matters: corruption
+    inside an `id` string would otherwise read as a valid record under an
+    altered id, and read_archive would key it wrong."""
     out = []
     try:
-        with open(path, encoding="utf-8") as fh:
-            for line in fh:
-                try:
-                    value = json.loads(line)
-                except ValueError:
-                    continue
-                if isinstance(value, dict):
-                    out.append(value)
+        fh = open(path, "rb")
     except FileNotFoundError:
         return []
+    with fh:
+        for raw in fh:
+            try:
+                line = raw.decode("utf-8")
+            except UnicodeDecodeError:
+                continue
+            try:
+                value = json.loads(line)
+            except (ValueError, RecursionError):
+                continue
+            if isinstance(value, dict):
+                out.append(value)
     return out
 
 

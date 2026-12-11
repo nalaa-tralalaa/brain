@@ -300,7 +300,7 @@ def _next_id(page: Page) -> int:
         for line in path.read_text(encoding="utf-8").splitlines():
             try:
                 top = max(top, _number(json.loads(line).get("id")))
-            except (ValueError, AttributeError):
+            except (ValueError, AttributeError, RecursionError):
                 continue
     return top + 1
 
@@ -607,10 +607,13 @@ def _json(text: str, salvage: bool = False) -> Json:
     while at >= 0:
         try:
             got, _ = _DECODER.raw_decode(raw, at)
-        except json.JSONDecodeError as exc:
+        except (json.JSONDecodeError, RecursionError) as exc:
             got = None
             if broke is None:
-                broke = f"{exc.msg} at character {exc.pos} of {len(raw)}, after {raw[max(0, exc.pos - 60):exc.pos]!r}"
+                if isinstance(exc, RecursionError):
+                    broke = "nested too deeply"
+                else:
+                    broke = f"{exc.msg} at character {exc.pos} of {len(raw)}, after {raw[max(0, exc.pos - 60):exc.pos]!r}"
         if isinstance(got, dict) and ("ops" in got or "memory" in got):
             return got
         at = raw.find("{", at + 1)
@@ -635,7 +638,7 @@ def _salvage(raw: str) -> Json | None:
             at += 1
         try:
             op, end = _DECODER.raw_decode(raw, at)
-        except ValueError:
+        except (ValueError, RecursionError):
             break
         if not isinstance(op, dict):
             break
@@ -649,7 +652,7 @@ def _salvage(raw: str) -> Json | None:
         try:
             diary, _ = _DECODER.raw_decode(raw, key.end())
             break
-        except ValueError:
+        except (ValueError, RecursionError):
             continue
     if not ops and not diary:
         return None
@@ -828,7 +831,7 @@ def _beats(since: float) -> list[Json]:
         try:
             beat = json.loads(line)
             at = dt.datetime.strptime(beat["at"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=dt.timezone.utc).timestamp()
-        except (ValueError, KeyError, TypeError):
+        except (ValueError, KeyError, TypeError, RecursionError):
             continue
         # A beat that thought, quiet or not; never a no-op (asleep, busy).
         if at > since and beat.get("ok") and not beat.get("idle") and not beat.get("asleep"):
@@ -1195,7 +1198,7 @@ def diary_notes(since: float, until: float) -> str | None:
     for line in lines:
         try:
             row = json.loads(line)
-        except ValueError:
+        except (ValueError, RecursionError):
             continue
         at = row.get("at") if isinstance(row, dict) else None
         if isinstance(at, (int, float)) and since < at <= until and isinstance(row.get("text"), str):

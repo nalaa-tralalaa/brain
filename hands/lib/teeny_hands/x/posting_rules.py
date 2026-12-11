@@ -62,7 +62,9 @@ guard and before DRY_RUN; nothing else in the hand posts.
   always something it can account for.
 - A quote of somebody else's post lands in their community: it never names a
   ticker (a cashtag, `TINY` in capitals), a Solana mint or EVM contract
-  address, or pump.fun (`check_outward`, rule `outward_ticker`), and no author
+  address, or pump.fun (`check_outward`, rule `outward_ticker`; a base58
+  run that is all lowercase hex is a commit hash, not a mint, and is
+  exempt), and no author
   is quoted twice within `PEER_ROTATION_DAYS` (`check_peer_rotation`, rule
   `peer_rotation`).
 - A reply answers somebody who engaged first (`check_engaged_first`, rule
@@ -567,7 +569,7 @@ def answered_author(conn: sqlite3.Connection, target: Mapping[str, Any]) -> bool
     for row in rows:
         try:
             post = json.loads(row["post"] or "{}")
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, RecursionError):
             continue
         parent = str(post.get("inReplyToId") or "") if isinstance(post, Mapping) else ""
         if parent:
@@ -756,16 +758,33 @@ def check_voice(text: str, kind: str, asked: str = "") -> None:
 # --- quotes of somebody else's post ----------------------------------------------------------
 
 
+#: The mint pattern on its own, so the commit-hash exemption below keys on
+#: the pattern itself and not on its display label in `_OUTWARD`: rewording
+#: the label must not silently turn the exemption off.
+_MINT = re.compile(r"(?<![1-9A-HJ-NP-Za-km-z])[1-9A-HJ-NP-Za-km-z]{32,44}(?![1-9A-HJ-NP-Za-km-z])")
+
 #: What an outward quote never carries: a cashtag, `TINY` in capitals, a
 #: Solana mint (base58, 32 to 44 characters), an EVM contract address, or
 #: pump.fun. Teeny's own token is for its own posts and for whoever asks.
+#: The one exception: a mint-shaped run that is all lowercase hex is a
+#: commit hash, not a mint (see `_LOWERCASE_HEX`).
 _OUTWARD = (
     ("a cashtag", re.compile(r"(?<![A-Za-z0-9_$])\$[A-Za-z][A-Za-z0-9_]{0,15}")),
     ("TINY", re.compile(r"(?<![A-Za-z0-9_])TINY(?![A-Za-z0-9_])")),
     ("a contract address", re.compile(r"(?<![A-Za-z0-9])0x[0-9a-fA-F]{40}(?![0-9a-fA-F])")),
-    ("a mint address", re.compile(r"(?<![1-9A-HJ-NP-Za-km-z])[1-9A-HJ-NP-Za-km-z]{32,44}(?![1-9A-HJ-NP-Za-km-z])")),
+    ("a mint address", _MINT),
     ("pump.fun", re.compile(r"pump\s*\.?\s*fun", re.IGNORECASE)),
 )
+
+#: A run that is all lowercase hex is a commit hash, not a mint: hex is a
+#: subset of base58, so a 40-hex SHA matched the mint pattern and refused
+#: the quote. Lowercase only, as git prints SHAs: a mixed-case run with
+#: no `0` in it is a bare checksummed EVM address and stays refused (a
+#: `0` splits the run below the mint length, so such an address was
+#: never refused here). Every base58 run is
+#: checked, so a hash earlier in the quote must not hide a real mint
+#: after it.
+_LOWERCASE_HEX = frozenset("0123456789abcdef")
 
 
 def check_outward(text: str) -> None:
@@ -773,7 +792,11 @@ def check_outward(text: str) -> None:
     names no ticker, address or launchpad: refused, with a rewrite asked
     for, whatever the guard allowed."""
     for what, pattern in _OUTWARD:
-        if pattern.search(text):
+        if pattern is _MINT:
+            hit = next((m for m in pattern.finditer(text) if not _LOWERCASE_HEX.issuperset(m.group())), None)
+        else:
+            hit = pattern.search(text)
+        if hit:
             raise hand.Refused(
                 f"a quote of somebody else's post carries no ticker, address or launchpad, and this one has {what}. "
                 "Nothing was published; say it without.",

@@ -48,6 +48,14 @@ class InboxTest(Scratch):
         self.assertFalse(stimuli.add("x", "mention", "111", "gm teeny again", who="ana"))
         self.assertEqual(stimuli.counts()["pending"], 1)
 
+    def test_a_padded_kind_or_ref_is_the_same_event(self):
+        self.assertTrue(stimuli.add("x", " mention ", " 111 ", "gm teeny", who="ana"))
+        self.assertTrue(stimuli.has("x", "mention", "111"))
+        self.assertFalse(stimuli.add("x", "mention", "111", "gm teeny again", who="ana"))
+        self.assertEqual(stimuli.counts()["pending"], 1)
+        self.assertEqual(stimuli.close("x", " 111 "), 1)
+        self.assertTrue(stimuli.again("x", " mention ", "111", {}))
+
     def test_the_health_check_is_a_surface(self):
         self.assertTrue(stimuli.add("health", "alarm", "outage:1", "your model is not answering"))
 
@@ -159,6 +167,16 @@ class InboxTest(Scratch):
         with self.assertRaises(hand.HandError):
             stimuli.add("myspace", "poke", "1", "hi")
 
+    def test_an_unusable_arrival_stamp_files_the_event_at_now(self):
+        stimuli.add("hn", "comment", "43", "a", at=float("nan"))
+        stimuli.add("hn", "comment", "44", "b", at=10**400)
+        stimuli.add("hn", "comment", "45", "c", at="soon")
+        stimuli.add("hn", "comment", "46", "d", at=float("inf"))
+        stimuli.add("hn", "comment", "47", "e", at=T0 - 60)
+        batch = stimuli.take(max_items=10, max_chars=10_000)
+        # The valid stamp is kept unchanged and taken first; the rest file at now.
+        self.assertEqual([s["at"] for s in batch["stimuli"]], [T0 - 60, T0, T0, T0, T0])
+
 
 class FollowUpTest(Scratch):
     def test_a_follow_up_arrives_when_it_comes_due(self):
@@ -177,6 +195,13 @@ class FollowUpTest(Scratch):
             stimuli.follow_up(T0 - 10, "yesterday")
         with self.assertRaises(hand.HandError):
             stimuli.follow_up(T0 + 400 * 86400, "next year")
+        with self.assertRaises(hand.HandError):
+            stimuli.follow_up(float("nan"), "never")
+        with self.assertRaises(hand.HandError):
+            stimuli.follow_up(-(10**400), "long ago")
+        with self.assertRaises(hand.HandError):
+            stimuli.follow_up(10**400, "far future")
+        self.assertEqual(stimuli.follow_ups(), {"follow_ups": []})
 
     def test_open_follow_ups_are_listed_soonest_first(self):
         stimuli.follow_up(T0 + 7200, "later")

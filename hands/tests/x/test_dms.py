@@ -232,6 +232,21 @@ class ThreadQueueTest(DmTest):
         with self.assertRaises(hand.HandError):
             dms.mark({"conversation_id": CID, "event_ids": ["e1"], "status": "pending"})
 
+    def test_mark_ignores_echoed_ids_that_are_not_sent_row_ids(self):
+        self.received(("e1", "hi", THEM, 1))
+        self.ingest()
+        conn = dms.db()
+        with hand.transaction(conn):
+            conn.execute("INSERT INTO x_dm_sent (at, conversation_id, text, via) VALUES (?,?,?,?)", (NOW, CID, "from the mind", "mind"))
+        # True is not sent row 1, a superscript digit is not a number int() reads,
+        # and an id past SQLite's INTEGER range names no row: none may mark or crash.
+        got = dms.mark({"conversation_id": CID, "event_ids": ["e1"], "status": "answered",
+                        "echoed": [True, "²", 2**63, "x", None]})
+        self.assertEqual(got["marked"], 1)
+        self.assertEqual(self.rows("SELECT echoed FROM x_dm_sent"), [(0,)])
+        dms.mark({"conversation_id": CID, "event_ids": [], "status": "answered", "echoed": ["1"]})
+        self.assertEqual(self.rows("SELECT echoed FROM x_dm_sent"), [(1,)])
+
     def test_messages_lists_the_queue_without_its_text(self):
         self.received(("e1", "my secret", THEM, 1))
         self.ingest()
@@ -372,6 +387,21 @@ class XChatTest(DmTest):
         got = xchat.Session(ME, lambda ids: {}, chat=chat).decrypt(["kce"], ["A", "B"])
         self.assertEqual(chat.events, ["kce", "A", "B"])
         self.assertEqual([(m["id"], m["text"], m["encoded"]) for m in got], [("a", "first", "A"), ("b", "second", "B")])
+
+    def test_a_sequence_id_that_is_not_a_plain_number_sorts_as_unsequenced(self):
+        class Chat:
+            def decrypt_events(self, params):
+                return {"events": [
+                    {"event": {"type": "Message", "verified": True, "id": "b", "sequence_id": "2", "sender_id": THEM,
+                               "conversation_id": "c", "content": {"text": "hi"}}, "original_b64": "B"},
+                    {"event": {"type": "Message", "verified": True, "id": "s", "sequence_id": "²", "sender_id": THEM,
+                               "conversation_id": "c", "content": {"text": "hi"}}, "original_b64": "S"},
+                    {"event": {"type": "Message", "verified": True, "id": "o", "sequence_id": "9" * 5000, "sender_id": THEM,
+                               "conversation_id": "c", "content": {"text": "hi"}}, "original_b64": "O"},
+                ]}
+
+        got = xchat.Session(ME, lambda ids: {}, chat=Chat()).decrypt([], ["B", "S", "O"])
+        self.assertEqual([m["id"] for m in got], ["s", "o", "b"])
 
     def test_an_sdk_error_never_carries_its_text(self):
         class Chat:
