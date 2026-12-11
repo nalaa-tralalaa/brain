@@ -1,6 +1,6 @@
 """A drafting turn's answer as a list of action items, or exit 1 saying why.
 
-    python3 bin/lib/answer.py < answer.txt    # prints the items as JSON
+    python3 bin/lib/answer.py [--drop-control-items] < answer.txt    # prints the items as JSON
 
 The model answers JSON, sometimes in a code fence or after a stray word.
 This takes the first JSON object or array in the text; every item must be an
@@ -12,7 +12,10 @@ that: a newline or a tab may then stand in any field but a title or subject
 (one line each). Any other control character (NUL, ESC, ...), raw or escaped,
 refuses that answer, escaped or raw, whether or not the strict parse needed
 the lenient re-read. Refused, not stripped: "ESC[31m" without its ESC is
-still not what the model meant, and bin/act asks for another draft.
+still not what the model meant, and bin/act asks for another draft. With
+--drop-control-items (bin/inbound-consume, where the turn is already spent)
+only the item carrying the control is refused, so one bad mail reply does
+not drop the whole turn; the clean items still go.
 """
 
 from __future__ import annotations
@@ -42,7 +45,7 @@ def _refuse_control(value: Any, field: str = "") -> None:
             raise ValueError(f"control character U+{ord(found.group()):04X} in {field or 'the answer'}")
 
 
-def _parse(text: str) -> Any:
+def _parse(text: str, refuse_control: bool = True) -> Any:
     try:
         try:
             value = json.JSONDecoder().raw_decode(text)[0]
@@ -54,13 +57,14 @@ def _parse(text: str) -> Any:
         # Escaped controls parse strictly, so this check cannot wait for the
         # lenient re-read: the same answer must not be refused only when a
         # raw newline elsewhere happens to force that second parse.
-        _refuse_control(value)
+        if refuse_control:
+            _refuse_control(value)
     except RecursionError:
         raise ValueError("the answer is nested too deeply") from None
     return value
 
 
-def items(text: str) -> list[dict]:
+def items(text: str, drop_control: bool = False) -> list[dict]:
     text = text.strip()
     if text.startswith("```"):
         text = text.split("\n", 1)[1] if "\n" in text else ""
@@ -68,15 +72,25 @@ def items(text: str) -> list[dict]:
     starts = [i for i in (text.find("{"), text.find("[")) if i >= 0]
     if not starts:
         raise ValueError("no JSON in the answer")
-    value = _parse(text[min(starts):])
+    value = _parse(text[min(starts):], refuse_control=not drop_control)
     found = value if isinstance(value, list) else [value]
     if not all(isinstance(i, dict) and isinstance(i.get("action"), str) for i in found):
         raise ValueError("every item needs an action")
+    if drop_control:
+        kept = []
+        for item in found:
+            try:
+                _refuse_control(item)
+            except (ValueError, RecursionError):
+                continue
+            kept.append(item)
+        found = kept
     return found
 
 
 if __name__ == "__main__":
     try:
-        print(json.dumps(items(sys.stdin.read())))
+        drop = "--drop-control-items" in sys.argv[1:]
+        print(json.dumps(items(sys.stdin.read(), drop)))
     except ValueError as exc:
         sys.exit(str(exc))
