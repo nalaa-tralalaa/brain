@@ -32,7 +32,7 @@ class AnswerControlCharacters(unittest.TestCase):
             [{"action": "hand", "title": "mine left.", "body": "one:\n\n\ttwo"}])
 
     def test_a_strict_answer_is_unchanged(self):
-        strict = r'{"action": "post", "title": "a b", "text": "one\n\ttwo "q" \\n", "n": [1, null]}'
+        strict = r'{"action": "post", "title": "a b", "text": "one\n\ttwo \"q\" \\n", "n": [1, null]}'
         self.assertEqual(self.items(strict), [json.loads(strict)])
 
     def test_escaped_controls_in_a_strict_answer_are_refused(self):
