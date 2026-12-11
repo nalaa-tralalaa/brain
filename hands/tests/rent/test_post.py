@@ -237,6 +237,22 @@ class CliTest(Scratch):
 
 
 class StoreTest(Scratch):
+    def test_a_job_that_is_not_a_plain_number_is_refused_not_truncated(self) -> None:
+        # accept, review (approve pays) and message take `job` from a JSON
+        # body, so True or 1.9 must not act on job 1, nor "1_0" on job 10:
+        # a value that is not a plain job number is refused, not truncated.
+        conn = store.db()
+        try:
+            store.insert(conn, "posted", "Hold a sign", {}, 100, 100)
+            for bad in (True, 1.9, 1.0, "1_0", "+1", " 1", "١", "9" * 5000, None, [1]):
+                with self.subTest(bad=repr(bad)[:20]):
+                    with self.assertRaises(hand.Refused):
+                        store.need(conn, bad)
+            self.assertEqual(store.need(conn, 1)["id"], 1)
+            self.assertEqual(store.need(conn, "1")["id"], 1)
+        finally:
+            conn.close()
+
     def test_an_id_too_big_for_the_ledger_is_refused_not_a_crash(self) -> None:
         # SQLite INTEGER is signed 64-bit; an id past it names no job, so
         # need refuses it instead of dying on the binding (or, past the
