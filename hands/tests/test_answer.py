@@ -87,5 +87,18 @@ class AnswerControlCharacters(unittest.TestCase):
                     self.assertIn("control character", self.refused(f'{{"action": "hand", "{field}": "a{bad}b", "body": "c"}}'))
 
 
+        def test_drop_control_items_keeps_the_clean_items(self):
+        text = ('[{\"action\": \"reply\", \"to\": \"1\", \"body\": \"bad\\u000b\"},'
+                ' {\"action\": \"reply\", \"to\": \"2\", \"body\": \"thanks\"}]')
+        done = subprocess.run(
+            [sys.executable, str(ANSWER), \"--drop-control-items\"],
+            input=text, capture_output=True, text=True)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(json.loads(done.stdout),
+                         [{\"action\": \"reply\", \"to\": \"2\", \"body\": \"thanks\"}])
+        # Without the flag (bin/act) the same answer is refused whole.
+        self.assertIn(\"control character\", self.refused(text))
+
+
 if __name__ == "__main__":
     unittest.main()
