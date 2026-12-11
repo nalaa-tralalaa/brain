@@ -186,7 +186,7 @@ check "mail: the record names its source" test "$(jq -r .source <<<"$out")" = ma
 # the clean reply still goes, the bad one is marked skipped.
 reset
 jq -cn '{results: [{turn_id: "m2", source: "mail:inbox", key: "t-2", status: "completed",
-  text: "[{\\"action\\": \\"reply\\", \\"to\\": \\"<a@x>\\", \\"text\\": \\"bad\\u000bbody\\"}, {\\"action\\": \\"reply\\", \\"to\\": \\"<b@x>\\", \\"text\\": \\"thanks\\"}]", event_ids: ["<a@x>", "<b@x>"]}]}' >"$FAKE_RESULTS"
+  text: "[{\"action\": \"reply\", \"to\": \"<a@x>\", \"text\": \"bad\\u000bbody\"}, {\"action\": \"reply\", \"to\": \"<b@x>\", \"text\": \"thanks\"}]", event_ids: ["<a@x>", "<b@x>"]}]}' >"$FAKE_RESULTS"
 out="$("$consume" --source mail:inbox 2>"$scratch/stderr")"
 check "mail: an escaped control drops only its own reply" grep -qF 'mail reply stdin={"message_id":"<b@x>","body":"thanks"}' "$FAKE_HANDS"
 check "mail: the dropped reply is marked skipped" grep -qF 'mail mark <a@x> --status skipped ' "$FAKE_HANDS"
