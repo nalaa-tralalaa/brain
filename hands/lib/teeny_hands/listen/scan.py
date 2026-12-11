@@ -103,8 +103,8 @@ def brief(item: Mapping[str, Any]) -> Json:
     if item.get("url") and item["url"] != link:
         out["url"] = item["url"]
     for key in ("score", "comments"):
-        if item.get(key):
-            out[key] = item[key]
+        if count := ledger._int(item.get(key)):  # a count that is not a count is no count, in a scan too
+            out[key] = count
     for key in ("topic", "kind", "by"):
         if item.get(key) and (key != "by" or item.get("about_me")):
             out[key] = item[key]
