@@ -217,6 +217,19 @@ def _visible_lines(page):
     return lines
 
 
+def _normalized_heading(line):
+    """Return a level-2 ATX heading in canonical '## Text' form.
+
+    CommonMark allows any run of spaces or tabs after the opening hashes
+    and an optional closing run of hashes, so '## Price ##' and '##  Price'
+    are the same heading as '## Price'. A glued hash ('## Price#') is part
+    of the heading text, not a closing sequence. Lines that are not
+    level-2 headings are returned stripped, unchanged.
+    """
+    match = re.match(r"##[ \t]+(.+?)(?:[ \t]+#+)?[ \t]*$", line.strip())
+    return "## " + match.group(1).strip() if match else line.strip()
+
+
 def check_offer(page_path, readme_path):
     """Return (ok, missing): the list of required sections/links not found."""
     missing = []
@@ -226,7 +239,7 @@ def check_offer(page_path, readme_path):
         return False, [f"cannot read offer page {page_path}: {e}"]
     lines = _visible_lines(page)
     headings = {
-        line.strip()
+        _normalized_heading(line)
         for line in lines
         if _indent(line)[0] <= 3
     }
