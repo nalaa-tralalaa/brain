@@ -180,6 +180,17 @@ class ScanTest(Scratch):
             scan.scan(topics=["  "])
 
 
+    def test_a_count_that_is_not_a_count_does_not_sort_first_or_sink_the_scan(self):
+        # The HN sort read score/comments raw: infinite points sorted
+        # first, and a string num_comments raised TypeError after the
+        # ledger had already committed the scan.
+        weird = hit(81, "weird", points=float("inf"))
+        weird["num_comments"] = "many"
+        self.algolia({"AI agents": [weird, hit(80, "real", points=5)]})
+        heard = scan.scan()["heard"]["hn"]
+        self.assertEqual([i["title"] for i in heard], ["real", "weird"])
+
+
 class DigestTest(Scratch):
     def test_the_digest_reads_the_ledger_loudest_first_and_asks_no_source(self):
         self.sources()
