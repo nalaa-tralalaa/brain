@@ -46,9 +46,12 @@ def db():
 
 def _int(value: Any) -> int:
     try:
-        return int(value or 0)
-    except (TypeError, ValueError):
+        number = int(value or 0)
+    except (TypeError, ValueError, OverflowError):
         return 0
+    # A count past SQLite's INTEGER range (a source answering 1e30, say)
+    # would otherwise fail the whole record; cap it, the loudest reading.
+    return max(-(2**63), min(number, 2**63 - 1))
 
 
 def record(items: Iterable[Mapping[str, Any]]) -> dict[tuple[str, str], float]:
