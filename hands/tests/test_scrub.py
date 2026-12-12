@@ -28,6 +28,47 @@ class ScrubTest(unittest.TestCase):
             self.assertEqual(scrub("mail " + text + " please"),
                              "mail [address] please", text)
 
+    def test_a_www_link_after_prose_punctuation_is_taken_out(self):
+        # A dot in the www. lookbehind hid a link behind an ellipsis:
+        # prose punctuation must not hide it, and trailing prose
+        # punctuation stays. An email holding a www. is still taken
+        # out whole as an address, local part included.
+        self.assertEqual(scrub("see ...www.example.com/a?b=1 ok"),
+                         "see ...[url] ok")
+        self.assertEqual(scrub("see (www.example.com) ok"),
+                         "see ([url]) ok")
+        self.assertEqual(scrub("see:www.example.com/a ok"),
+                         "see:[url] ok")
+        self.assertEqual(scrub("see www.example.com/@chef ok"),
+                         "see [url] ok")
+        for text in ("bob@www.example.com", "bobwww.example@host.net",
+                     "bob.www.example@host.net", "www.bob@example.com"):
+            self.assertEqual(scrub("mail " + text + " please"),
+                             "mail [address] please", text)
+
+    def test_a_dotted_domain_starting_with_an_ipv4_prefix_goes_whole(self):
+        # The IPv4 prefix matched first and left "..example.com"
+        # behind: the dotted domain is tried before the prefix, so
+        # the whole domain is the address.
+        for text in ("bob@10.0.0.5..example.com",
+                     "bob@10.0.0.5.example.com", "bob@10.0.0.5"):
+            self.assertEqual(scrub("mail " + text + " please"),
+                             "mail [address] please", text)
+
+    def test_a_clock_time_after_an_at_sign_stays(self):
+        # A clock time is not an IPv6 domain: meet@12:34:56 must not
+        # be read as an address.
+        for text in ("meet@12:34:56", "meet@12:34", "meet@1:02:03"):
+            self.assertEqual(scrub(text), text, text)
+
+    def test_a_compressed_ipv6_email_is_taken_out(self):
+        # A compressed IPv6 domain holds "::": bob@2001::1 left its
+        # local part standing and bob@:: went unnoticed.
+        for text in ("bob@2001::1", "bob@::", "bob@2001::",
+                     "bob@2001:db8::192.0.2.1"):
+            self.assertEqual(scrub("mail " + text + " please"),
+                             "mail [address] please", text)
+
     def test_package_tags_times_and_digests_stay(self):
         # The single-label exclusion is case-insensitive and covers
         # the other channel tags, prerelease versions, clock times
