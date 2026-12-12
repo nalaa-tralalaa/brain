@@ -20,6 +20,23 @@ class ScrubTest(unittest.TestCase):
         self.assertEqual(scrub("install react@v18 or pkg@next now"),
                          "install react@v18 or pkg@next now")
 
+    def test_an_ip_domain_email_with_more_after_the_address_goes_whole(self):
+        # A hostname starting with four numeric labels and an
+        # IPv4-mapped domain were cut short, leaving ".nip.io" and
+        # ".0.2.1" behind: the whole domain is the address.
+        for text in ("bob@10.0.0.5.nip.io", "bob@::ffff:192.0.2.1"):
+            self.assertEqual(scrub("mail " + text + " please"),
+                             "mail [address] please", text)
+
+    def test_package_tags_times_and_digests_stay(self):
+        # The single-label exclusion is case-insensitive and covers
+        # the other channel tags, prerelease versions, clock times
+        # and digests, so none of these is read as an address.
+        for text in ("install pkg@alpha now", "install pkg@dev now",
+                     "install pkg@Latest now", "install react@18-beta now",
+                     "meet@5pm", "run nginx@sha256:abcd now"):
+            self.assertEqual(scrub(text), text, text)
+
     def test_an_ipv6_address_is_taken_out(self):
         self.assertEqual(scrub("my server is 2001:db8:85a3::8a2e:370:7334 ok"),
                          "my server is [host] ok")
