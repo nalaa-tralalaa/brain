@@ -219,6 +219,14 @@ class CalendarTest(Scratch):
         self.assertTrue(out["recorded"])
         self.assertEqual(calendar.due()["rounds"], [])
 
+    def test_a_lower_round_is_not_due_after_a_higher_one_went_out(self):
+        # 250 announced while 100 never was: 100 must not come due
+        # after it, or the announcement reads as going backwards.
+        self.stats([("2026-09-07", "x", "followers", 96), ("2026-09-14", "x", "followers", 260)])
+        out = calendar.announce({"text": "250 of you on x now. thank you", "round": "x.followers:250"})
+        self.assertTrue(out["recorded"])
+        self.assertEqual(calendar.due()["rounds"], [])
+
     def test_a_body_names_exactly_one_thing(self):
         for body in ({"text": "x"}, {"text": "x", "first": "a", "round": "b"}, {"first": "a"}, "text"):
             with self.assertRaises(hand.HandError):
