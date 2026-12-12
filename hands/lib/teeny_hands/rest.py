@@ -116,17 +116,17 @@ def _secrets(key: str | None, headers: Mapping[str, str] | None) -> tuple[str, .
 _HEADER_ECHO = re.compile(
     r"(?i)\b(?P<auth_name>authorization)(?P<auth_key_quote>[\"']?)(?P<auth_sep>\s*:\s*)"
     r"(?:(?P<auth_quote>[\"'])(?P<auth_quoted>(?:\\.|(?!(?P=auth_quote))[^\\\n])*)(?P=auth_quote)"
-    r"|(?P<auth_open_quote>[\"'])(?P<auth_unterminated>(?:\\.|(?!(?P=auth_open_quote))[^\\\n])*)(?=\n|\Z)"
+    r"|(?P<auth_open_quote>[\"'])(?P<auth_unterminated>(?:\\.|(?!(?P=auth_open_quote))[^\\\n])*(?:\\)?)(?=\n|\Z)"
     r"|(?P<auth_scheme>[A-Za-z][A-Za-z0-9+._-]*\s+)?"
     r"(?P<auth_token>[A-Za-z0-9._-]+=(?:\"[^\"]*\"|[^\s;,\"'<>]+)|[^\s;,\"'<>]+)"
     r"(?P<auth_params>(?:\s*,\s*[A-Za-z0-9._-]+=(?:\"[^\"]*\"|[^\s;,\"'<>]+))*)?)"
     r"|\b(?P<name>set-cookie|x-api-key|api-key|x-auth-token)(?P<key_quote>[\"']?)(?P<sep>\s*:\s*)"
     r"(?:(?P<quote>[\"'])(?P<quoted>(?:\\.|(?!(?P=quote))[^\\\n])*)(?P=quote)"
-    r"|(?P<open_quote>[\"'])(?P<unterminated>(?:\\.|(?!(?P=open_quote))[^\\\n])*)(?=\n|\Z)"
+    r"|(?P<open_quote>[\"'])(?P<unterminated>(?:\\.|(?!(?P=open_quote))[^\\\n])*(?:\\)?)(?=\n|\Z)"
     r"|(?P<token>[^\s;,\"'<>]+))"
     r"|\b(?P<cookie_name>cookie)(?P<cookie_key_quote>[\"']?)(?P<cookie_sep>\s*:\s*)"
     r"(?:(?P<cookie_quote>[\"'])(?P<cookie_quoted>(?:\\.|(?!(?P=cookie_quote))[^\\\n])*)(?P=cookie_quote)"
-    r"|(?P<cookie_open_quote>[\"'])(?P<cookie_unterminated>(?:\\.|(?!(?P=cookie_open_quote))[^\\\n])*)(?=\n|\Z)"
+    r"|(?P<cookie_open_quote>[\"'])(?P<cookie_unterminated>(?:\\.|(?!(?P=cookie_open_quote))[^\\\n])*(?:\\)?)(?=\n|\Z)"
     r"|(?P<cookie_pairs>[^\s;,\"'<>]+(?:\s*;\s*[^\s;,\"'<>]+)*))")
 
 
@@ -173,7 +173,7 @@ def _header_echo_repl(match: re.Match[str]) -> str:
         span = groups["token"]
         shaped = False
     core = span.rstrip(".!?)] }")
-    if not core or core.startswith("[the"):
+    if not core or core in ("[the", "[the key]", _SECRET_MARK):
         return match.group(0)
     plain = core.replace("-", "")
     if not shaped and plain.isalpha() and len(plain) < 8:
