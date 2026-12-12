@@ -94,12 +94,36 @@ def parse_time(text):
         return None
 
 
+def _stored_time(value):
+    """A stored row's time, clamped when UTC conversion overflows.
+
+    A ready/next_try past the end of the calendar is effectively never
+    due and an expires before its start is long expired; reading either
+    as None would invert that (no gate / never expires), so clamp to
+    datetime.max/min instead. Garbage still reads as None, and
+    _stored_time_ok refuses it at load. Command-line times keep using
+    parse_time, which refuses an overflowing time outright.
+    """
+    parsed = parse_time(value)
+    if parsed is not None or not isinstance(value, str):
+        return parsed
+    try:
+        local = _from_iso(value)
+    except (ValueError, TypeError):
+        return None
+    # parse_time only failed on the UTC conversion: a local time at the
+    # top of the range overflowed past datetime.max, one at the bottom
+    # underflowed before datetime.min.
+    bound = datetime.datetime.max if local.year > 1 else datetime.datetime.min
+    return bound.replace(tzinfo=datetime.timezone.utc)
+
+
 def _stored_time_ok(value):
     """Whether a stored time field keeps its row usable. A real ISO time
     whose UTC conversion overflows the datetime range (for example an
-    expiry of 9999-12-31T23:59:59-14:00) reads back as None, which the
-    commands already treat as no expiry and no retry gate, so the row
-    stays usable instead of blocking every command. Garbage text is
+    expiry of 9999-12-31T23:59:59-14:00) is clamped by _stored_time
+    to the bound in its direction, so the row stays usable instead of
+    blocking every command or inverting its meaning. Garbage text is
     still rejected."""
     if not isinstance(value, str):
         return False
@@ -242,7 +266,7 @@ def close_expired(entries, at):
     """Expire active entries whose expiry has passed; True if any changed."""
     changed = False
     for e in entries:
-        expires = parse_time(e.get("expires"))
+        expires = _stored_time(e.get("expires"))
         if e.get("status") in ACTIVE_STATUSES and expires is not None and expires <= at:
             e["status"] = "expired"
             e["next_try"] = None
@@ -293,13 +317,13 @@ def new_entry(ref, priority, expires, at, kind="thought", ready=None):
 def is_due(entry, at):
     if entry.get("status") not in ACTIVE_STATUSES:
         return False
-    expires = parse_time(entry.get("expires"))
+    expires = _stored_time(entry.get("expires"))
     if expires is not None and expires <= at:
         return False
-    ready = parse_time(entry.get("ready") or entry.get("added"))
+    ready = _stored_time(entry.get("ready") or entry.get("added"))
     if ready is not None and ready > at:
         return False
-    next_try = parse_time(entry.get("next_try"))
+    next_try = _stored_time(entry.get("next_try"))
     if next_try is not None and next_try > at:
         return False
     return True
@@ -308,7 +332,7 @@ def is_due(entry, at):
 def next_score(entry, at):
     """Releases, then entries stale within 24h, then oldest; legacy priority
     remains the final tie-breaker so old queue files and commands still work."""
-    expires = parse_time(entry.get("expires"))
+    expires = _stored_time(entry.get("expires"))
     stale = expires is not None and expires <= at + STALE_WINDOW
     return (
         0 if entry.get("kind", "thought") == "release" else 1,
@@ -370,11 +394,11 @@ def cmd_next(flags, pos, at):
     for e in entries:
         if e.get("status") not in ACTIVE_STATUSES:
             continue
-        expires = parse_time(e.get("expires"))
+        expires = _stored_time(e.get("expires"))
         if expires is not None and expires <= when:
             continue
-        ready = parse_time(e.get("ready") or e.get("added"))
-        retry = parse_time(e.get("next_try"))
+        ready = _stored_time(e.get("ready") or e.get("added"))
+        retry = _stored_time(e.get("next_try"))
         available = max(t for t in (ready, retry) if t is not None) if ready or retry else None
         if available is not None and available > when:
             if expires is None or available < expires:
@@ -513,7 +537,7 @@ def cmd_stats(flags, pos, at):
             if result == "carried" and event.get("reason") == "no-slot":
                 counts["no_slot_refused"] += 1
             if result == "posted" and days is not None and when is not None:
-                ready = parse_time(e.get("ready") or e.get("added"))
+                ready = _stored_time(e.get("ready") or e.get("added"))
                 if ready is not None:
                     wait = max(0, int((when - ready).total_seconds()))
                     counts["longest_ready_to_posted_seconds"] = max(
