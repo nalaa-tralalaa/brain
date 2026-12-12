@@ -171,6 +171,77 @@ class CheckOfferTest(unittest.TestCase):
                 ok, missing = check_offer.check_offer(page, readme)
                 self.assertTrue(ok, (variant, missing))
 
+    def test_an_unmatched_inline_comment_opener_is_literal_text(self):
+        # Only a complete <!-- ... --> comment is removed. An unmatched
+        # opener keeps its suffix as text, so "## Price <!-- x" is a
+        # heading titled "Price <!-- x", not the Price section, and it
+        # hides nothing after it.
+        self.assertIn("## Price <!-- x",
+                      check_offer._visible_lines("## Price <!-- x\n"))
+        self.assertEqual(
+            check_offer._normalized_heading("## Price <!-- x"),
+            "## Price <!-- x")
+        with tempfile.TemporaryDirectory() as tmp:
+            page, readme = self._copy_page(tmp, "## Price")
+            page.write_text(page.read_text(encoding="utf-8").replace(
+                "REMOVED", "## Price <!-- x"), encoding="utf-8")
+            ok, missing = check_offer.check_offer(page, readme)
+            self.assertFalse(ok, missing)
+            self.assertTrue(any("Price" in m for m in missing), missing)
+        for variant in ("## Price <!-- x -->", "Notes <!-- x\n\n## Price"):
+            with tempfile.TemporaryDirectory() as tmp:
+                page, readme = self._copy_page(tmp, "## Price")
+                page.write_text(page.read_text(encoding="utf-8").replace("REMOVED", variant),
+                                encoding="utf-8")
+                ok, missing = check_offer.check_offer(page, readme)
+                self.assertTrue(ok, (variant, missing))
+
+    def test_a_list_contained_comment_ends_with_its_container(self):
+        # A comment opened inside a list item hides the item's indented
+        # content, but it ends when the item does: an outdented heading
+        # after it is a real section, not comment text.
+        for variant in (
+            "- <!--\n## Price",
+            "- <!--\n  note\n\n## Price",
+            "- a\n  <!--\n## Price",
+        ):
+            with tempfile.TemporaryDirectory() as tmp:
+                page, readme = self._copy_page(tmp, "## Price")
+                page.write_text(page.read_text(encoding="utf-8").replace("REMOVED", variant),
+                                encoding="utf-8")
+                ok, missing = check_offer.check_offer(page, readme)
+                self.assertTrue(ok, (variant, missing))
+        with tempfile.TemporaryDirectory() as tmp:
+            page, readme = self._copy_page(tmp, "## Price")
+            page.write_text(page.read_text(encoding="utf-8").replace(
+                "REMOVED", "- <!--\n  ## Price\n  -->"), encoding="utf-8")
+            ok, missing = check_offer.check_offer(page, readme)
+            self.assertFalse(ok, missing)
+            self.assertTrue(any("Price" in m for m in missing), missing)
+
+    def test_closing_hashes_are_read_from_the_original_line(self):
+        # Whether trailing hashes close a heading is decided before
+        # inline comments are removed: "## Price # <!-- c -->" is
+        # titled "Price #", while a hash run after the comment closes.
+        self.assertEqual(
+            check_offer._canonical_heading("## Price #", "## Price # <!-- c -->"),
+            "## Price #")
+        self.assertEqual(
+            check_offer._canonical_heading("## Price ##", "## Price <!-- c --> ##"),
+            "## Price")
+        for variant, counts in (
+            ("## Price # <!-- c -->", False),
+            ("## Price ## <!-- c -->", False),
+            ("## Price <!-- c --> ##", True),
+            ("## Price <!-- c --> #", True),
+        ):
+            with tempfile.TemporaryDirectory() as tmp:
+                page, readme = self._copy_page(tmp, "## Price")
+                page.write_text(page.read_text(encoding="utf-8").replace("REMOVED", variant),
+                                encoding="utf-8")
+                ok, missing = check_offer.check_offer(page, readme)
+                self.assertEqual(ok, counts, (variant, missing))
+
     def test_a_section_inside_a_code_block_is_not_the_required_section(self):
         # "## Price" inside a fenced code block is an example, not the
         # required level-2 Price section.
