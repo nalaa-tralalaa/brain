@@ -478,6 +478,20 @@ class AnnecsTest(unittest.TestCase):
         self.assertNotIn("attention/x", archive["empty"])
         self.assertIn("money/wallet", archive["empty"])
 
+    def test_a_duplicate_of_an_uncounted_solved_goal_does_not_count(self):
+        # Goal 2 is a near-duplicate of goal 1 but was not novel, so it is
+        # solved without being counted. Goal 3 is a near-duplicate of
+        # goal 2 (jaccard 0.60) but not of goal 1 (0.33): the definition
+        # counts a novel solved goal only when it is not a near-duplicate
+        # of a goal solved before it, counted or not, so goal 3 stays out.
+        goals = [
+            g(1, "f", "solved", T0 - 2 * DAY, instruction="land pull request openhuman"),
+            g(2, "f", "solved", T0 - DAY, novel=False, instruction="land pull request moltbook"),
+            g(3, "f", "solved", T0, instruction="land pull moltbook weekly"),
+        ]
+        out = rank.annecs(goals, ledger.CHANNELS)
+        self.assertEqual((out["annecs"], out["counted"], out["solved"]), (1, [1], 3))
+
     def test_the_best_in_a_niche_is_the_highest_quality(self):
         goals = [g(1, "f", "solved", T0 - DAY, p_hat=0.8), g(2, "f", "solved", T0, p_hat=0.3, first=True)]
         best = rank.annecs(goals, ledger.CHANNELS)["archive"]["niches"][0]["best"]
