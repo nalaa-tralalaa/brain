@@ -204,9 +204,11 @@ def annecs(goals: list[Mapping[str, Any]], channels: tuple[str, ...]) -> Json:
     over (W component x channel), the best solved goal in each niche."""
     solved = sorted((g for g in goals if g["status"] == "solved"), key=lambda g: (g["resolved_at"], g["id"]))
     counted: list[Mapping[str, Any]] = []
+    earlier: list[Mapping[str, Any]] = []
     for g in solved:
-        if g.get("novel") and not any(near_duplicate(g, c) for c in counted):
+        if g.get("novel") and not any(near_duplicate(g, c) for c in earlier):
             counted.append(g)
+        earlier.append(g)
     niches: dict[tuple[str, str], Json] = {}
     for g in solved:
         cell = niches.setdefault((g["component"], g["channel"]), {"component": g["component"], "channel": g["channel"],
