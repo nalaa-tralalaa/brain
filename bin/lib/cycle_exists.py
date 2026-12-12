@@ -387,24 +387,71 @@ def final(checked: Json, revised: Json, rechecked: Json, plan: Any = None) -> li
     """One check per item of REVISED: its recheck when it was checked again,
     else the first check of the same item, or of the item it was rewritten
     from (carried). An item called rewritten that is word for word the first
-    plan's keeps its first check as it was: a `yes` stays `yes`."""
-    first = {c.get("title"): c for c in checked.get("items") or []}
-    again = {c.get("title"): c for c in rechecked.get("items") or []}
+    plan's keeps its first check as it was: a `yes` stays `yes`. Two items
+    with one title keep their own checks, as in `check_of`: a check is
+    matched to its item (by place, by the words it kept, by the order it was
+    checked again), never handed to every item that shares the title."""
     old = [o for o in (plan or {}).get("items") or [] if isinstance(o, dict)]
     was = _rewritten(revised)
+    rechecked_items = [c for c in (rechecked or {}).get("items") or [] if isinstance(c, dict)]
+    # The rechecks answer `to_recheck`'s items in their order (`check_plan`
+    # keeps it), and those items are REVISED's own: match by the item, so a
+    # kept item is never handed its same-titled neighbour's recheck.
+    recheck_for: dict[int, Json] = {}
+    if old:
+        for pos, item in enumerate(to_recheck(plan, revised, checked)):
+            if pos < len(rechecked_items):
+                recheck_for[id(item)] = rechecked_items[pos]
+    # Each first-plan item's own check, by its place and title (`check_of`).
+    first_for_old = [check_of(checked, n, o) for n, o in enumerate(old, 1)]
+    used_old: set[int] = set()
+
+    def take_old(match: Callable[[Json], bool]) -> int | None:
+        for k, o in enumerate(old):
+            if k not in used_old and match(o):
+                used_old.add(k)
+                return k
+        return None
+
+    # With no first plan handed in, checks are consumed by title in the
+    # order they were made, so same-titled items still keep their own.
+    spare: dict[str, list[Json]] = {}
+    for c in rechecked_items if not old else []:
+        spare.setdefault(str(c.get("title")), []).append(c)
+    first_spare: dict[str, list[Json]] = {}
+    for c in checked.get("items") or []:
+        if isinstance(c, dict):
+            first_spare.setdefault(str(c.get("title")), []).append(c)
+
+    def take_spare(queue: dict[str, list[Json]], title: str) -> Json | None:
+        rows = queue.get(title) or []
+        return rows.pop(0) if rows else None
+
     out = []
     for n, i in enumerate(revised["items"], 1):
         title = i["title"]
-        if title in again:
-            c = again[title]
-        elif title in first and any(_same(i, o) for o in old):
-            c = first[title]
-        elif was.get(title) in first:
-            # Rewritten, its title kept or not: it builds on what the first check found.
-            c = carried(first[was[title]], title)
-        elif title in first:
-            c = first[title]
-        else:
+        c: Json | None = recheck_for.get(id(i)) or take_spare(spare, title)
+        if c is None and old:
+            k = take_old(lambda o: _same(i, o))
+            if k is not None:
+                c = first_for_old[k]
+            if c is None and was.get(title) is not None:
+                k = take_old(lambda o: o.get("title") == was[title])
+                if k is not None and first_for_old[k]:
+                    # Rewritten, its title kept or not: it builds on what the first check found.
+                    c = carried(first_for_old[k], title)
+            if c is None:
+                k = take_old(lambda o: o.get("title") == title)
+                if k is not None:
+                    c = first_for_old[k]
+        if c is None and not old:
+            origin = was.get(title)
+            origin_check = take_spare(first_spare, origin) if origin is not None else None
+            if origin_check is not None:
+                c = carried(origin_check, title)
+            else:
+                c = take_spare(first_spare, title)
+        if c is None:
             c = {"title": title, "exists": "unknown", "why": "not checked"}
         out.append({**c, "index": n})
     return out
