@@ -658,6 +658,17 @@ class DeskTest(Scratch):
         [told] = stimuli.take(max_items=10, max_chars=10_000)["stimuli"]
         self.assertEqual((told["surface"], told["kind"]), ("operator", "report_rejected"))
         self.assertIn("unknown task", told["text"])
+    
+    def test_a_report_nested_too_deeply_is_turned_away_not_a_crash_that_loops(self):
+        self.add()
+        queue.desk()
+        self.desk("task-done.json").write_text("[" * 50_000 + "]" * 50_000)
+        out = queue.desk()
+        self.assertIn("nested too deeply", out["rejected"])
+        self.assertTrue(self.desk("task-done.rejected.json").exists())
+        self.assertFalse(self.desk("task-done.json").exists())
+        # The next pass settles nothing and does not crash on the same file.
+        self.assertIsNone(queue.desk()["rejected"])
 
     def test_a_news_task_reaches_the_mind_as_one_world_news_stimulus_framed_as_data(self):
         from teeny_hands import stimuli
