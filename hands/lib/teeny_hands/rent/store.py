@@ -102,7 +102,13 @@ def need(conn: sqlite3.Connection, job_id: Any) -> dict[str, Any]:
         raise hand.Refused("job is a rent job's number (hands/rent list)")
     if isinstance(job_id, str) and len(job_id.lstrip("0")) > 19:
         raise hand.Refused("job is a rent job's number (hands/rent list)")
-    number = int(job_id)
+    try:
+        # A padded string passes the significant-digit guard above, but
+        # int() counts every digit toward its 4300-digit cap and raises
+        # ValueError instead of converting.
+        number = int(job_id)
+    except ValueError:
+        raise hand.Refused("job is a rent job's number (hands/rent list)") from None
     if number > 2**63 - 1:
         # Past SQLite's INTEGER range it names no job; binding it would
         # crash instead of refusing. The id is not echoed back: past
