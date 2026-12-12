@@ -349,6 +349,18 @@ class InDoubtTest(ChainCase):
                 self.assertIn("did not give a recent blockhash", str(caught.exception))
                 self.assertEqual(self.attempts(), [])
 
+    def test_a_stored_last_valid_that_is_not_a_height_never_expires(self):
+        # A row written before the _blockhash guard can hold a bool, zero or
+        # negative last_valid: int(True) == 1 expired it at once, marking a
+        # sent attempt dead while its blockhash could still land. Only a
+        # real height expires an attempt; anything else stays in doubt.
+        self.rpc.height = 251
+        for bad in (True, False, 0, -5, "250", None):
+            with self.subTest(last_valid=bad):
+                self.assertFalse(self.impl._expired({"last_valid": bad}))
+        self.assertFalse(self.impl._expired({"last_valid": 251}))
+        self.assertTrue(self.impl._expired({"last_valid": 250}))
+
     def test_a_sent_transaction_that_fails_on_chain_is_failed_and_one_never_confirmed_stays_sent(self):
         self.rpc.status = {"err": {"InstructionError": [0, "Custom"]}, "confirmationStatus": "confirmed"}
         with self.assertRaises(hand.HandError) as caught:
