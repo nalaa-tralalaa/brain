@@ -86,7 +86,7 @@ def run(name: str, settle: Callable[[Any], Mapping[str, Any]], claim: Callable[[
         # A report nested too deeply for json to read is turned away
             # like any other unreadable one; left to raise, it would crash
         # every desk pass on the same file and the desk would loop.
-            except (ValueError, RecursionError, hand.Refused, hand.HandError) as exc:
+        except (ValueError, RecursionError, hand.Refused, hand.HandError) as exc:
             rejected = ("the report is nested too deeply to read" if isinstance(exc, RecursionError)
                         else exc.reason if isinstance(exc, hand.Refused) else str(exc))
             os.replace(report_path, rejected_path)
