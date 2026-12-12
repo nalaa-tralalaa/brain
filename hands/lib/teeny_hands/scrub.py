@@ -15,15 +15,17 @@ _HOST = re.compile(r"\b\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?\b")
 #: domain (bob@localhost), an IP-literal domain (bob@[127.0.0.1],
 #: bob@[::1]) and a bare IP domain (bob@10.0.0.5, bob@::1) all go
 #: whole, local part included. A package tag is not an address:
-#: react@18, react@v18 and pkg@next/beta/rc/canary/latest stay, as
-#: does a bracketed non-address like note@[1].
+#: react@18, react@v18, a prerelease like react@18-beta and
+#: pkg@next/beta/rc/canary/alpha/dev/latest stay in any case, as do
+#: a clock time (meet@5pm), a digest (nginx@sha256:abcd) and a
+#: bracketed non-address like note@[1].
 EMAIL = re.compile(
     r"\b[\w.%+-]+@(?:\[[\w:%-]*[.:][\w:.%-]*\]"
-    r"|(?:\d{1,3}\.){3}\d{1,3}"
-    r"|::[0-9A-Fa-f]+(?::[0-9A-Fa-f]+)*"
+    r"|(?:\d{1,3}\.){3}\d{1,3}(?!\.[\w-])"
+    r"|::[0-9A-Fa-f]+(?::[0-9A-Fa-f]+)*(?:(?:\.\d{1,3}){3})?"
     r"|(?:[0-9A-Fa-f]{1,4}:){2,}[0-9A-Fa-f:.]*"
     r"|[\w.-]+\.[^\W\d_]{2,}[\w-]*"
-    r"|(?!(?:\d+|v\d+|latest|next|beta|rc|canary)(?![\w-]))[\w-]+(?!\.\d)(?!\.[\w-]))"
+    r"|(?!(?i:\d{1,2}[ap]m|v?\d+(?:\.\d+)*(?:-[\w.-]+)?|sha\d+|latest|next|beta|rc|canary|alpha|dev)(?![\w-]))[\w-]+(?!\.\d)(?!\.[\w-]))"
     r"(?![\w-])")
 #: An IPv6 literal: full form is eight hex groups; the compressed form
 #: must hold "::" with hex on at least one side, so a clock time
