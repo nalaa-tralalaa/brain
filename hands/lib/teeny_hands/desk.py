@@ -83,8 +83,12 @@ def run(name: str, settle: Callable[[Any], Mapping[str, Any]], claim: Callable[[
             report_path.unlink()
             rejected_path.unlink(missing_ok=True)
             reason_path.unlink(missing_ok=True)
-        except (ValueError, hand.Refused, hand.HandError) as exc:
-            rejected = exc.reason if isinstance(exc, hand.Refused) else str(exc)
+        # A report nested too deeply for json to read is turned away
+            # like any other unreadable one; left to raise, it would crash
+        # every desk pass on the same file and the desk would loop.
+            except (ValueError, RecursionError, hand.Refused, hand.HandError) as exc:
+            rejected = ("the report is nested too deeply to read" if isinstance(exc, RecursionError)
+                        else exc.reason if isinstance(exc, hand.Refused) else str(exc))
             os.replace(report_path, rejected_path)
             _write(reason_path, {"reason": rejected})
     if rejected is None and not rejected_path.exists():
@@ -155,7 +159,7 @@ def _nothing_to_report(name: str, offer_path: Path, report_path: Path) -> bool:
     try:
         offer = json.loads(offer_path.read_text())
         report = json.loads(report_path.read_text())
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return False
     if not isinstance(offer, dict) or not isinstance(report, dict):
         return False
