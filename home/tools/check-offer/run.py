@@ -183,6 +183,14 @@ def _visible_lines(page):
         ):
             # Block-level comment: the whole line is an HTML block, so
             # a same-line suffix after "-->" is not parsed either.
+            # Register any list containers on the line first, so a
+            # heading indented to the item's content column on a
+            # following line ("- <!-- note -->" then "    ## Price")
+            # is read inside the list, not as top-level code.
+            if list_cols:
+                del list_stack[keep_scan:]
+                for col in list_cols:
+                    list_stack.append([col, False])
             if "-->" not in content[4:]:
                 in_html_comment = True
             in_paragraph = False
