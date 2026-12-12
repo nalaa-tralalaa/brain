@@ -35,7 +35,10 @@ class PlainTextTest(Scratch):
             "mail [address] or [address] please")
 
     def test_an_email_with_a_single_label_or_ip_literal_domain_is_taken_out(self):
-        for text in ("bob@localhost", "bob@[127.0.0.1]", "bob@[::1]", "bob@[2001:db8::192.0.2.1]", "alice@secret.example-archive", "bobwww.example@host.net"):
+        # bob@www.example.com: the www pass runs first, so without @
+        # in its lookbehind the domain went as a link and "bob@"
+        # leaked; EMAIL must take the address whole.
+        for text in ("bob@localhost", "bob@[127.0.0.1]", "bob@[::1]", "bob@[2001:db8::192.0.2.1]", "alice@secret.example-archive", "bobwww.example@host.net", "bob@www.example.com", "bob@WWW.example.com"):
             self.assertEqual(
                 reads.plain("mail " + text + " please"), "mail [address] please", text
             )
