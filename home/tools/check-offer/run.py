@@ -198,13 +198,69 @@ def _visible_lines(page):
         elif "<!--" in line and not indented_code:
             # Inline "<!--" in text or a code span never opens block
             # comment state; strip it (and any same-line close) only.
-            while "<!--" in line:
-                start = line.find("<!--")
-                end = line.find("-->", start + 4)
-                if end == -1:
-                    line = line[:start]
-                    break
-                line = line[:start] + line[end + 3 :]
+            # Block identity comes from the original line, though:
+            # removal must not forge a heading, fence, break, or list
+            # marker the line did not have ("##<!-- --> Price" is not
+            # an ATX heading, since no space follows the hashes). A
+            # valid heading that merely contains a comment keeps its
+            # identity and loses only the comment. A forged identity
+            # keeps an empty comment in place of the removed one, so
+            # the line stays the paragraph it was and the comment's
+            # own text still cannot count as page text.
+            def _strip_comments(text, placeholder=""):
+                out = []
+                pos = 0
+                while True:
+                    start = text.find("<!--", pos)
+                    if start == -1:
+                        out.append(text[pos:])
+                        return "".join(out)
+                    end = text.find("-->", start + 4)
+                    if end == -1:
+                        out.append(text[pos:start])
+                        return "".join(out)
+                    out.append(text[pos:start])
+                    out.append(placeholder)
+                    pos = end + 3
+
+            def _block_kind(text, para):
+                if _opening_fence(text) is not None:
+                    return "fence"
+                if _ATX_HEADING.match(text):
+                    return "heading"
+                if _THEMATIC_BREAK.match(text):
+                    return "break"
+                if para and _SETEXT_UNDERLINE.match(text):
+                    return "setext"
+                if _list_marker_can_start(text, para, popped_scan) is not None:
+                    return "list"
+                return "paragraph"
+
+            def _rest_after_markers(text, start_col):
+                col = start_col
+                found = _list_marker_can_start(text, in_paragraph, popped_scan)
+                while found is not None:
+                    marker, sep, rest = found
+                    if _expanded_width(col + len(marker), sep) > 4:
+                        return rest
+                    col += len(marker) + _expanded_width(col + len(marker), sep)
+                    text = rest
+                    found = _list_marker_can_start(text, False, False)
+                return text
+
+            stripped = _strip_comments(line)
+            s_lead, s_idx = _indent(stripped)
+            forged = (
+                _block_kind(stripped[s_idx:], in_paragraph)
+                != _block_kind(line[first_idx:], in_paragraph)
+                and _block_kind(stripped[s_idx:], in_paragraph) != "paragraph"
+            ) or (
+                _block_kind(_rest_after_markers(stripped[s_idx:], s_lead), False)
+                != _block_kind(_rest_after_markers(line[first_idx:], lead), False)
+                and _block_kind(_rest_after_markers(stripped[s_idx:], s_lead), False)
+                != "paragraph"
+            )
+            line = _strip_comments(line, "<!---->") if forged else stripped
             blank = not line.strip()
             lead, first_idx = _indent(line)
         if blank:
