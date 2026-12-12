@@ -70,10 +70,6 @@ class LangfuseLfTest(unittest.TestCase):
         self.assertTrue(lines[1].startswith("model-a\t2\t"))
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 def fit(rows):
     """cmd_prices' normal equations for (uncached, cached, output, cost) rows."""
     a = [[sum(r[i] * r[j] for r in rows) for j in range(3)] for i in range(3)]
@@ -96,3 +92,7 @@ class PricesTest(unittest.TestCase):
 
     def test_no_tokens_at_all_is_zero_prices(self):
         self.assertEqual(lf.solve([[0.0] * 3 for _ in range(3)], [0.0, 0.0, 0.0]), [0.0, 0.0, 0.0])
+
+
+if __name__ == "__main__":
+    unittest.main()
