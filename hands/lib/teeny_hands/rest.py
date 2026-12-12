@@ -62,7 +62,10 @@ _OPENER = urllib.request.build_opener(_NoRedirect)
 def _parse(body: bytes) -> Any:
     try:
         return json.loads(body)
-    except (ValueError, UnicodeDecodeError):
+    except (ValueError, UnicodeDecodeError, RecursionError):
+        # A body nested past json's own recursion limit is unreadable, the
+        # same as a malformed one: None, never a RecursionError escaping
+        # request() with the body unscrubbed.
         return None
 
 
@@ -94,11 +97,14 @@ def _secrets(key: str | None, headers: Mapping[str, str] | None) -> tuple[str, .
 #: the first semicolon, comma, quote or whitespace, so a message or a
 #: one-line JSON body keeps whatever follows the credential. A quoted
 #: value goes whole to its closing quote (a `;` or `,` inside the quotes
-#: is part of the value, and the fields after the closing quote stay).
+#: is part of the value, and the fields after the closing quote stay). An
+#: escaped quote inside a quoted value (serialized JSON in a message) is
+#: part of the value too, not its end: the quoted branch is escape-aware
+#: and stops only at the unescaped closing quote.
 _HEADER_ECHO = re.compile(
     r"(?i)\b(authorization|cookie|set-cookie|x-api-key|api-key|x-auth-token)"
     r"([\"']?)(\s*:\s*)"
-    r"(?:([\"'])(.*?)\4|((?:bearer|basic)\s+)?([^\s;,\"'<>]+))")
+    r"(?:([\"'])((?:\\.|(?!\4)[^\\])*)\4|((?:bearer|basic)\s+)?([^\s;,\"'<>]+))")
 
 
 def _header_echo_repl(match: re.Match[str]) -> str:
@@ -134,19 +140,28 @@ _QUERY_SECRET = re.compile(
     r"password|passwd|signature|sig|session)=)[^&\s\"'<>#]+")
 
 
+#: Stand-in for a known secret while the shape rules run. It carries no
+#: space, so a header token that begins or ends with a secret stays one
+#: token for _HEADER_ECHO; the final "[the key]" would split at its space
+#: and strand the token's suffix. It becomes "[the key]" on the way out.
+_SECRET_MARK = "\x00the-key\x00"
+
+
 def _scrub(parsed: Any, secrets: tuple[str, ...], depth: int = 0) -> Any:
     """PARSED with every secret cut out of every string in it, so neither the
     error message nor the stored body can echo a credential back. Known
-    secret values go literally; a credential header echoed in any scheme
-    or casing, and a credential in a URL query string, go by shape. A body nested past
+    secret values go literally, first, so no shape rule can rewrite part
+    of a known token (a query rule matching inside it) and strand the
+    rest; a credential header echoed in any scheme or casing, and a
+    credential in a URL query string, go by shape. A body nested past
     _SCRUB_DEPTH levels is cut to "[nested]" rather than recursing until
     RecursionError escapes request()."""
     if isinstance(parsed, str):
+        for secret in secrets:
+            parsed = parsed.replace(secret, _SECRET_MARK)
         parsed = _HEADER_ECHO.sub(_header_echo_repl, parsed)
         parsed = _QUERY_SECRET.sub(r"\1[the key]", parsed)
-        for secret in secrets:
-            parsed = parsed.replace(secret, "[the key]")
-        return parsed
+        return parsed.replace(_SECRET_MARK, "[the key]")
     if depth >= _SCRUB_DEPTH:
         return "[nested]"
     if isinstance(parsed, Mapping):
