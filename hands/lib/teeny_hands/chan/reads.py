@@ -49,11 +49,18 @@ PREMISE_MIN = 24
 POOL = 40
 _REPLY_LINK = re.compile(r">>>?/?[a-z0-9]*/?\d+")
 #: A link, scheme or not: a www. link is an address too and must not
-#: leave the hand. The lookbehind keeps an email local part that ends
-#: in www (bobwww.example@host.net) and a www. domain inside an email
-#: (bob@www.example.com) for EMAIL to take out whole: taken as a link
-#: first, the name in front of the @ would leak.
-_URL = re.compile(r"https?://\S+|(?<![\w.%+@-])www\.\S+", re.IGNORECASE)
+#: leave the hand. Prose punctuation in front of it ("...www.",
+#: "(www.", "see:www.") must not hide it, and a dotted label in
+#: front of the www. goes with the host, while an email holding a
+#: www. (bob@www.example.com, bobwww.example@host.net,
+#: bob.www.example@host.net, www.bob@example.com) is kept for EMAIL
+#: to take out whole: the lookahead refuses a www. whose host part
+#: runs into an @, so taken as a link first the name in front of
+#: the @ cannot leak. Trailing prose punctuation stays.
+_URL = re.compile(
+    r"https?://\S*[^\s.,;:!?)\]}'\"]"
+    r"|(?<![\w%+@-])(?:[\w-]+\.)*www\.(?![\w.%+-]*@)\S*[^\s.,;:!?)\]}'\"]",
+    re.IGNORECASE)
 #: An IPv6 literal: scrub takes out a dotted-quad host, but a coloned
 #: address sailed through verbatim. Full form is eight hex groups; the
 #: compressed form must hold "::" with hex on at least one side, so a clock
