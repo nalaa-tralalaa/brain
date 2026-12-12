@@ -241,9 +241,9 @@ class StoreTest(Scratch):
         # accept, review (approve pays) and message take `job` from a JSON
         # body, so True or 1.9 must not act on job 1, nor "1_0" on job 10:
         # a value that is not a plain job number is refused, not truncated.
-                previous_limit = sys.get_int_max_str_digits()
-                sys.set_int_max_str_digits(4300)
-                conn = store.db()
+        previous_limit = sys.get_int_max_str_digits()
+        sys.set_int_max_str_digits(4300)
+        conn = store.db()
         try:
             store.insert(conn, "posted", "Hold a sign", {}, 100, 100)
             for bad in (True, 1.9, 1.0, "1_0", "+1", " 1", "١", "9" * 5000, "0" * 5000 + "1", "9" * 4301, None, [1]):
