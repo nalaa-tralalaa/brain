@@ -104,6 +104,7 @@ def _visible_lines(page):
     fence_len = 0
     fence_base = 0
     in_paragraph = False
+    in_html_comment = False
     for line in page.splitlines():
         blank = not line.strip()
         lead, first_idx = _indent(line)
@@ -121,6 +122,30 @@ def _visible_lines(page):
                         fence_len = 0
                         fence_base = 0
                 continue
+        if in_html_comment:
+            end = line.find("-->")
+            if end == -1:
+                continue
+            line = line[end + 3 :]
+            in_html_comment = False
+            blank = not line.strip()
+            lead, first_idx = _indent(line)
+        if "<!--" in line and not (
+            not in_paragraph
+            and lead >= (list_stack[-1][0] if list_stack else 0) + 4
+        ):
+            # HTML comments are not rendered, like fenced code: a heading
+            # inside one is not a section of the page.
+            while "<!--" in line:
+                start = line.find("<!--")
+                end = line.find("-->", start + 4)
+                if end == -1:
+                    line = line[:start]
+                    in_html_comment = True
+                    break
+                line = line[:start] + line[end + 3 :]
+            blank = not line.strip()
+            lead, first_idx = _indent(line)
         if blank:
             in_paragraph = False
             # CommonMark §5.2: an empty list item ends at a following blank line.
@@ -226,7 +251,7 @@ def _normalized_heading(line):
     of the heading text, not a closing sequence. Lines that are not
     level-2 headings are returned stripped, unchanged.
     """
-    text = line.strip()
+    text = line.strip(" \t")
     if len(text) < 4 or not text.startswith("##") or text[2] not in " \t":
         return text
     heading = text[2:].lstrip(" \t")
@@ -236,7 +261,7 @@ def _normalized_heading(line):
             start -= 1
         if start and heading[start - 1] in " \t":
             heading = heading[:start].rstrip(" \t")
-    return "## " + heading.strip()
+    return "## " + heading.strip(" \t")
 
 
 def check_offer(page_path, readme_path):
