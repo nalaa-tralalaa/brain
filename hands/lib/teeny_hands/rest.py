@@ -90,9 +90,42 @@ def _secrets(key: str | None, headers: Mapping[str, str] | None) -> tuple[str, .
 #: A credential header echoed back in a body, whatever scheme, casing or
 #: value the service puts after the colon (`authorization: Basic <base64>`
 #: is not the bearer token that was sent, so no literal secret matches it):
-#: the whole header-shaped line goes, not just a known value in it.
+#: only the value token goes, not the rest of the line. The token ends at
+#: the first semicolon, comma, quote or whitespace, so a message or a
+#: one-line JSON body keeps whatever follows the credential. A quoted
+#: value goes whole to its closing quote (a `;` or `,` inside the quotes
+#: is part of the value, and the fields after the closing quote stay).
 _HEADER_ECHO = re.compile(
-    r"(?i)\b(authorization|cookie|set-cookie|x-api-key|api-key|x-auth-token)[\"']?\s*:[^\r\n]*")
+    r"(?i)\b(authorization|cookie|set-cookie|x-api-key|api-key|x-auth-token)"
+    r"([\"']?)(\s*:\s*)"
+    r"(?:([\"'])(.*?)\4|((?:bearer|basic)\s+)?([^\s;,\"'<>]+))")
+
+
+def _header_echo_repl(match: re.Match[str]) -> str:
+    """One _HEADER_ECHO match with only its credential value cut out.
+
+    A scheme word (`Bearer`, `Basic`) goes with the token it introduces.
+    An unquoted short plain word is left alone: `Missing cookie: sign in
+    again` is a message, not a header echo, and a word under the same
+    8-character floor `_secrets` uses for credential pieces is not a
+    credential value (a literal secret that short is still cut by the
+    secrets pass in `_scrub`). Trailing sentence punctuation stays.
+    """
+    name, key_quote, sep = match.group(1, 2, 3)
+    if match.group(4) is not None:
+        if not match.group(5):
+            return match.group(0)
+        return f"{name}{key_quote}{sep}{match.group(4)}[the key]{match.group(4)}"
+    token = match.group(7)
+    core = token.rstrip(".!?)]}\"")
+    if not core or core.startswith("[the"):
+        return match.group(0)
+    plain = core.replace("-", "")
+    if match.group(6) is None and plain.isalpha() and len(plain) < 8:
+        return match.group(0)
+    return f"{name}{key_quote}{sep}[the key]{token[len(core):]}"
+
+
 #: A credential named in a URL query string (or fragment) in a body: the
 #: service may echo a URL this call never sent, so no literal secret
 #: matches the value either.
@@ -109,7 +142,7 @@ def _scrub(parsed: Any, secrets: tuple[str, ...], depth: int = 0) -> Any:
     _SCRUB_DEPTH levels is cut to "[nested]" rather than recursing until
     RecursionError escapes request()."""
     if isinstance(parsed, str):
-        parsed = _HEADER_ECHO.sub(r"\1: [the key]", parsed)
+        parsed = _HEADER_ECHO.sub(_header_echo_repl, parsed)
         parsed = _QUERY_SECRET.sub(r"\1[the key]", parsed)
         for secret in secrets:
             parsed = parsed.replace(secret, "[the key]")
