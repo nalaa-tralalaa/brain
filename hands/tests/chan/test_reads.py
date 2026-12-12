@@ -54,7 +54,7 @@ class PlainTextTest(Scratch):
             "see [url] now")
 
     def test_an_email_with_a_bare_ip_domain_is_taken_out(self):
-        for text in ("bob@10.0.0.5", "bob@::1", "bob@2001:db8::1"):
+        for text in ("bob@10.0.0.5", "bob@::1", "bob@2001:db8::1", "bob@10.0.5.nip.io", "bob@::ffff:192.0.2.1"):
             self.assertEqual(
                 reads.plain("mail " + text + " please"),
                 "mail [address] please", text)
