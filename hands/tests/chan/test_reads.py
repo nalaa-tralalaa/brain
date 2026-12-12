@@ -321,4 +321,37 @@ class QuotedEmailOrderTest(Scratch):
             reads.plain('write "https://jane doe"@example.com now'),
             "write [address] now")
         # A run of escaped quotes with no address is left standing.
-        self.assertEqual(reads.plain(r'\"' * 20), r'\"' * 20)
+        self.assertEqual(reads.plain(r'\"\' * 20), r'\"\' * 20)
+
+    def test_a_quoted_email_after_escaped_backslashes_is_taken_out(self):
+        # Two literal backslashes escape each other, so the quote after
+        # them opens the local part and the address must go (the
+        # backslashes themselves stay). An odd run escapes the quote,
+        # so the text is not a quoted address and stands.
+        self.assertEqual(
+            reads.plain(r'write \\"jane doe"@example.com now'),
+            r'write \\[address] now')
+        self.assertEqual(
+            reads.plain(r'write \\\\"jane doe"@example.com now'),
+            r'write \\\\[address] now')
+        self.assertEqual(
+            reads.plain(r'write \"jane doe"@example.com now'),
+            r'write \"jane doe"@example.com now')
+        self.assertEqual(
+            reads.plain(r'write \\\"jane doe"@example.com now'),
+            r'write \\\"jane doe"@example.com now')
+
+    def test_a_long_dotted_url_does_not_slow_the_email_scan(self):
+        # The email scan used to backtrack over every dotted label of a
+        # long URL looking for an @ (seconds on this input). A line
+        # with no @ skips the scan, and the bounded local-part runs
+        # keep it near-linear when an @ is present but far away.
+        import time
+
+        start = time.monotonic()
+        self.assertEqual(reads.plain("https://" + "a." * 16000), "[url]")
+        self.assertEqual(
+            reads.plain("see https://" + "a." * 4000 +
+                        " mail jane@example.com ok"),
+            "see [url] mail [address] ok")
+        self.assertLess(time.monotonic() - start, 2.0)
