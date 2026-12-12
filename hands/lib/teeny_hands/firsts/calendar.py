@@ -149,7 +149,9 @@ def _stat_rows(conn: sqlite3.Connection) -> dict[str, list[tuple[str, float]]]:
 def rounds_due(conn: sqlite3.Connection, announced: Mapping[str, Any]) -> list[Json]:
     """Round numbers crossed in the last ROUND_WINDOW_DAYS, per metric:
     each one not already announced, lowest first, so two crossed in the
-    same week are announced in turn and neither is skipped."""
+    same week are announced in turn. A mark at or below the highest
+    already announced for its metric is not due again: announcing 100
+    after 250 would read as going backwards."""
     today = datetime.fromtimestamp(hand.now(), timezone.utc).date().isoformat()
     due = []
     for name, series in _stat_rows(conn).items():
@@ -168,7 +170,20 @@ def rounds_due(conn: sqlite3.Connection, announced: Mapping[str, Any]) -> list[J
             continue
         was = earlier[-1]
         crossed = [n for n in ROUNDS if was < n <= value]
+        # The highest mark already announced for this metric: a lower
+        # crossed mark left unannounced (250 went out, 100 never did)
+        # must not be announced after it.
+        highest = 0
+        prefix = f"round:{name}:"
+        for key in announced:
+            if key.startswith(prefix):
+                try:
+                    highest = max(highest, int(key[len(prefix):]))
+                except ValueError:
+                    continue
         for mark in (int(n) for n in crossed):
+            if mark <= highest:
+                continue
             key = f"round:{name}:{mark}"
             if key in announced:
                 continue
