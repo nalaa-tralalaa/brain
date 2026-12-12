@@ -90,9 +90,21 @@ def _get(api: RestApi | None, path: str) -> Any:
 
 def raw_item(item_id: int, api: RestApi | None = None, fresh: bool = False) -> Any:
     """One item as HN sends it (None when there is none), through the cache
-    unless `fresh`."""
+    unless `fresh`. An answer that does not name the item asked for (a
+    different id, no id, a bool id) is no answer: read as the item asked
+    for, it would be listed, walked and filed as someone else's words,
+    and a missing id crashes the inbox sweep on `item["id"]`. An id that
+    is not usable at all is likewise no item, never a fetch of
+    `/item/True.json`."""
+    try:
+        item_id = client.item_id(item_id)
+    except hand.HandError:
+        return None
     fetch = lambda: _get(api, f"/item/{item_id}.json")  # noqa: E731
-    return fetch() if fresh else CACHE.cached("item", (item_id,), fetch)
+    got = fetch() if fresh else CACHE.cached("item", (item_id,), fetch)
+    if isinstance(got, Mapping) and (type(got.get("id")) is not int or got.get("id") != item_id):
+        return None  # True == 1, so a bool id needs the type check, not ==
+    return got
 
 
 def alive(item: Any) -> bool:
