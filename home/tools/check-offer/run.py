@@ -122,26 +122,56 @@ def _visible_lines(page):
                         fence_len = 0
                         fence_base = 0
                 continue
+        # An HTML comment block hides every line until its closing
+        # "-->", including anything after the closing marker on that
+        # line: the suffix is part of the HTML block, not a heading.
         if in_html_comment:
-            end = line.find("-->")
-            if end == -1:
-                continue
-            line = line[end + 3 :]
-            in_html_comment = False
-            blank = not line.strip()
-            lead, first_idx = _indent(line)
-        if "<!--" in line and not (
-            not in_paragraph
-            and lead >= (list_stack[-1][0] if list_stack else 0) + 4
+            if "-->" in line:
+                in_html_comment = False
+                in_paragraph = False
+            continue
+        # A fence opening is recognised before any comment scan, so a
+        # "<!--" in its info string cannot open comment state and a
+        # heading-like info string is never a heading. The same goes
+        # for a fence or comment after a list marker.
+        base_col = list_stack[-1][0] if list_stack else 0
+        if lead < base_col:
+            base_col = 0
+        content = line[first_idx:]
+        while True:
+            marker = _LIST_MARKER.match(content)
+            if marker is None:
+                break
+            rest = content[marker.end() :]
+            if _opening_fence(rest) is not None or rest.startswith("<!--"):
+                content = rest
+                break
+            if _LIST_MARKER.match(rest) is None:
+                break
+            content = rest
+        indented_code = not in_paragraph and lead >= base_col + 4
+        if not blank and not indented_code and _opening_fence(content) is not None:
+            pass  # fence handling below; never scan the info string
+        elif (
+            not blank
+            and not indented_code
+            and lead <= base_col + 3
+            and content.startswith("<!--")
         ):
-            # HTML comments are not rendered, like fenced code: a heading
-            # inside one is not a section of the page.
+            # Block-level comment: the whole line is an HTML block, so
+            # a same-line suffix after "-->" is not parsed either.
+            if "-->" not in content[4:]:
+                in_html_comment = True
+            in_paragraph = False
+            continue
+        elif "<!--" in line and not indented_code:
+            # Inline "<!--" in text or a code span never opens block
+            # comment state; strip it (and any same-line close) only.
             while "<!--" in line:
                 start = line.find("<!--")
                 end = line.find("-->", start + 4)
                 if end == -1:
                     line = line[:start]
-                    in_html_comment = True
                     break
                 line = line[:start] + line[end + 3 :]
             blank = not line.strip()
