@@ -232,7 +232,7 @@ def _read_yaml(text):
     parse error with a line number, not a silent wrong answer.
     """
     doc, current = {}, None
-    list_key = None
+    list_key, list_indent = None, None
     for lineno, raw in enumerate(text.splitlines(), start=1):
         line = _strip_comment(raw)
         if not line.strip():
@@ -244,6 +244,16 @@ def _read_yaml(text):
                 raise ConfigError([f"line {lineno}: list item before any key"])
             if indent == 0:
                 raise ConfigError([f"line {lineno}: list item at top level"])
+            if list_indent is None:
+                list_indent = indent
+            elif indent != list_indent:
+                # A block sequence's items share one indent: an item at a
+                # second indent folds into the previous item (or fails to
+                # parse) in real YAML, never another entry to flatten
+                # into this list.
+                raise ConfigError(
+                    [f"line {lineno}: list items under '{list_key}' must "
+                     f"share one indent (the first is at {list_indent})"])
             current.append(_value(body[2:]))
             continue
         key, rest = _split_key(body, lineno)
@@ -253,10 +263,10 @@ def _read_yaml(text):
             if rest:
                 doc[key] = (_text(rest) if key in _TEXT_KEYS
                             else _value(rest))
-                current, list_key = None, None
+                current, list_key, list_indent = None, None, None
             else:
                 doc[key] = []
-                current, list_key = doc[key], key
+                current, list_key, list_indent = doc[key], key, None
         elif list_key is not None and current is not None:
             raise ConfigError(
                 [f"line {lineno}: unexpected nested key under '{list_key}'"])
