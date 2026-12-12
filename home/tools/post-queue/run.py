@@ -86,13 +86,16 @@ def parse_ascii_int(text, *, allow_negative=False):
         return None
 
 
-def _from_iso(text):
+def _from_iso(text, *, stored=False):
     # fmt_time once wrote years under 1000 unpadded ("500-01-01..."),
-    # which fromisoformat rejects; pad a short year back so rows the
-    # tool itself wrote stay readable.
-    head, sep, rest = text.partition("-")
-    if sep and head.isdigit() and len(head) < 4:
-        text = head.zfill(4) + sep + rest
+    # which fromisoformat rejects. Stored rows get the short year
+    # padded back so rows the tool itself wrote stay readable;
+    # command-line input stays strict, so a mistyped "26-12-31..."
+    # is refused instead of being read as year 26.
+    if stored:
+        head, sep, rest = text.partition("-")
+        if sep and head.isdigit() and len(head) < 4:
+            text = head.zfill(4) + sep + rest
     dt = datetime.datetime.fromisoformat(text.replace("Z", "+00:00"))
     if dt.tzinfo is None:
         dt = dt.replace(tzinfo=datetime.timezone.utc)
@@ -100,7 +103,11 @@ def _from_iso(text):
 
 
 def parse_time(text):
-    """Parse an ISO 8601 time into an aware UTC datetime, or None."""
+    """Parse an ISO 8601 time into an aware UTC datetime, or None.
+
+    Strict: this is the command-line parser, so a short year is
+    refused rather than padded. Stored rows read through
+    _stored_time, which keeps the legacy padding."""
     if not isinstance(text, str):
         return None
     try:
@@ -116,21 +123,26 @@ def _stored_time(value):
     due and an expires before its start is long expired; reading either
     as None would invert that (no gate / never expires), so clamp to
     datetime.max/min instead. Garbage still reads as None, and
-    _stored_time_ok refuses it at load. Command-line times keep using
-    parse_time, which refuses an overflowing time outright.
+    _stored_time_ok refuses it at load. This is also the one reader
+    that pads a legacy short year ("500-01-01...") back, so rows the
+    tool wrote before fmt_time padded its years stay readable;
+    command-line times keep using parse_time, which refuses both an
+    overflowing time and a short year outright.
     """
-    parsed = parse_time(value)
-    if parsed is not None or not isinstance(value, str):
-        return parsed
+    if not isinstance(value, str):
+        return None
     try:
-        local = _from_iso(value)
+        local = _from_iso(value, stored=True)
     except (ValueError, TypeError):
         return None
-    # parse_time only failed on the UTC conversion: a local time at the
-    # top of the range overflowed past datetime.max, one at the bottom
-    # underflowed before datetime.min.
-    bound = datetime.datetime.max if local.year > 1 else datetime.datetime.min
-    return bound.replace(tzinfo=datetime.timezone.utc)
+    try:
+        return local.astimezone(datetime.timezone.utc)
+    except OverflowError:
+        # A local time at the top of the range overflowed past
+        # datetime.max, one at the bottom underflowed before
+        # datetime.min.
+        bound = datetime.datetime.max if local.year > 1 else datetime.datetime.min
+        return bound.replace(tzinfo=datetime.timezone.utc)
 
 
 def _stored_time_ok(value):
@@ -138,12 +150,13 @@ def _stored_time_ok(value):
     whose UTC conversion overflows the datetime range (for example an
     expiry of 9999-12-31T23:59:59-14:00) is clamped by _stored_time
     to the bound in its direction, so the row stays usable instead of
-    blocking every command or inverting its meaning. Garbage text is
-    still rejected."""
+    blocking every command or inverting its meaning. A legacy short
+    year the tool itself once wrote is padded the same way. Garbage
+    text is still rejected."""
     if not isinstance(value, str):
         return False
     try:
-        _from_iso(value).astimezone(datetime.timezone.utc)
+        _from_iso(value, stored=True).astimezone(datetime.timezone.utc)
     except OverflowError:
         return True
     except ValueError:
@@ -156,7 +169,8 @@ def fmt_time(dt):
         return None
     dt = dt.astimezone(datetime.timezone.utc)
     # strftime %Y does not zero-pad years under 1000 on this platform,
-    # and parse_time could not read those back.
+    # so new writes pad the year themselves and strict parse_time can
+    # read them back; only _stored_time still pads the old form.
     return (f"{dt.year:04d}-{dt.month:02d}-{dt.day:02d}"
             f"T{dt.hour:02d}:{dt.minute:02d}:{dt.second:02d}Z")
 
@@ -360,7 +374,7 @@ def next_score(entry, at):
         0 if entry.get("kind", "thought") == "release" else 1,
         0 if stale else 1,
         fmt_time(expires) if stale else "",
-        (ready_dt.isoformat(timespec="microseconds") if (ready_dt := parse_time(entry.get("ready") or entry.get("added"))) else ""),
+        (ready_dt.isoformat(timespec="microseconds") if (ready_dt := _stored_time(entry.get("ready") or entry.get("added"))) else ""),
         -int(entry.get("priority", 0)),
         entry.get("id", ""),
     )
@@ -523,7 +537,7 @@ def cmd_stats(flags, pos, at):
     path = flags.get("queue") or os.environ.get("POST_QUEUE_FILE") or default_queue_path()
     entries = load_queue(path)
     if since is not None and days is None:
-        entries = [e for e in entries if (parse_time(e.get("added")) or since) >= since]
+        entries = [e for e in entries if (_stored_time(e.get("added")) or since) >= since]
     counts = {
         "total": len(entries),
         "queued": 0,
@@ -551,7 +565,7 @@ def cmd_stats(flags, pos, at):
             was_carried = carried_before
             if event.get("result") == "carried" and event.get("reason") == "no-slot":
                 carried_before = True
-            when = parse_time(event.get("at"))
+            when = _stored_time(event.get("at"))
             if since is not None and (when is None or when < since or (
                     days is not None and when > at)):
                 continue
