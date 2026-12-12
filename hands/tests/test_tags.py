@@ -26,6 +26,20 @@ class SplitTest(unittest.TestCase):
             with self.assertRaises(hand.HandError):
                 tags.split({"experiment": bad})
 
+    def test_zero_padding_and_the_ledger_maximum(self):
+        # Padding is not size: thirty zeros before a 7 are still id 7,
+        # in ASCII or in any other decimal digits int() accepts. Zero
+        # itself is not a positive id, however it is padded or written.
+        for text in ("0" * 30 + "7", "０" * 30 + "７", "0０7"):
+            _, tagged = tags.split({"experiment": text})
+            self.assertEqual(tagged["experiment"], 7, text)
+        for bad in ("0", "000", "０", "０００"):
+            with self.assertRaises(hand.HandError):
+                tags.split({"experiment": bad})
+        for biggest in (9223372036854775807, "9223372036854775807"):
+            _, tagged = tags.split({"experiment": biggest})
+            self.assertEqual(tagged["experiment"], 9223372036854775807)
+
 
 if __name__ == "__main__":
     unittest.main()
