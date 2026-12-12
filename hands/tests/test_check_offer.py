@@ -74,6 +74,24 @@ class CheckOfferTest(unittest.TestCase):
                 self.assertFalse(ok, renamed)
                 self.assertTrue(any("Price" in m for m in missing), missing)
 
+    def test_a_heading_inside_an_html_comment_is_not_the_required_section(self):
+        # A commented-out heading is not rendered, so it cannot be the
+        # section a reader is sent to. A non-breaking space is not heading
+        # whitespace either, so it does not separate a closing hash run.
+        for commented in (
+            "<!--\n## Price\n-->",
+            "<!-- ## Price -->",
+            "<!--\n## Price ##\n-->",
+            "## Price\u00a0##",
+        ):
+            with tempfile.TemporaryDirectory() as tmp:
+                page, readme = self._copy_page(tmp, "## Price")
+                page.write_text(page.read_text(encoding="utf-8").replace("REMOVED", commented),
+                                encoding="utf-8")
+                ok, missing = check_offer.check_offer(page, readme)
+                self.assertFalse(ok, commented)
+                self.assertTrue(any("Price" in m for m in missing), missing)
+
     def test_a_section_inside_a_code_block_is_not_the_required_section(self):
         # "## Price" inside a fenced code block is an example, not the
         # required level-2 Price section.
