@@ -229,6 +229,38 @@ class SignInTest(Scratch):
             '{\"cookie\": \"[the key]\n\"detail\": \"retry\"}',
         )
 
+    def test_scrub_redacts_unterminated_value_ending_in_backslash(self):
+        # A lone trailing backslash before the newline or end of string
+        # is part of the cut-off value, not an escape with nothing after
+        # it: the unterminated branch must still take the value whole.
+        from teeny_hands import rest
+
+        for echoed, expected in (
+            ('x-api-key: "abc123secret\\', 'x-api-key: "[the key]'),
+            ('x-api-key: "abc123secret\\\n"detail": "retry"',
+             'x-api-key: "[the key]\n"detail": "retry"'),
+            ("x-api-key: 'abc123secret\\", "x-api-key: '[the key]"),
+            ('authorization: "Token abc123secret\\',
+             'authorization: "[the key]'),
+            ('cookie: "session=abc123secret\\', 'cookie: "[the key]'),
+        ):
+            self.assertEqual(rest._scrub(echoed, ()), expected)
+
+    def test_scrub_redacts_unsent_credential_starting_with_bracket_the(self):
+        # Only the exact "[the key]" marker (or its in-flight stand-in)
+        # is already redacted; a credential that merely starts with the
+        # letters "[the", like "[theft]...", is still a credential.
+        from teeny_hands import rest
+
+        self.assertEqual(
+            rest._scrub("x-api-key: [theft]serverSECRET"),
+            "x-api-key: [the key]",
+        )
+        self.assertEqual(
+            rest._scrub("x-api-key: [the key]"),
+            "x-api-key: [the key]",
+        )
+
     def test_scrub_known_token_leaks_no_suffix(self):
         # A known token goes whole before any shape rule can rewrite part
         # of it: a query rule matching inside the token would break the
