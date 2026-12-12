@@ -79,6 +79,9 @@ class CheckOfferTest(unittest.TestCase):
         # section a reader is sent to. A non-breaking space is not heading
         # whitespace either, so it does not separate a closing hash run.
         for commented in (
+                "<!-- note --> ## Price",
+                "<!--\nnote\n--> ## Price",
+                "```html <!-- --> ## Price\n```",
             "<!--\n## Price\n-->",
             "<!-- ## Price -->",
             "<!--\n## Price ##\n-->",
@@ -91,6 +94,23 @@ class CheckOfferTest(unittest.TestCase):
                 ok, missing = check_offer.check_offer(page, readme)
                 self.assertFalse(ok, commented)
                 self.assertTrue(any("Price" in m for m in missing), missing)
+
+    def test_a_fence_info_string_or_inline_comment_does_not_hide_the_section(self):
+        # A fence opening is recognised before its info string is
+        # scanned for comments, and an inline <!-- never opens a
+        # comment block, so the section after either still counts.
+        for variant in (
+            "```html <!--\ncode\n```\n## Price",
+            "- ```html <!--\n  code\n  ```\n\n## Price",
+            "Notes <!--\n\n## Price",
+            "`<!--`\n\n## Price",
+        ):
+            with tempfile.TemporaryDirectory() as tmp:
+                page, readme = self._copy_page(tmp, "## Price")
+                page.write_text(page.read_text(encoding="utf-8").replace("REMOVED", variant),
+                                encoding="utf-8")
+                ok, missing = check_offer.check_offer(page, readme)
+                self.assertTrue(ok, (variant, missing))
 
     def test_a_section_inside_a_code_block_is_not_the_required_section(self):
         # "## Price" inside a fenced code block is an example, not the
