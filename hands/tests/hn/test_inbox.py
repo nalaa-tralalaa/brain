@@ -47,6 +47,17 @@ class SaidToTeenyTest(Inbox):
             comment(11, 10, "too late", by="dee"),
         )
 
+    def test_a_kids_that_is_not_a_list_does_not_stop_the_sweep(self):
+        self.configure(HN_CACHE_ENABLED="0")
+        for bad, added in ((21, 1), ("21", 0), ([21, None, "x"], 1)):
+            root = story(20, "Show HN: Teeny", by=ME, kids=[21])
+            root["kids"] = bad
+            self.items(root)
+            out = inbox.scan(days=7, max_items=10)
+            # 31 files on the first sweep; 21 only once kids is a list again
+            self.assertEqual(out["added"], added, bad)
+            self.batch()
+
     def test_direct_replies_to_teeny_reach_the_inbox_once(self):
         out = inbox.scan(days=7, max_items=10)
         self.assertEqual((out["own"], out["seen"], out["added"], out["held"]), (2, 3, 2, 1))
@@ -59,6 +70,34 @@ class SaidToTeenyTest(Inbox):
         self.assertEqual(got["21"]["payload"], {"story_id": 20, "parent_id": 20, "url": link(20 + 1), "to_teeny": True})
         # Too old to look at: its comments are never read.
         self.assertEqual(self.fetched(11), 0)
+
+    def test_a_direct_reply_with_no_usable_time_is_not_filed(self):
+        bad = comment(25, 20, "bad clock", by="cy")
+        bad["time"] = "soon"
+        huge = comment(26, 20, "huge clock", by="dee")
+        huge["time"] = 10**30
+        notime = comment(27, 20, "no clock", by="fay")
+        del notime["time"]
+        self.items(story(20, "Show HN: Teeny", by=ME, kids=[21, 22, 23, 25, 26, 27]),
+                   bad, huge, notime)
+        out = inbox.scan(days=7, max_items=10)
+        # Present-but-unusable times are skipped; no time at all files at now.
+        self.assertEqual(out["added"], 3)
+        self.assertEqual(sorted(self.batch()), ["21", "27", "31"])
+
+    def test_an_own_item_with_no_usable_time_does_not_stop_the_sweep(self):
+        self.user(ME, [10, 20, 30, 39, 40])
+        newest = story(40, "newest own", by=ME, kids=[41])
+        newest["time"] = "soon"
+        booltime = story(39, "bool own", by=ME, kids=[42])
+        booltime["time"] = True
+        self.items(newest, booltime,
+                   comment(41, 40, "never read", by="cy"),
+                   comment(42, 39, "never read either", by="dee"))
+        out = inbox.scan(days=7, max_items=10)
+        self.assertEqual(out["added"], 2)
+        self.assertEqual(sorted(self.batch()), ["21", "31"])
+        self.assertEqual((self.fetched(41), self.fetched(42)), (0, 0))
 
     def test_the_guard_holds_what_it_holds_and_says_where_from(self):
         inbox.scan()
@@ -78,6 +117,19 @@ class SaidToTeenyTest(Inbox):
         out = inbox.scan(days=7, max_items=1)
         self.assertEqual(out["own"], 1)
         self.assertEqual(sorted(self.batch()), ["31"])  # the newest, 30, only
+
+    def test_submitted_entries_that_are_not_ids_do_not_spend_the_sweep(self):
+        # A bool, an id past HN's range and a repeat of 30 are not items to
+        # look at: none is fetched, and 30 is read once, not twice.
+        self.user(ME, [10**10, 30, 30, True])
+        self.hn.route("GET", "/v0/item/10000000000.json", None)
+        self.hn.route("GET", "/v0/item/True.json", None)
+        out = inbox.scan(days=7, max_items=4)
+        self.assertEqual((out["own"], out["seen"], out["added"]), (1, 2, 1))  # 31 filed, 33 held
+        self.assertEqual(sorted(self.batch()), ["31"])
+        paths = [s.path for s in self.hn.requests("GET")]
+        self.assertNotIn("/v0/item/10000000000.json", paths)
+        self.assertNotIn("/v0/item/True.json", paths)
 
     def test_one_run_reads_a_bounded_number_of_items(self):
         self.user(ME, [20])
@@ -211,6 +263,23 @@ class WatchedThreadTest(Inbox):
         self.assertEqual(sorted(got), ["52", "53"])
         self.assertEqual(got["53"]["payload"], {"story_id": 50, "parent_id": 52, "url": link(53), "to_teeny": False,
                                                 "watched": 50})
+        self.assertEqual(watch.listing()["watches"][0]["last_seen"], int(T0 + 20 * MINUTE))
+
+    def test_a_comment_with_no_usable_time_neither_crashes_nor_blinds_the_watch(self):
+        bad = comment(54, 50, "bad clock", by="cy", at=T0 + 40 * MINUTE)
+        bad["time"] = "soon"
+        endless = comment(55, 50, "endless clock", by="dee", at=T0 + 50 * MINUTE)
+        endless["time"] = float("inf")
+        far = comment(56, 50, "far clock", by="eli", at=T0 + 55 * MINUTE)
+        far["time"] = 10**18
+        millis = comment(57, 50, "millisecond clock", by="fay", at=T0 + 58 * MINUTE)
+        millis["time"] = 1733600000000
+        self.items(story(50, "a thread worth following", kids=[51, 52, 54, 55, 56, 57]),
+                   bad, endless, far, millis)
+        self.at(T0 + 30 * MINUTE)
+        out = inbox.scan()
+        self.assertEqual(out["added"], 2)
+        self.assertEqual(sorted(self.batch()), ["52", "53"])
         self.assertEqual(watch.listing()["watches"][0]["last_seen"], int(T0 + 20 * MINUTE))
 
     def test_only_comments_newer_than_last_seen_are_filed(self):

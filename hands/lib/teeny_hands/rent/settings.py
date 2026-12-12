@@ -25,10 +25,18 @@ The money is in the RentAHuman wallet the operator tops up by card; Teeny's
 own wallet and its caps are not involved. RentAHuman's own wallet controls
 (`spendingCapPer24h`) are a second fence the operator sets to the same day
 cap.
+
+An amount is plain digits, optionally with a decimal point and digits
+after it (`20`, `20.50`): no sign, no leading or trailing dot, no
+underscores, no exponents, no Unicode digits. `.50`, `20.` and `+20`
+used to load through `Decimal` and no longer do — the narrowing is
+intended, so a value that looks odd fails here instead of silently
+setting a different cap. A count is plain ASCII digits only.
 """
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from typing import Mapping
@@ -77,6 +85,13 @@ def _raw(env: Mapping[str, str], key: str) -> str:
 def _amount(env: Mapping[str, str], key: str) -> int:
     default, ceiling, zero = AMOUNTS[key]
     raw = _raw(env, key) or default
+    # Plain dollars and cents only: Decimal reads underscores and exponents,
+    # so 20_0 or 1e2 would silently lift the cap the value was meant to set.
+    # The shape allows any number of decimals so the clearer "more than two
+    # decimals" error below stays reachable; `[0-9]` (not `\d`) because
+    # `\d` also matches Unicode digits, which Decimal would then read.
+    if not re.fullmatch(r"[0-9]+(\.[0-9]+)?", raw):
+        raise SettingsError(f"{key} must be a plain amount like 20 or 20.50")
     try:
         value = Decimal(raw)
     except InvalidOperation:
@@ -96,6 +111,11 @@ def _count(env: Mapping[str, str], key: str) -> int:
     raw = _raw(env, key)
     if not raw:
         return default
+    # Whole digits only: int reads underscores, so 6_0 would silently
+    # stretch the window the value was meant to set. `[0-9]` (not `\d`):
+    # `\d` also matches Unicode digits, which int would then read.
+    if not re.fullmatch(r"[0-9]+", raw):
+        raise SettingsError(f"{key} is a whole number")
     try:
         value = int(raw)
     except ValueError:

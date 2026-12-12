@@ -837,6 +837,58 @@ class OutwardTest(Posting):
             publish.post({"text": "buy $TINY", "quote_of": "555"})
         self.assertEqual(caught.exception.detail["rule"], "outward_ticker")
 
+    def test_a_git_commit_hash_is_not_a_mint_address(self):
+        # A hex run is a subset of base58, so a 40-hex commit hash matched
+        # the mint pattern and the quote was refused; a real mint still is.
+        result = publish.post({"text": "fixed in aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, shipping now",
+                               "quote_of": "555"})
+        self.assertEqual(result["kind"], "quote")
+
+    def test_a_short_git_commit_hash_is_not_a_mint_address_either(self):
+        # A 32-character hex run with no `0` in it: `0` is not base58, so
+        # a hash spelling with one would never match the mint pattern and
+        # this test would pass even without the exemption.
+        result = publish.post({"text": "see abcdef123456789abcdef123456789ab for the fix", "quote_of": "555"})
+        self.assertEqual(result["kind"], "quote")
+
+    def test_a_commit_hash_before_a_real_mint_does_not_hide_it(self):
+        # Nalaa on #1123: the exemption only looked at the first mint-pattern
+        # match, so a hash before a real mint let the mint through.
+        with self.assertRaises(hand.Refused) as caught:
+            publish.post({"text": "fixed in aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, "
+                                  "mint 7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU",
+                          "quote_of": "555"})
+        self.assertEqual(caught.exception.detail["rule"], "outward_ticker")
+        self.assertEqual(self.posted(), [])
+
+    def test_two_commit_hashes_and_no_mint_still_go_out(self):
+        # Both hashes are 40 hex characters with no `0`: each one matches
+        # the mint pattern on its own, and neither exempt run is refused.
+        result = publish.post({"text": "fixed in aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, "
+                                      "see also abcdef123456789abcdef123456789abcdef1234",
+                               "quote_of": "555"})
+        self.assertEqual(result["kind"], "quote")
+
+    def test_a_real_mint_before_a_commit_hash_is_still_refused(self):
+        # The mirror of the hash-before-mint case: every match is checked,
+        # so an exempt hash after a real mint does not let the mint out.
+        with self.assertRaises(hand.Refused) as caught:
+            publish.post({"text": "mint 7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU, "
+                                  "fixed in aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                          "quote_of": "555"})
+        self.assertEqual(caught.exception.detail["rule"], "outward_ticker")
+        self.assertEqual(self.posted(), [])
+
+    def test_a_bare_checksummed_evm_address_is_still_refused(self):
+        # Git prints SHAs in lowercase; a mixed-case run with no `0` in it
+        # is a bare checksummed EVM address, not a commit hash, so the
+        # lowercase-only exemption must not let it through.
+        with self.assertRaises(hand.Refused) as caught:
+            publish.post({"text": "send it to aBcDeF123456789aBcDeF123456789aBcDeF1234 please",
+                          "quote_of": "555"})
+        self.assertEqual(caught.exception.detail["rule"], "outward_ticker")
+        self.assertEqual(self.posted(), [])
+
     def test_a_plain_quote_goes_out_and_tiny_in_lowercase_is_a_word(self):
         result = publish.post({"text": "a tiny agent kept the same memory layer for a week, it held", "quote_of": "555"})
         self.assertEqual(result["kind"], "quote")
@@ -1055,3 +1107,28 @@ class PeerRotationTest(Posting):
         self.at(T0 + HOUR)
         publish.post({"text": "and this one did not", "quote_of": "558"})
         self.assertEqual(len(self.posted()), 2)
+
+
+class AnsweredAuthorDeepTest(Posting):
+    """A stored mention post nested too deeply is skipped, not a crash."""
+
+    def mention_with_post(self, post: str) -> sqlite3.Connection:
+        conn = hand.db()
+        conn.executescript(mentions.SCHEMA)
+        conn.execute("INSERT INTO x_mentions (id, author_id, author_username, text, post, status, seen_at, updated_at)"
+                     " VALUES (?, ?, ?, 'gm teeny', ?, 'answered', 0, 0)", ("m42", "42", "builder", post))
+        conn.commit()
+        return conn
+
+    def test_a_mention_post_nested_too_deeply_is_skipped_not_a_crash(self):
+        conn = self.mention_with_post("[" * 20000 + "]" * 20000)
+        self.assertFalse(posting_rules.answered_author(
+            conn, {"id": "999", "authorId": "42", "authorUsername": "builder"}))
+
+    def test_a_readable_mention_post_still_counts(self):
+        conn = self.mention_with_post('{"inReplyToId": "100"}')
+        posting_rules.ensure_schema(conn)
+        conn.execute("INSERT INTO x_posts (id, kind, text, created_at) VALUES ('100', 'post', 'hello', 0)")
+        conn.commit()
+        self.assertTrue(posting_rules.answered_author(
+            conn, {"id": "999", "authorId": "42", "authorUsername": "builder"}))

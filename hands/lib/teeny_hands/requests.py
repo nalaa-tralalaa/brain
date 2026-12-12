@@ -374,9 +374,14 @@ def _event(conn: sqlite3.Connection, request_id: int, action: str, status: str, 
 
 def _id(body: Mapping[str, Any]) -> int:
     value = body.get("id")
-    if isinstance(value, str) and value.strip().isdigit():
-        value = int(value.strip())
-    if not isinstance(value, int) or isinstance(value, bool) or value < 1:
+    if isinstance(value, str):
+        text = value.strip()
+        # isdigit() is wider than int(): a superscript id passes it and
+        # then raises, as does a digit string past Python's conversion
+        # limit. Such an id is not a number, like any other.
+        if text.isascii() and text.isdigit() and len(text) <= 18:
+            value = int(text)
+    if not isinstance(value, int) or isinstance(value, bool) or not 1 <= value < 10**18:
         raise hand.HandError('"id" must be a build request id (a whole number)')
     return value
 
@@ -779,9 +784,11 @@ def tell_owed() -> list[int]:
 def _pr_number(value: Any) -> int | None:
     if value is None:
         return None
-    if isinstance(value, str) and value.strip().lstrip("#").isdigit():
-        value = int(value.strip().lstrip("#"))
-    if not isinstance(value, int) or isinstance(value, bool) or value < 1:
+    if isinstance(value, str):
+        text = value.strip().lstrip("#")
+        if text.isascii() and text.isdigit() and len(text) <= 18:
+            value = int(text)
+    if not isinstance(value, int) or isinstance(value, bool) or not 1 <= value < 10**18:
         raise hand.HandError('"pr" must be a pull request number')
     return value
 

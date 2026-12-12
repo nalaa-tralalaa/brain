@@ -110,6 +110,12 @@ class UnwrapTest(Scratch):
         raw = f"event: message\ndata: {text[:20]}\ndata: {text[20:]}\n\n".encode()
         self.assertEqual(digg.unwrap("t", raw), {"a": [1, 2]})
 
+    def test_a_deeply_nested_answer_is_bad_json(self):
+        deep = ("[" * 10000 + "]" * 10000).encode()
+        with self.assertRaises(digg.DiggError) as caught:
+            digg.unwrap("t", deep)
+        self.assertEqual(caught.exception.reason, "bad_json")
+
     def test_plain_json(self):
         self.assertEqual(digg.unwrap("t", json.dumps(tool_result({"a": 1})).encode()), {"a": 1})
 
@@ -235,3 +241,34 @@ class BaseTest(Scratch):
 
         os.environ["TREND_DIGG_BASE"] = "https://evil.test"
         self.assertEqual(digg.base(), "https://digg.com")
+
+
+
+class DeepJsonTest(Scratch):
+    def test_deeply_nested_text_content_is_bad_json(self):
+        deep_text = "[" * 10000 + "]" * 10000
+        raw = sse({"result": {"content": [{"type": "text", "text": deep_text}]}})
+        with self.assertRaises(digg.DiggError) as caught:
+            digg.unwrap("t", raw)
+        self.assertEqual(caught.exception.reason, "bad_json")
+
+    def test_a_deeply_nested_feed_is_bad_json(self):
+        from unittest import mock
+
+        from .support import Reply
+
+        deep = ("[" * 10000 + "]" * 10000).encode()
+        with mock.patch("urllib.request.OpenerDirector.open", return_value=Reply(deep)):
+            with self.assertRaises(digg.DiggError) as caught:
+                digg.top("ai", 5)
+        self.assertEqual(caught.exception.reason, "bad_json")
+
+    def test_a_deeply_nested_http_error_body_is_failed(self):
+        from unittest import mock
+
+        deep = ("[" * 10000 + "]" * 10000).encode()
+        error = http_error("https://digg.com/mcp", 400, deep)
+        with mock.patch("urllib.request.OpenerDirector.open", side_effect=error):
+            with self.assertRaises(digg.DiggError) as caught:
+                digg.posts(cluster(1))
+        self.assertEqual(caught.exception.reason, "failed")

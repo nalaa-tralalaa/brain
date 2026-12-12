@@ -41,7 +41,7 @@ ceiling is an error, never a default: a typo must not lift a cap.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal, DecimalException
 from typing import Mapping
 
 #: $TINY on Solana (brain/CONTEXT.md). Teeny never sends it, whoever asks.
@@ -149,19 +149,50 @@ def cluster(env: Mapping[str, str]) -> str:
     return value
 
 
+#: Largest base-10 magnitude accepted before scaling a decimal amount to integer units.
+_MAX_ADJUSTED = 30
+
+
+def decimal_to_units(value: Decimal, decimals: int) -> int:
+    """Scale a finite Decimal to whole `10^-decimals` units without Decimal
+    arithmetic overflow, underflow-to-zero, or context precision rounding."""
+    if not value.is_finite():
+        raise ValueError("not finite")
+    if value == 0:
+        return 0
+    if value.adjusted() > _MAX_ADJUSTED:
+        raise OverflowError("out of range")
+    if value.adjusted() < -decimals:
+        raise ValueError("too many decimals")
+    sign, digits, exp = value.as_tuple()
+    assert isinstance(exp, int)
+    end = len(digits)
+    while end > 0 and digits[end - 1] == 0:
+        end -= 1
+        exp += 1
+    if exp < -decimals:
+        raise ValueError("too many decimals")
+    units = int("".join(str(d) for d in digits[:end])) * (10 ** (exp + decimals))
+    return -units if sign else units
+
+
 def dollars_to_micro(raw: object, what: str) -> int:
     """A decimal dollar amount ("12.5") as whole micro-dollars. At most six
     decimals; never a float on the way."""
+    if isinstance(raw, bool):
+        raise CapsError(f"{what} is not a number")
     try:
         value = Decimal(str(raw).strip())
-    except (InvalidOperation, ValueError):
+    except (DecimalException, ValueError):
         raise CapsError(f"{what} is not a number") from None
     if not value.is_finite():
         raise CapsError(f"{what} is not a number")
-    micro = value * MICRO
-    if micro != micro.to_integral_value():
-        raise CapsError(f"{what} has more than 6 decimals")
-    return int(micro)
+    try:
+        return decimal_to_units(value, 6)
+    except OverflowError:
+        raise CapsError(f"{what} is out of range") from None
+    except ValueError:
+        raise CapsError(f"{what} has more than 6 decimals") from None
 
 
 def _dollars(env: Mapping[str, str], key: str, required: bool) -> int | None:

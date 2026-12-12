@@ -108,6 +108,21 @@ class SolveTest(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertIsNone(solve(text))
 
+    def test_a_number_too_big_to_write_with_two_decimals_is_no_answer(self):
+        # A digit number in the challenge text (or a model read of one) can
+        # be far longer than the Decimal context: writing the result with
+        # two decimals then raises InvalidOperation out of solve()/compute()
+        # instead of reading as no confident answer, and the caller never
+        # reaches its pending-for-the-operator path.
+        huge = "9" * 40
+        self.assertIsNone(solve(f"a lobster has {huge} eggs and loses three"))
+        self.assertIsNone(solve(
+            f"lobster A swims {huge} meters per second, lobster B swims five, "
+            "how much faster is A than B"))
+        self.assertIsNone(compute(Decimal(huge), "+", Decimal(3)))
+        # A large but writable answer still answers.
+        self.assertEqual(solve("a lobster has 2000000 eggs and loses three"), "1999997.00")
+
     def test_collapse(self):
         self.assertEqual(collapse("twennttyy"), "twenty")
         self.assertEqual(collapse("three"), "thre")

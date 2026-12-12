@@ -135,7 +135,7 @@ def _send(url: str, body: bytes | None, what: str) -> bytes:
         if body is not None:
             try:
                 rpc = json.loads(strip_sse(said.encode()))
-            except ValueError:
+            except (ValueError, RecursionError):
                 rpc = None
             if isinstance(rpc, dict) and rpc.get("error"):
                 try:
@@ -170,7 +170,7 @@ def unwrap(what: str, raw: bytes) -> Any:
     payload = strip_sse(raw)
     try:
         env = json.loads(payload)
-    except ValueError:
+    except (ValueError, RecursionError):
         raise DiggError("bad_json", f"{what} did not answer JSON: {_said(payload)!r}") from None
     if not isinstance(env, dict):
         raise DiggError("bad_json", f"{what} did not answer a JSON-RPC response: {_said(payload)!r}")
@@ -193,7 +193,7 @@ def unwrap(what: str, raw: bytes) -> Any:
         return result["structuredContent"]
     try:
         return json.loads(text)
-    except ValueError:
+    except (ValueError, RecursionError):
         raise DiggError("bad_json", f"{what}: the MCP result has no structured content") from None
 
 
@@ -211,7 +211,7 @@ def _feed(topic: str, cursor: str | None) -> dict:
     raw = _send(f"{base()}{FEED_PATH}?{urllib.parse.urlencode(query)}", None, f"feed {topic}")
     try:
         got = json.loads(raw.decode("utf-8", "replace"))
-    except ValueError:
+    except (ValueError, RecursionError):
         raise DiggError("bad_json", f"feed {topic} did not answer JSON: {_said(raw.decode('utf-8', 'replace'))!r}") from None
     if not isinstance(got, dict) or not isinstance(got.get("posts"), list):
         raise DiggError("bad_json", f"feed {topic} answered with no list of posts")

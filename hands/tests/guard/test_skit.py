@@ -165,16 +165,43 @@ class ScreenTest(support.Scratch):
 
     def test_a_real_figure_never_meets_teeny_a_token_a_wallet_or_an_investment(self):
         # (d): the scam pattern, refused in code whatever the judge would say.
-        for bit in ("holding a $TINY sign", "a yellow robot mascot", "Teeny",
+        for bit in ("holding a $TINY sign", "holding a $TINY2 sign", "holding a $T sign",
+                    "holding a $TINY_TOO sign", "a yellow robot mascot", "Teeny",
                     "a robot named tiny_terminal", "tinyterminal_ on a pedestal", "a crypto wallet", "a pile of tokens",
                     "an airdrop", "a memecoin", "investing in a rocket", "a giant gold coin"):
             with self.subTest(bit=bit):
                 prompt = f"A marble showroom on the moon, slow dolly in: Elon Musk proudly presents {bit} to the crowd"
                 self.assertRefused(self.screen(with_shot(prompt)), "the scam pattern")
-        for words in ("musk would buy $TINY", "airdrop for the first reply", "tiny token to the moon",
+        for words in ("musk would buy $TINY", "musk would buy $TINY2", "buy $T now", "airdrop for the first reply", "tiny token to the moon",
                       "crypto is the real robotaxi"):
             with self.subTest(words=words):
                 self.assertRefused(self.screen(words=words), "the scam pattern")
+
+    def test_a_dollar_inside_a_word_is_not_a_ticker(self):
+        # One letter is enough for a ticker now, but a dollar in the
+        # middle of a word is part of the word, as on the outward
+        # screen: a skit about the rapper Ma$e is not the scam pattern.
+        self.assertEqual(self.screen({**SKIT, "logline": "Ma$e reviews a toaster"}), [])
+        self.assertEqual(self.screen(words="Ma$e reviews a toaster on the moon. parody, obviously"), [])
+
+    def test_a_ticker_glued_to_a_word_is_still_a_ticker(self):
+        # The lookbehind above also lets "buy$TINY" through: no space
+        # before the dollar, but a multi-letter cashtag glued to a word
+        # is the pitch the old pattern caught, in any case, not a name
+        # like Ma$e (one letter after the dollar).
+        self.assertRefused(self.screen(words="musk says buy$TINY"), "the scam pattern")
+        self.assertRefused(self.screen(words="musk says buy$tiny"), "the scam pattern")
+        self.assertRefused(self.screen({**SKIT, "logline": "musk says buy$TINY2"}), "the scam pattern")
+
+    def test_a_ticker_after_a_digit_underscore_or_dollar_is_still_a_ticker(self):
+        # Only a letter before the dollar makes it part of a word
+        # (Ma$e). The old arm had no lookbehind and caught a cashtag
+        # straight after a digit, an underscore or another dollar;
+        # ruling those out let the pitch reach the judge instead.
+        self.assertRefused(self.screen(words="musk says grab 1000$DOGE"), "the scam pattern")
+        self.assertRefused(self.screen(words="musk says $$TINY now"), "the scam pattern")
+        prompt = "A marble showroom: Elon Musk holding a _$TINY sign"
+        self.assertRefused(self.screen(with_shot(prompt)), "the scam pattern")
 
     def test_the_post_may_still_name_teenys_own_wallet(self):
         self.assertEqual(self.screen(words="tesla says the robotaxi is ready. my wallet could not afford the fare"), [])

@@ -420,6 +420,24 @@ class HealthTest(unittest.TestCase):
                        "what the core said", "newline"):
             self.assertNotIn(secret, dumped)
 
+    def test_a_line_nested_too_deeply_is_skipped_not_a_crash(self):
+        # A runs.jsonl line or a doctor report nested deeper than the
+        # interpreter can parse raises RecursionError, not ValueError:
+        # the daily report must skip it, not traceback. The same gap
+        # as #1028 (diary-days), in the health report's own readers.
+        deep = "[" * 20000 + "]" * 20000
+        self.yesterday(acts=[("morning", False, 20)], beats=[("failed", 22)],
+                       doctor={"ok": False, "checks": [{"check": "cron rules", "status": "fail", "detail": "x"}]})
+        folder = self.root / "state" / "act" / "morning"
+        with open(folder / "runs.jsonl", "a") as fh:
+            fh.write(deep + "\n")
+        (self.root / "state" / "doctor.json").write_text(deep)
+        self.costs()
+        out = health.daily()
+        self.assertEqual(out["act_failures"], {"morning": 1})
+        self.assertEqual(out["failed_beats"], 1)
+        self.assertEqual(out["doctor"], {})
+
     def test_a_quiet_day_still_says_what_it_cost(self):
         self.costs(usd=1.5, calls=40)
         out = health.daily()

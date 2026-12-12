@@ -189,7 +189,9 @@ def measure(conn: sqlite3.Connection, exp: Mapping[str, Any]) -> Json:
     untagged with its format) measured between its proposal and its
     deadline, against the surface's other writes of the same kinds.
     `written` counts the same writes whether or not they are measured yet;
-    `pending` is those still waiting for their first metrics row."""
+    `pending` is those not yet measured on the experiment's metric: still
+    waiting for their first metrics row, or, for `views`, for a checkpoint
+    that carries impressions."""
     until = min(hand.now(), float(exp["deadline_at"]))
     since = float(exp["proposed_at"])
     read = board.x_writes if exp["surface"] == "x" else board.moltbook_writes
@@ -211,7 +213,7 @@ def measure(conn: sqlite3.Connection, exp: Mapping[str, Any]) -> Json:
         "baseline_n": len(base),
         "baseline_avg": _num(sum(base) / len(base)) if base else None,
         "written": written,
-        "pending": max(0, written - len(mine)),
+        "pending": max(0, written - len(got)),
         "enough": len(got) >= int(exp["posts"]),
         "past_deadline": hand.now() >= float(exp["deadline_at"]),
     }
@@ -233,9 +235,11 @@ def _store(conn: sqlite3.Connection, exp_id: int, got: Mapping[str, Any]) -> Non
 
 def _why_expired(row: Mapping[str, Any], got: Mapping[str, Any]) -> str | None:
     """Why an open experiment is to be concluded unclear now, or None. A
-    tagged post counts as soon as it is written: one still waiting for its
-    first metrics checkpoint (X takes an hour or more) holds a short
-    experiment open until GRACE_DAYS past the deadline."""
+    tagged post counts as soon as it is written: one still waiting to be
+    measured on the metric (its first metrics checkpoint, which X takes an
+    hour or more to give, or a checkpoint carrying impressions for a
+    `views` experiment) holds a short experiment open until GRACE_DAYS
+    past the deadline."""
     now = hand.now()
     days = int((now - float(row["proposed_at"])) // DAY)
     if got["written"] == 0 and now - float(row["proposed_at"]) >= STALE_DAYS * DAY:

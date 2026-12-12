@@ -85,6 +85,24 @@ class LanesReportTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             lanes_report.report(self.toml, self.ledger, 0, today=TODAY)
 
+    def test_a_zero_cap_is_a_cap_and_negative_numbers_do_not_move_the_report(self):
+        # A cap of 0 allows no tokens, so any spend is over it; it is not
+        # the same as having no cap. A negative cap is not a cap at all,
+        # and a negative ledger total cannot cancel tokens already spent.
+        self.toml.write_text(
+            '[[lane]]\nid = "zero"\ndaily_tokens = 0\nthread_daily_tokens = 0\n'
+            '[[lane]]\nid = "negcap"\ndaily_tokens = -5\n')
+        self.day("2026-11-28", row("zero", "agent:x-reply:x:1", 10),
+                 row("zero", "agent:x-reply:x:1", -4), row("negcap", "agent:x-reply:x:2", 0))
+        out = lanes_report.report(self.toml, self.ledger, 1, today=TODAY)
+        zero = out["lanes"]["zero"]
+        self.assertEqual((zero["tokens"], zero["calls"], zero["daily_cap"], zero["days_over"]),
+                         (10, 1, 0, ["2026-11-28"]))
+        self.assertEqual((out["lanes"]["negcap"]["daily_cap"], out["lanes"]["negcap"]["days_over"]),
+                         (None, []))
+        top = {t["lane"]: t for t in out["top_threads"]}
+        self.assertEqual(top["zero"]["days_over"], ["2026-11-28"])
+
     def test_the_cli_prints_json_and_refuses_a_bad_day_count(self):
         script = REPO / "bin" / "lib" / "lanes_report.py"
         proc = subprocess.run([sys.executable, "-I", str(script), str(self.toml), str(self.ledger), "2"], capture_output=True, text=True)

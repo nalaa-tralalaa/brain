@@ -209,6 +209,8 @@ class ScreenTest(support.Scratch):
                            ('Teeny on the shelf next to the word "hi"', "no text"),
                            ("Teeny on the shelf polishing a gold coin", "no coin"),
                            ("Teeny on the shelf, $TINY on its chest", "no coin"),
+                           ("Teeny on the shelf, $TINY2 on its chest", "no coin"),
+                           ("Teeny on the shelf, $T on its chest", "no coin"),
                            ("Teeny on the shelf under a stock ticker", "no coin"),
                            ("Teeny on the shelf wearing a logo shirt", "no logo"),
                            ("Teeny on the shelf next to www.example.com", "link")):

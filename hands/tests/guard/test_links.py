@@ -124,6 +124,11 @@ class JudgeLinkTest(unittest.TestCase):
         # The WHATWG parser the Rust used: the scheme's own port is no port,
         # and a backslash is a path separator, not part of the credentials.
         self.assertIs(verdict("https://tinyhumans.ai:443/"), ALLOWED)
+        # A port with thousands of digits is not a parseable URL, not a crash
+        # on Python's integer-string conversion limit; leading zeroes still
+        # read as the port they name.
+        self.assertEqual(verdict("https://tinyhumans.ai:" + "9" * 5000 + "/"), "not a parseable URL")
+        self.assertIs(verdict("https://tinyhumans.ai:" + "0" * 5000 + "443/"), ALLOWED)
         self.assertIsNot(verdict("https://evil.example\\@tinyhumans.ai/"), ALLOWED)
         self.assertEqual(verdict("https://evil.example\\@tinyhumans.ai/"), "evil.example is not on the link allowlist")
 
@@ -187,6 +192,17 @@ class FilterLinksTest(unittest.TestCase):
         result = filter_links("real: tinyhumans.ai fake: tinyhumans.ai.evil.xyz", allowlist())
         self.assertEqual(result.text, "real: tinyhumans.ai fake:")
         self.assertEqual(result.kept, ["tinyhumans.ai"])
+
+    def test_cutting_a_link_leaves_the_same_text_inside_a_kept_link_alone(self):
+        result = filter_links("see evil.com and https://x.com/evil.com", allowlist())
+        self.assertEqual(result.text, "see and https://x.com/evil.com")
+        self.assertEqual(result.removed, [{"link": "evil.com", "reason": "evil.com is not on the link allowlist"}])
+        self.assertEqual(result.kept, ["https://x.com/evil.com"])
+
+    def test_cutting_the_same_link_twice_cuts_both(self):
+        result = filter_links("evil.com and evil.com", allowlist())
+        self.assertEqual(result.text, "and")
+        self.assertEqual(len(result.removed), 2)
 
 
 class LinkAllowlistSettingTest(support.Scratch):

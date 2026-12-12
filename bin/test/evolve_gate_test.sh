@@ -198,6 +198,7 @@ cat >"$fx/AGENTS.md" <<'EOF'
 | `xylophone` | A new hand in the gate's tests | scripts | [docs](docs/hands.md#xylophone) |
 | `wren` | A new hand in the gate's tests | scripts | [docs](docs/hands.md#wren) |
 | `noisy` | A new hand in the gate's tests | scripts | [docs](docs/hands.md#noisy) |
+| `deepnest` | A new hand in the gate's tests | scripts | [docs](docs/hands.md#deepnest) |
 | `bare` | A new hand in the gate's tests | scripts | [docs](docs/hands.md#bare) |
 | `bom` | A new hand in the gate's tests | scripts | [docs](docs/hands.md#bom) |
 EOF
@@ -297,6 +298,37 @@ class TestNoisy(unittest.TestCase):
         self.assertEqual(proc.returncode, 0)
         out = json.loads(proc.stdout)
         self.assertIsInstance(out, dict)
+
+if __name__ == "__main__":
+    unittest.main()
+EOF
+}
+# A new hand that breaks the contract: it prints one JSON object nested
+# too deeply for json.loads, so the probe must refuse it, not crash the gate.
+hand_deepnest() {
+  cat >"$fx/hands/deepnest" <<'EOF'
+#!/bin/sh
+# hands/deepnest: prints one JSON object nested too deeply.
+python3 -c "print('{\"a\":' * 20000 + '0' + '}' * 20000)"
+EOF
+  chmod +x "$fx/hands/deepnest"
+  cat >"$fx/hands/tests/test_deepnest.py" <<'EOF'
+"""hands/tests/test_deepnest.py: the deepnest hand prints one JSON object."""
+import subprocess
+import unittest
+from pathlib import Path
+
+HAND = Path(__file__).resolve().parents[1] / "deepnest"
+
+class TestDeepnest(unittest.TestCase):
+    def test_one_deeply_nested_object(self):
+        proc = subprocess.run([str(HAND)], capture_output=True, text=True, timeout=30)
+        self.assertEqual(proc.returncode, 0)
+        # One JSON object, nested too deeply to parse: the test checks the
+        # shape only, it does not json.loads the answer (that raises
+        # RecursionError here too).
+        self.assertTrue(proc.stdout.startswith("{"))
+        self.assertTrue(proc.stdout.rstrip().endswith("}"))
 
 if __name__ == "__main__":
     unittest.main()
@@ -597,6 +629,18 @@ else
   # Without a sandbox the probe and the hands' tests are skipped, never run
   # unsandboxed; the shellcheck half of the checks rule still catches it.
   refuses "a new hand printing two JSON objects is refused (shellcheck half)" checks
+fi
+
+branch
+hand_deepnest
+commit
+if [ "$have_sandbox" = 1 ]; then
+  refuses "a new hand printing one JSON object nested too deeply is refused" hand-contract
+else
+  # Without a sandbox the probe is skipped, never run unsandboxed, so the
+  # deeply nested answer passes here; the probe is the only check that
+  # would catch it.
+  passes "a new hand printing one JSON object nested too deeply passes without a sandbox (probe skipped)"
 fi
 
 branch

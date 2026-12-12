@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import os
+import unittest.mock
 
 from .support import Scratch, cluster, post, row
 from teeny_hands import hand
@@ -66,6 +67,26 @@ class TopTest(Scratch):
         n = len(self.calls())
         self.assertFalse(top.top("2026-11-18:morning", 10, 1, 3, fresh=True)["cached"])
         self.assertGreater(len(self.calls()), n)
+
+    def test_slots_differing_only_by_colon_and_underscore_do_not_share_a_cache(self):
+        first = top.top("2026-11-18:morning", 10, 1, 3)
+        n = len(self.calls())
+        other = top.top("2026-11-18_morning", 10, 1, 3)
+        self.assertGreater(len(self.calls()), n)
+        self.assertFalse(other["cached"])
+        self.assertEqual(other["key"], "2026-11-18_morning")
+        again = top.top("2026-11-18:morning", 10, 1, 3)
+        self.assertTrue(again["cached"])
+        self.assertEqual(again["key"], first["key"])
+
+    def test_a_cache_nested_too_deeply_or_with_the_wrong_shape_is_read_fresh(self):
+        cache = self.root / "state" / "trend" / "top" / "k.json"
+        cache.parent.mkdir(parents=True)
+        for kept in ("[" * 10000 + "]" * 10000, '{"stories": "not-a-list"}'):
+            cache.write_text(kept)
+            got = top.top("k", 10, 1, 3)
+            self.assertFalse(got["cached"])
+            self.assertEqual([s["id"] for s in got["stories"]], ["s1", "s4", "s3", "s2"])
 
     def test_with_no_slot_the_key_is_the_utc_hour(self):
         self.assertEqual(top.top(None, 10, 0, 1)["key"], "2026-11-18T11")
@@ -159,6 +180,23 @@ class StoryTest(Scratch):
         got = top.story(cluster(7), 10)
         self.assertEqual(got["story"]["id"], "s7")
         self.assertEqual([p["kind"] for p in got["posts"]], ["x", "webpage"])
+
+    def test_a_story_head_is_cleaned_and_screened_like_a_leaderboard_row(self):
+        # Digg's meta is strangers' words too: a title that is not a string
+        # used to pass the screen untouched (only a string was screened) and
+        # reach the writer as a list, and the topic was never screened at all.
+        meta = {"clusterUrlId": "s7", "title": ["founder calls his rivals retards"],
+                "topic": "retards on stage", "url": "https://digg.com/ai/s7", "count": 0}
+        with unittest.mock.patch.object(digg, "posts", return_value=(meta, [])):
+            got = top.story(cluster(7), 10)
+        self.assertNotIn("title", got["story"])
+        self.assertNotIn("topic", got["story"])
+        self.assertEqual(got["dropped_by_screen"], 1)
+        meta = {"clusterUrlId": "s7", "title": "word " * 200, "topic": "ai",
+                "url": "https://digg.com/ai/s7", "count": 0}
+        with unittest.mock.patch.object(digg, "posts", return_value=(meta, [])):
+            got = top.story(cluster(7), 10)
+        self.assertLessEqual(len(got["story"]["title"]), 300)
 
     def test_a_story_is_named_by_its_uuid(self):
         with self.assertRaises(hand.HandError):

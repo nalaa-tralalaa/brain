@@ -1,3 +1,26 @@
+function normalizeBase(raw: string, stripMind: boolean): string | undefined {
+  let parsed: URL
+  try {
+    parsed = new URL(raw)
+  } catch {
+    return undefined
+  }
+  if (
+    (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') ||
+    parsed.username ||
+    parsed.password ||
+    parsed.search ||
+    parsed.hash ||
+    raw.includes('?') ||
+    raw.includes('#')
+  ) {
+    return undefined
+  }
+  let pathname = parsed.pathname.replace(/\/+$/, '')
+  if (stripMind) pathname = pathname.replace(/\/+mind$/, '')
+  return `${parsed.origin}${pathname}`
+}
+
 /**
  * Where the page reads the journal and the inference ledger from.
  * `MIND_API_URL` is the base of an API that serves them at /mind and /ledger
@@ -7,9 +30,17 @@
  * path taken off.
  */
 export function apiUrl(path: string): string | undefined {
-  const base = process.env.MIND_API_URL ?? process.env.MIND_FEED_URL?.replace(/\/mind\/?$/, '')
-  if (!base) return undefined
-  return `${base.replace(/\/$/, '')}${path}`
+  const apiRaw = process.env.MIND_API_URL?.trim()
+  if (apiRaw) {
+    const base = normalizeBase(apiRaw, false)
+    return base ? `${base}${path}` : undefined
+  }
+  const feedRaw = process.env.MIND_FEED_URL?.trim()
+  if (feedRaw) {
+    const base = normalizeBase(feedRaw, true)
+    return base ? `${base}${path}` : undefined
+  }
+  return undefined
 }
 
 /**

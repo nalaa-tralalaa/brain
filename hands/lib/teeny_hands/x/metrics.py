@@ -118,23 +118,93 @@ def refresh(x: XApi | None = None) -> Json:
     return out
 
 
-def listing(days: int = 7, fmt: str | None = None) -> Json:
+def _thread_head_sql(conn: sqlite3.Connection) -> str:
+    """The extra filter the `post` lane adds: a thread head is stored as
+    kind `post`, but it is not a standalone original — only its
+    continuations name it through `thread_of`. A ledger that predates the
+    `thread_of` column has no heads to name, so the filter is skipped and
+    the listing still runs there instead of failing on a missing column."""
+    if any(row[1] == "thread_of" for row in conn.execute("PRAGMA table_info(x_posts)")):
+        return " AND NOT EXISTS (SELECT 1 FROM x_posts c WHERE c.thread_of = p.id)"
+    return ""
+
+
+def listing(days: int = 7, fmt: str | None = None, kind: str | None = None,
+            checkpoint: int | None = None) -> Json:
     """The latest row of each own post measured in the last `days`, newest
-    post first, with its kind, format and the first 120 characters. `fmt`
-    keeps only the posts made in that format (a playbook asking "did my
-    reveal ever go out?" reads a long window without every reply)."""
+    post first, with its kind, format and the first 120 characters — or,
+    with `checkpoint`, each post's row at that checkpoint instead of its
+    latest (the gm's best-original read takes checkpoint 1, so every
+    candidate is compared at the same age: a post from the last 24 hours
+    only has its 1h row, and the latest-row read left it out whenever an
+    older candidate already had a 24h row; a post with no row at that
+    checkpoint is not in the read). `fmt` keeps only the posts made in
+    that format (a playbook asking "did my reveal ever go out?" reads a
+    long window without every reply); `kind` keeps only the rows of that
+    kind (a playbook asking for one original reads no reply or thread
+    row, so a busy two days stays inside its input share) — with the
+    lane's meaning, not the stored one: a studio original is stored as
+    kind `quote` with producer `studio`, and the post lane counts it as
+    an original (posting_rules.LANE_ROWS), so `kind` `post` keeps it and
+    `quote` skips it, and the row comes back as kind `post`, not `quote`.
+    A thread head is stored as kind `post` too, but this listing keeps it
+    out of the `post` read: a head is not a standalone original, and only
+    its continuations name it through `thread_of` — so `kind` `post`
+    keeps only posts no other ledger row names as a head. That skip is
+    this listing's own rule, not the lane's: the lane itself counts a head
+    toward the originals' gap and daily cap (posting_rules.LANE_ROWS), so
+    the filter must not be swapped for the lane's rows. A ledger that
+    predates the `thread_of` column has no such rows to check, so the
+    listing still runs there without the filter. Each row also carries
+    `created_iso`, the post's `created_at` as an ISO date, so a playbook
+    judging a post by when it went out reads a date, not a raw epoch."""
+    if checkpoint is not None and checkpoint not in CHECKPOINTS:
+        raise ValueError(f"checkpoint is one of {', '.join(map(str, CHECKPOINTS))}, not {checkpoint!r}")
+    kind_sql, kind_params = "", []
+    if kind == "post":
+        kind_sql = " AND (p.kind = 'post' OR (p.kind = 'quote' AND p.producer = 'studio'))"
+    elif kind == "quote":
+        kind_sql = " AND (p.kind = 'quote' AND p.producer IS NOT 'studio')"
+    elif kind:
+        kind_sql = " AND p.kind = ?"
+        kind_params = [kind]
     conn = db()
     try:
+        if kind == "post":
+            # A thread head is stored as kind `post`, but it is not a standalone
+            # original: keep it out of the post lane with the continuations.
+            # Inside the try, so a PRAGMA that raises (a locked or broken
+            # database) still closes the connection.
+            kind_sql += _thread_head_sql(conn)
+        if checkpoint is None:
+            newest_join = (" JOIN (SELECT post_id, max(checkpoint) AS checkpoint FROM x_post_metrics"
+                           " GROUP BY post_id) newest USING (post_id, checkpoint)")
+            checkpoint_sql, checkpoint_params = "", []
+        else:
+            # One checkpoint for every post, so the gm compares candidates
+            # at the same age instead of leaving out the posts that only
+            # have their 1h row.
+            newest_join = ""
+            checkpoint_sql, checkpoint_params = " AND m.checkpoint = ?", [checkpoint]
         rows = conn.execute(
             f"SELECT m.post_id, m.checkpoint, m.at, {', '.join('m.' + c for c in COUNTERS)},"
-            "       p.kind, p.format, p.experiment, substr(p.text, 1, 120) AS text, p.created_at"
+            "       CASE WHEN p.kind = 'quote' AND p.producer = 'studio' THEN 'post' ELSE p.kind END AS kind,"
+            "       p.format, p.experiment, substr(p.text, 1, 120) AS text, p.created_at"
             " FROM x_post_metrics m"
-            " JOIN (SELECT post_id, max(checkpoint) AS checkpoint FROM x_post_metrics GROUP BY post_id) newest"
-            "   USING (post_id, checkpoint)"
+            + newest_join +
             " JOIN x_posts p ON p.id = m.post_id"
-            " WHERE m.at >= ?" + (" AND p.format = ?" if fmt else "") + " ORDER BY p.created_at DESC",
-            (hand.now() - days * DAY, *([fmt] if fmt else [])),
+            " WHERE m.at >= ?" + (" AND p.format = ?" if fmt else "") + kind_sql + checkpoint_sql
+            + " ORDER BY p.created_at DESC",
+            (hand.now() - days * DAY, *([fmt] if fmt else []), *kind_params, *checkpoint_params),
         ).fetchall()
     finally:
         conn.close()
-    return {"days": days, **({"format": fmt} if fmt else {}), "metrics": [{k: row[k] for k in row.keys() if row[k] is not None} for row in rows]}
+    out = []
+    for row in rows:
+        item = {k: row[k] for k in row.keys() if row[k] is not None}
+        if row["created_at"] is not None:
+            item["created_iso"] = rules.iso(float(row["created_at"]))
+        out.append(item)
+    return {"days": days, **({"format": fmt} if fmt else {}), **({"kind": kind} if kind else {}),
+            **({"checkpoint": checkpoint} if checkpoint is not None else {}),
+            "metrics": out}

@@ -31,6 +31,8 @@ def post(text: str, anchor: str) -> Json:
         answer = json.loads(done.stdout.strip().splitlines()[-1])
     except (ValueError, IndexError):
         raise hand.HandError(f"hands/x post answered no JSON (exit {done.returncode})") from None
+    if not isinstance(answer, dict):
+        raise hand.HandError(f"hands/x post answered no JSON object (exit {done.returncode})")
     if done.returncode == 2:
         detail = {k: v for k, v in answer.items() if k not in ("ok", "refused")}
         raise hand.Refused(f"hands/x post refused it: {answer.get('refused')}", **detail)

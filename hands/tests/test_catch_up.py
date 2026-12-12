@@ -211,6 +211,15 @@ class CatchUpTest(unittest.TestCase):
         self.assertEqual(self.catch_up("2026-11-14T10:30", [NOON], provider_back=True)["caught_up"], [])
         self.assertEqual(self.core.methods(), ["cron_run"])
 
+    def test_a_deeply_nested_run_line_is_skipped_not_a_crash(self):
+        self.lost_noon()
+        path = self.root / "state" / "act" / "moltbook-daily" / "runs.jsonl"
+        with path.open("a") as fh:
+            fh.write("[" * 20000 + "]" * 20000 + "\n")
+        out = self.catch_up("2026-11-14T10:15", [NOON], provider_back=True)
+        self.assertEqual(out["caught_up"], [{"name": "teeny.moltbook-daily", "slot": "2026-11-14T06:30:00Z",
+                                             "lost": "provider"}])
+
     def test_a_lost_post_waits_while_the_provider_is_still_down(self):
         self.lost_noon()
         self.assertEqual(self.catch_up("2026-11-14T09:00", [NOON])["caught_up"], [])
@@ -369,7 +378,7 @@ class CatchUpTest(unittest.TestCase):
     def test_a_broken_ledger_is_read_as_empty(self):
         self.job("j1", SELF_IMPROVE, "2026-11-15T09:40")
         for text in ("{not json", "[1, 2]", '"x"', '{"done": [1], "since": 3, "log": {}}',
-                     '{"done": {"teeny.self-improve": "soon"}}'):
+                     '{"done": {"teeny.self-improve": "soon"}}', "[" * 20000 + "]" * 20000):
             with self.subTest(text=text):
                 self.core.calls.clear()
                 (self.root / "state" / "catch-up.json").write_text(text)

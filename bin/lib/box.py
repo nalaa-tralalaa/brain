@@ -205,7 +205,9 @@ def network_closed() -> bool:
     """Whether the operator closed a tool's network (BOX_NETWORK=0). Open
     is the default: a tool holds no key either way, and what it says as
     Teeny goes through the broker and the guard."""
-    return not hand.flag("BOX_NETWORK", True)
+    # safe=False: BOX_NETWORK=closed (or any non-switch) closes it; only
+    # an explicit on value, or no value at all, leaves the network open.
+    return not hand.flag("BOX_NETWORK", True, safe=False)
 
 
 def _jailed(writable: list[Path], readable: list[Path], ports: tuple[int, ...] | None):

@@ -146,7 +146,9 @@ def _tick_failures(since: float) -> Json:
             for line in fh:
                 try:
                     beat = json.loads(line)
-                except ValueError:
+                except (ValueError, RecursionError):
+                    # A line nested deeper than this interpreter can parse is a
+                    # corrupt line the same way a line that is not JSON is.
                     continue
                 when = evolve_evidence.epoch(beat.get("at")) if isinstance(beat, dict) else None
                 if when is not None and when >= since and beat.get("kind") == "failed":
@@ -172,7 +174,9 @@ def _act_failures(since: float) -> Json:
                 for line in fh:
                     try:
                         run = json.loads(line)
-                    except ValueError:
+                    except (ValueError, RecursionError):
+                        # A line nested deeper than this interpreter can parse is a
+                        # corrupt line the same way a line that is not JSON is.
                         continue
                     if not isinstance(run, dict):
                         continue
@@ -273,7 +277,9 @@ def inbox_passes(since: float) -> Json | None:
         try:
             row = json.loads(line)
             at = dt.datetime.fromisoformat(str(row["at"]).replace("Z", "+00:00")).timestamp()
-        except (ValueError, KeyError, TypeError):
+        except (ValueError, KeyError, TypeError, RecursionError):
+            # A line nested deeper than this interpreter can parse is a corrupt
+            # line the same way a line that is not JSON is -- skip it.
             continue
         if at < since or row.get("agent") != "mind" or not row.get("block"):
             continue

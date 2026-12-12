@@ -177,7 +177,8 @@ def seed() -> Json:
 def _beat(row: sqlite3.Row) -> Json:
     try:
         refs = json.loads(row["refs"] or "[]")
-    except ValueError:
+    except (ValueError, RecursionError):
+        # Unparseable, or nested too deeply to parse: no refs it can name.
         refs = []
     return {"id": row["id"], "storyline": row["storyline"], "at": iso(row["at"]), "post_id": row["post_id"],
             "surface": row["surface"], "format": row["format"], "shape": row["shape"], "text": row["text"],

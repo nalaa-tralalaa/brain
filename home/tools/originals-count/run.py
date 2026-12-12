@@ -46,10 +46,14 @@ from __future__ import annotations
 import datetime as dt
 import json
 import os
+import re
 import subprocess
 import sys
 import urllib.error
 import urllib.request
+
+_ASCII_DIGITS = re.compile(r"[0-9]+")
+_ISO_DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 
 RAW = "https://raw.githubusercontent.com/tiny-terminal/diary/main/"
 TIMEOUT = 30
@@ -80,6 +84,7 @@ class SourceError(Exception):
 
 def parse_args(argv: list[str], today: dt.date) -> dict:
     opts = {"days": str(DEFAULT_DAYS), "until": None, "log": False, "source": None}
+    seen: set[str] = set()
     args = list(argv)
     while args:
         arg = args.pop(0)
@@ -91,11 +96,20 @@ def parse_args(argv: list[str], today: dt.date) -> dict:
             continue
         if name not in ("days", "until", "source"):
             raise Usage(f"unknown argument {arg!r}")
+        if name in seen:
+            # Named twice, the flag has no one value: taking the last one
+            # silently discards the first, so a call that named two
+            # windows (or two sources) would count one of them and say
+            # nothing. Refuse it, in either spelling.
+            raise Usage(f"{name} named twice")
+        seen.add(name)
         if not eq:
             if not arg.startswith("--") or not args:
                 raise Usage(f"{arg} needs a value")
             value = args.pop(0)
         opts[name] = value
+    if not _ASCII_DIGITS.fullmatch(opts["days"]):
+        raise Usage(f"days must be a whole number, not {opts['days']!r}")
     try:
         days = int(opts["days"])
     except ValueError:
@@ -106,8 +120,13 @@ def parse_args(argv: list[str], today: dt.date) -> dict:
     if until is None:
         end = today
     elif until == "yesterday":
-        end = today - dt.timedelta(days=1)
+        try:
+            end = today - dt.timedelta(days=1)
+        except OverflowError:
+            raise Usage(f"until must leave room for the window, not {today.isoformat()}") from None
     else:
+        if not _ISO_DATE.fullmatch(until):
+            raise Usage(f"until must be YYYY-MM-DD or yesterday, not {until!r}")
         try:
             end = dt.date.fromisoformat(until)
         except ValueError:
@@ -140,9 +159,14 @@ def read_local(base: str, rel: str) -> str | None:
 def read_cli(cli: str, rel: str) -> str | None:
     try:
         p = subprocess.run([cli, "fetch", json.dumps({"url": RAW + rel})],
-                           capture_output=True, text=True, timeout=TIMEOUT)
+                           capture_output=True, text=True, encoding="utf-8",
+                           timeout=TIMEOUT)
     except subprocess.TimeoutExpired:
         raise SourceError(f"{rel}: timed out after {TIMEOUT} s") from None
+    except UnicodeDecodeError:
+        # The broker answers UTF-8 JSON; an answer that is not UTF-8 is a
+        # failed read (exit 3), never repaired into a count.
+        raise SourceError(f"{rel}: the broker's answer is not UTF-8 text") from None
     except OSError as exc:
         raise SourceError(f"{rel}: {exc}") from None
     try:
@@ -164,7 +188,10 @@ def read_cli(cli: str, rel: str) -> str | None:
         raise SourceError(f"{rel}: HTTP {got.get('http')}")
     if got.get("truncated"):
         raise SourceError(f"{rel}: the page was cut short")
-    return got.get("text") or ""
+    text = got.get("text")
+    if text is not None and not isinstance(text, str):
+        raise SourceError(f"{rel}: the broker's text field is not a string")
+    return text or ""
 
 
 def read_url(rel: str) -> str | None:
@@ -197,6 +224,8 @@ def receipt_files(first: dt.date, last: dt.date) -> list[str]:
     out, day = [], first
     while day <= last:
         out.append(f"receipts/{day:%Y}/{day:%m}/{day.isoformat()}.jsonl")
+        if day == last:
+            break
         day += dt.timedelta(days=1)
     return out
 
@@ -255,8 +284,13 @@ def load(read, first: dt.date, last: dt.date, skip: set[str] = frozenset()) -> l
 
 def x_id_date(post_id) -> dt.date | None:
     """The UTC day an X id was made on: ids are snowflakes with their time in them."""
+    if isinstance(post_id, bool) or not isinstance(post_id, (str, int)):
+        return None
+    text = str(post_id).strip()
+    if not _ASCII_DIGITS.fullmatch(text):
+        return None
     try:
-        ms = (int(str(post_id)) >> 22) + X_EPOCH_MS
+        ms = (int(text) >> 22) + X_EPOCH_MS
         return dt.datetime.fromtimestamp(ms / 1000, dt.timezone.utc).date()
     except (ValueError, OverflowError, OSError):
         return None
@@ -283,6 +317,7 @@ def quoted_days(lines: list[dict], start: dt.date, end: dt.date, first: dt.date)
 def count(head_seq: int, lines: list[dict], start: dt.date, end: dt.date) -> dict:
     skipped = 0
     seen: set[str] = set()
+    seen_seqs: set[int] = set()  # one receipt per seq: a seq read twice is one receipt
     mine: set[str] = set()  # every X post id of mine, any kind, to spot self-quotes
     posts: list[tuple[dt.datetime, str, str, str | None]] = []  # (when, id, kind, quote_of)
     newest: dt.datetime | None = None
@@ -290,28 +325,62 @@ def count(head_seq: int, lines: list[dict], start: dt.date, end: dt.date) -> dic
         when = parse_time(row.get("at"))
         kind = row.get("kind")
         seq = row.get("seq")
-        if when is None or not isinstance(kind, str) or not kind or not isinstance(seq, int):
+        if when is None or not isinstance(kind, str) or not kind or isinstance(seq, bool) \
+                or not isinstance(seq, int) or seq < 1:
             skipped += 1
             continue
         if seq > head_seq:
             continue  # written but not yet published: neither counted nor coverage
+        if seq in seen_seqs:
+            # The chain gives each receipt one seq, so a second line with
+            # a seq already read is that receipt again, whatever post id
+            # it names: it neither counts a second original nor extends
+            # coverage past the day it claims. Its id is still one of
+            # mine, though, so a later quote of it stays a self-quote.
+            ref = row.get("ref") if isinstance(row.get("ref"), dict) else {}
+            post_id = ref.get("id")
+            if kind in ("x.post", "x.quote", "x.reply", "x.thread") \
+                    and not isinstance(post_id, bool) \
+                    and isinstance(post_id, (str, int)) and str(post_id).strip():
+                mine.add(str(post_id).strip())
+            continue
         if newest is None or when > newest:
             newest = when
         if not kind.startswith("x."):
+            seen_seqs.add(seq)
             continue
         ref = row.get("ref") if isinstance(row.get("ref"), dict) else {}
         post_id = ref.get("id")
-        if not isinstance(post_id, (str, int)) or not str(post_id):
+        if isinstance(post_id, bool) or not isinstance(post_id, (str, int)) \
+                or not str(post_id).strip():
             skipped += 1
             continue
-        post_id = str(post_id)
+        # Normalize like quote_of below, so a padded local id and a
+        # padded quote_of still recognize each other as a self-quote.
+        post_id = str(post_id).strip()
         if kind in ("x.post", "x.quote", "x.reply", "x.thread"):
             mine.add(post_id)
+        quote_of = ref.get("quote_of")
+        if kind == "x.quote" and (isinstance(quote_of, bool)
+                                   or not isinstance(quote_of, (str, int))
+                                   or not str(quote_of).strip()):
+            # Whether a quote is an original turns on whose post it
+            # quotes, and quote_of is the only evidence: a missing or
+            # wrong-shaped one (true, a list) is a malformed receipt,
+            # skipped like a bool id, not a quote of someone else. The
+            # post itself is still mine above, so a later quote of it
+            # is still a self-quote.
+            # Not marked seen either: a usable receipt with this id
+            # later in the log must still count.
+            skipped += 1
+            continue
+        # Only a usable receipt claims its seq, like the post id below:
+        # a malformed line above must not block a usable one with its seq.
+        seen_seqs.add(seq)
         if post_id in seen:
             continue
         seen.add(post_id)
-        quote_of = ref.get("quote_of")
-        posts.append((when, post_id, kind, None if quote_of is None else str(quote_of)))
+        posts.append((when, post_id, kind, None if quote_of is None else str(quote_of).strip()))
 
     days = {}
     day = start
@@ -377,11 +446,18 @@ def main(argv: list[str], now: dt.datetime | None = None, read=None) -> int:
     first = start - dt.timedelta(days=LOOKBACK_DAYS)
     try:
         head_seq = read_head(read)
-        files = receipt_files(first, max(end, today) + dt.timedelta(days=1))
-        lines = load(read, first, max(end, today) + dt.timedelta(days=1))
+        upper = max(end, today)
+        fetch_last = upper if upper == dt.date.max else upper + dt.timedelta(days=1)
+        files = receipt_files(first, fetch_last)
+        lines = load(read, first, fetch_last)
         for day in sorted(quoted_days(lines, start, end, first)):
-            lines += load(read, day, day + dt.timedelta(days=PUSH_SLACK_DAYS), skip=set(files))
-            files += receipt_files(day, day + dt.timedelta(days=PUSH_SLACK_DAYS))
+            slack_end = (
+                dt.date.max
+                if (dt.date.max - day).days < PUSH_SLACK_DAYS
+                else day + dt.timedelta(days=PUSH_SLACK_DAYS)
+            )
+            lines += load(read, day, slack_end, skip=set(files))
+            files += receipt_files(day, slack_end)
         out = count(head_seq, lines, start, end)
         code = 0
     except SourceError as exc:
@@ -392,7 +468,7 @@ def main(argv: list[str], now: dt.datetime | None = None, read=None) -> int:
     if opts["log"]:
         try:
             append_log(out)
-        except OSError as exc:
+        except (OSError, ValueError) as exc:
             print(f"originals-count: could not append to {log_path()}: {exc}", file=sys.stderr)
             return code or 1
     return code

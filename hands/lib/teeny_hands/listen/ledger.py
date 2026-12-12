@@ -62,8 +62,19 @@ def record(items: Iterable[Mapping[str, Any]]) -> dict[tuple[str, str], float]:
             conn.execute("DELETE FROM listen_heard WHERE last_seen < ?", (now - KEEP_DAYS * 86400,))
             for item in items:
                 key = (str(item["source"]), str(item["ref"]))
-                extra = json.dumps({k: item[k] for k in _EXTRA if item.get(k) not in (None, "", [])},
-                                   ensure_ascii=False)
+                extra = {k: item[k] for k in _EXTRA if item.get(k) not in (None, "", [])}
+                row = conn.execute("SELECT extra FROM listen_heard WHERE source = ? AND ref = ?", key).fetchone()
+                if row is not None:
+                    # A sparser rescan (a topic query, no about-me hit) must
+                    # not erase what an earlier scan heard, as score's MAX
+                    # already keeps the loudest reading.
+                    try:
+                        kept = json.loads(row["extra"] or "{}")
+                    except ValueError:
+                        kept = {}
+                    if isinstance(kept, dict):
+                        extra = {**{k: v for k, v in kept.items() if k in _EXTRA}, **extra}
+                extra = json.dumps(extra, ensure_ascii=False)
                 conn.execute(
                     "INSERT INTO listen_heard (source, ref, title, url, link, score, comments, extra, first_seen, last_seen)"
                     " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"

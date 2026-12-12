@@ -22,6 +22,7 @@ is free: the inbox ignores a comment it already has.
 
 from __future__ import annotations
 
+import math
 from typing import Any, Mapping
 
 from .. import hand, stimuli
@@ -34,8 +35,29 @@ MAX_FETCH = 100
 WATCH_DEPTH = 20
 #: Parents followed up to find a comment's story.
 _ROOT_STEPS = 20
+#: Clock skew an item's time may run ahead of ours by and still be a time.
+_CLOCK_SLACK = 3600.0
 
 Json = dict[str, Any]
+
+
+def _time(item: Mapping[str, Any]) -> float | None:
+    """An item's time, or None when it is not a usable one: a string, a bool,
+    a huge int or a non-finite number from the answer must neither crash the
+    scan nor, as infinity, move a watch's last_seen past every real comment."""
+    value = item.get("time")
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    try:
+        at = float(value)
+    except OverflowError:
+        return None
+    # A finite time far ahead (10**18, or a millisecond stamp read as
+    # seconds) is no more a time HN sent than infinity is: filed, it would
+    # lift a watch's last_seen past every real comment after it.
+    if not math.isfinite(at) or abs(at) > 2**63 - 1 or at > hand.now() + _CLOCK_SLACK:
+        return None
+    return at
 
 
 def _screen(text: str, context: Mapping[str, Any]) -> Any:
@@ -93,6 +115,9 @@ class _Run:
         """One comment someone else wrote: screened, then into the inbox."""
         if not reads.alive(item) or self.mine(item):
             return
+        at = _time(item)
+        if at is None and "time" in item:
+            return  # unusable time: not filed; no time at all files at now, as before
         text = reads.plain(item.get("text"))
         if not text:
             return
@@ -111,7 +136,7 @@ class _Run:
             return
         payload: Json = {"story_id": story_id, "parent_id": parent.get("id"),
                          "url": f"{reads.ITEM_PAGE}{cid}", "to_teeny": self.mine(parent), **more}
-        if stimuli.add("hn", "comment", cid, text, who=author or None, payload=payload, at=item.get("time")):
+        if stimuli.add("hn", "comment", cid, text, who=author or None, payload=payload, at=at):
             self.counts["added"] += 1
 
 
@@ -119,22 +144,24 @@ def _own(run: _Run, days: int, max_items: int) -> int:
     """Teeny's own recent items, and the direct replies to each; how many
     were looked at."""
     got = reads.raw_user(run.me, run.api) if run.me else None
-    submitted = got.get("submitted") if isinstance(got, Mapping) and isinstance(got.get("submitted"), list) else []
     since = hand.now() - days * 86400
     looked = 0
-    for item_id in sorted((i for i in submitted if isinstance(i, int)), reverse=True)[:max_items]:
+    for item_id in sorted(reads.submitted_ids(got), reverse=True)[:max_items]:
         item = run.fetch(item_id)
         if item is None and run.truncated:
             break
         if not isinstance(item, Mapping):
             continue
-        if float(item.get("time") or 0) < since:
+        at = _time(item)
+        if at is None:
+            continue  # no usable time: not evidence the rest are old
+        if at < since:
             break  # newest first: the rest are older still
         if not reads.alive(item):
             continue
         looked += 1
         story_id = item.get("id") if item.get("type") != "comment" else None
-        for kid in item.get("kids") or []:
+        for kid in reads.kids(item):
             reply = run.fetch(kid)
             if reply is None and run.truncated:
                 return looked
@@ -158,7 +185,9 @@ def _watched(run: _Run, follow: Json) -> None:
     by_id = {root["id"]: root, **{c["id"]: c for c, _ in found}}
     newest = follow["last_seen"]
     for comment, _ in found:
-        at = float(comment.get("time") or 0)
+        at = _time(comment)
+        if at is None:
+            continue
         newest = max(newest, at)
         if at <= follow["last_seen"]:
             continue

@@ -581,6 +581,16 @@ class ReelTest(unittest.TestCase):
         self.assertEqual(row["job_id"], "music-job-1")
         self.assertEqual(err.detail["outcome"], "unknown")
 
+    def test_a_superscript_quote_is_an_odd_quote_not_a_crash(self):
+        # "²".isdigit() is True but int("²") raises: an odd quote books the
+        # cap and the accepted job is still followed to its track.
+        self.env(REEL_MUSIC="1")
+        api = FakeSurplus()
+        api.quote = "²"
+        out = reels.music({"style": "lo-fi"}, api=api, sleep=lambda _: None)["asset"]
+        self.assertEqual((out["status"], out["cost_usd"]), ("done", 0.414))
+        self.assertEqual((self.root / out["path"]).read_bytes(), MP3)
+
     def test_other_success_words_are_success(self):
         for word in ("completed", "success", "done", "SUCCEEDED"):
             with self.subTest(word=word):

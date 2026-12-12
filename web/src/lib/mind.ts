@@ -5,7 +5,7 @@
  */
 
 import { readApi } from './api'
-import type { Totals } from './ledger'
+import { isValidTotals, type Totals } from './ledger'
 
 export type Trigger = 'mention' | 'chart' | 'morning' | 'moon' | 'calendar' | 'task' | 'narrative' | 'article' | 'quote' | 'lore'
 export type Tone = 'friendly' | 'neutral' | 'negative' | 'hostile' | 'confused'
@@ -52,10 +52,71 @@ export interface MindFeed {
   reflections: Reflection[]
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
+function isCount(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
+}
+
+function isTimestamp(value: unknown): value is string {
+  return typeof value === 'string' && !Number.isNaN(Date.parse(value))
+}
+
+function isValidStatus(value: unknown): value is MindFeed['status'] {
+  if (!isRecord(value) || !isRecord(value.queue)) return false
+  return (
+    (value.mode === 'langgraph' || value.mode === 'simple') &&
+    typeof value.dryRun === 'boolean' &&
+    typeof value.model === 'string' &&
+    isCount(value.queue.pending) &&
+    isCount(value.queue.done) &&
+    isCount(value.queue.failed)
+  )
+}
+const TRIGGERS: Trigger[] = ['mention', 'chart', 'morning', 'moon', 'calendar', 'task', 'narrative', 'article', 'quote', 'lore']
+
+const TONES: Tone[] = ['friendly', 'neutral', 'negative', 'hostile', 'confused']
+
+const OUTCOMES: Outcome[] = ['posted', 'dry-run', 'skipped', 'held', 'failed']
+
+function isStringArray(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((v) => typeof v === 'string')
+}
+
+function isValidToolCall(value: unknown): value is ToolCall {
+  return isRecord(value) && typeof value.name === 'string' && typeof value.result === 'string'
+}
+
+function isValidReflection(value: unknown): value is Reflection {
+  if (!isRecord(value)) return false
+  return (
+    typeof value.id === 'string' &&
+    isTimestamp(value.at) &&
+    typeof value.trigger === 'string' && (TRIGGERS as string[]).includes(value.trigger) &&
+    typeof value.incoming === 'string' &&
+    typeof value.tone === 'string' && (TONES as string[]).includes(value.tone) &&
+    isStringArray(value.recalled) &&
+    Array.isArray(value.tools) && value.tools.every(isValidToolCall) &&
+    typeof value.thinking === 'string' &&
+    typeof value.said === 'string' &&
+    isStringArray(value.declined) &&
+    typeof value.outcome === 'string' && (OUTCOMES as string[]).includes(value.outcome) &&
+    (value.outcomeNote === undefined || typeof value.outcomeNote === 'string')
+  )
+}
+
 /** The live feed is GET /mind on the bot. Unreachable, it is empty and says so. */
 export async function loadMind(): Promise<MindFeed> {
   const feed = await readApi<MindFeed>('/mind', {
-    check: (body) => Array.isArray((body as MindFeed).reflections),
+    check: (body) =>
+      isRecord(body) &&
+      isTimestamp(body.generatedAt) &&
+      Array.isArray(body.reflections) &&
+      body.reflections.every(isValidReflection) &&
+      isValidStatus(body.status) &&
+      (body.totals === undefined || isValidTotals(body.totals)),
   })
   if (!feed) {
     return {
@@ -67,3 +128,4 @@ export async function loadMind(): Promise<MindFeed> {
   }
   return { ...feed, source: 'live' }
 }
+

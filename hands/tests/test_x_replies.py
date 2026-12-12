@@ -311,6 +311,26 @@ class Answering(Scratch):
             self.assertIn("skip", x_replies.answer_of(raw), raw)
         self.assertEqual(x_replies.answer_of('ok {"reply": " gm "} done'), {"reply": "gm"})
 
+    def test_a_turn_nested_too_deeply_is_a_skip_not_a_crash(self):
+        # json recurses per level: a turn nested past the limit is a
+        # RecursionError, not a ValueError, and it must still skip.
+        nested = "[" * 20000 + "]" * 20000
+        self.assertIn("skip", x_replies.answer_of('{"reply": ' + nested + "}"))
+
+    def test_a_hand_answer_nested_too_deeply_is_raw_not_a_crash(self):
+        from unittest import mock
+        import subprocess
+
+        # json recurses per level: a hand answer nested past the limit
+        # is a RecursionError, not a ValueError, and it must still read
+        # as raw like any other unreadable last line.
+        nested = "[" * 20000 + "]" * 20000
+        done = subprocess.CompletedProcess(args=["hands", "x"], returncode=0, stdout=nested + "\n", stderr="")
+        with mock.patch.object(x_replies.subprocess, "run", return_value=done):
+            code, out = x_replies._hands("x", [], None)
+        self.assertEqual(code, 0)
+        self.assertIn("raw", out)
+
 
 class Waiting(Scratch):
     def test_one_mention_per_conversation_the_most_worth_answering_first(self):

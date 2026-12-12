@@ -218,10 +218,24 @@ def check_paths(files: Iterable[str], root: Path) -> str | None:
 
 
 def _spec_words(item: Json) -> list[str]:
-    """The interface, failure modes and states as text: what the privacy check reads."""
+    """The interface, failure modes, states and the code it builds on as
+    text: what the privacy check reads."""
     return [str(item.get("interface") or ""),
             *(f"{m.get('when', '')} {m.get('then', '')}" for m in item.get("failure_modes") or [] if isinstance(m, dict)),
-            *(str(x) for x in item.get("states") or [])]
+            *(str(x) for x in item.get("states") or []),
+            *(f"{e.get('path')} {e.get('what')}" for e in item.get("existing") or [] if isinstance(e, dict))]
+
+
+def _existing_lines(item: Json, heading: str = "##") -> list[str]:
+    """What my code already does that the change builds on (cycle_exists.apply):
+    nothing for an item the check found nothing for."""
+    found = [e for e in item.get("existing") or [] if isinstance(e, dict) and e.get("path")]
+    if not found:
+        return []
+    return [f"{heading} Already in code",
+            "Extend or reuse these rather than building beside them:",
+            *[f"- `{e['path']}" + (f":{e['line']}" if e.get("line") else "") + "`"
+              + (f": {_clause(e['what'])}." if e.get("what") else "") for e in found], ""]
 
 
 def _spec_lines(item: Json, heading: str = "##") -> list[str]:
@@ -429,6 +443,7 @@ def render(item: Json, cycle: str, frozen: bool) -> str:
         "## What I would change",
         item["change"].strip(),
         "",
+        *_existing_lines(item),
         *_spec_lines(item),
         "## Where",
         *[f"- `{f}`" for f in item["files"]],
@@ -691,6 +706,7 @@ def brief(item: Json, issue: int | None, repo: str, frozen: bool) -> str:
         "## Change",
         item["change"].strip(),
         "",
+        *_existing_lines(item),
         *_spec_lines(item),
         "## Files",
         *[f"- `{f}`" for f in item["files"]],

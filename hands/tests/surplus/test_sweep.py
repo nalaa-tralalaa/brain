@@ -12,7 +12,7 @@ from wallet.test_evm import evm_quote
 from wallet import test_convert as lifi_fakes
 from x402 import test_fund as fakes
 from teeny_hands import hand, stimuli  # noqa: E402
-from teeny_hands.surplus import sweep  # noqa: E402
+from teeny_hands.surplus import settings as surplus_settings, sweep  # noqa: E402
 from teeny_hands.wallet import chains, reads, store  # noqa: E402
 
 SURPLUS = "0xb8750da63a6f9e65062e33604356f3dfe620e563"
@@ -100,7 +100,21 @@ class SweepTest(Scratch):
         with self.assertRaises(hand.Refused) as caught:
             sweep.sweep()
         self.assertEqual(caught.exception.detail["rule"], "caps")
+        for bad in ("1e-999999999", "1e-1000000", "1.00000000000000000000000000001"):
+            self.configure(SURPLUS_ADDRESS=SURPLUS, SURPLUS_KEEP_SOL=bad)
+            with self.assertRaises(hand.Refused, msg=bad) as caught:
+                sweep.sweep()
+            self.assertEqual(caught.exception.detail["rule"], "caps")
         self.assertEqual(self.moved(), [])
+
+    def test_an_underscored_or_exponent_amount_is_an_error(self):
+        # Decimal reads underscores, exponents and Unicode digits, so 5_0,
+        # 5e1 and the Arabic-Indic 50 would silently load as a $50 reserve.
+        for value in ("5_0", "5e1", "\u0665\u0660", ".50", "50.", "+50"):
+            with self.subTest(value=value), self.assertRaises(surplus_settings.SettingsError):
+                surplus_settings.load({"SURPLUS_ADDRESS": SURPLUS, "SURPLUS_KEEP_BASE_USD": value})
+        found = surplus_settings.load({"SURPLUS_ADDRESS": SURPLUS, "SURPLUS_KEEP_BASE_USD": "50.25"})
+        self.assertEqual(found.keep_base_micro, 50_250_000)
 
     # --- the payout -----------------------------------------------------------------------
 

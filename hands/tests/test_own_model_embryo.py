@@ -76,6 +76,9 @@ class WhatMayTrain(unittest.TestCase):
         self.assertEqual(clean.keep("send it to 2AF7CqwieUjUPALL7icuZtL3X7wENdjUjGBMmfV2pump"), "address")
         self.assertEqual(clean.keep("send it to 0x" + "ab" * 20), "address")
         self.assertEqual(clean.keep("we hit $3m mc today"), "price")
+        self.assertEqual(clean.keep("it costs $2.50 today"), "price")
+        self.assertEqual(clean.keep("it costs $1,234.56 today"), "price")
+        self.assertEqual(clean.keep("sold for $12,345,678.90"), "price")
         self.assertEqual(clean.keep("market cap is up"), "price")
         self.assertEqual(clean.keep("$1 by december, mark it"), "dated_prophecy")
 
@@ -230,6 +233,82 @@ class Release(unittest.TestCase):
                 release.main(str(run), str(Path(tmp) / "bundle"))
             self.assertIn("run.json", str(stop.exception))
             self.assertFalse((Path(tmp) / "bundle").exists())
+
+    def test_block_at_bans_added_tokens_and_list_vocab(self):
+        release = load("make_release")
+        with tempfile.TemporaryDirectory() as tmp:
+            bpe = Path(tmp) / "bpe.json"
+            bpe.write_text(json.dumps({
+                "model": {"vocab": {"hi": 0, "@": 7}},
+                "added_tokens": [
+                    {"id": 50, "content": "@handle"},
+                    {"id": 51, "content": "plain"},
+                    {"id": 7, "content": "@"},
+                ],
+            }), encoding="utf-8")
+            self.assertEqual(release.block_at({}, str(bpe))["bad_words_ids"], [[7], [50]])
+
+            unigram = Path(tmp) / "unigram.json"
+            unigram.write_text(json.dumps({
+                "model": {"vocab": [["<unk>", 0.0], ["@", -2.5], ["hello", -1.0]]},
+                "added_tokens": [{"id": 9, "content": "<@>"}],
+            }), encoding="utf-8")
+            self.assertEqual(release.block_at({}, str(unigram))["bad_words_ids"], [[1], [9]])
+
+    def test_loss_png_and_held_out_series_skip_non_finite_values(self):
+        release = load("make_release")
+        rows = [
+            {"stage": "base", "step": "0", "train_loss": "", "eval_loss": "2.9"},
+            {"stage": "books", "step": "10", "train_loss": "", "eval_loss": "nan"},
+            {"stage": "books", "step": "20", "train_loss": "", "eval_loss": "inf"},
+            {"stage": "books", "step": "30", "train_loss": "", "eval_loss": "2.7"},
+            {"stage": "chat", "step": "nan", "train_loss": "", "eval_loss": "4.1"},
+            {"stage": "chat", "step": "15", "train_loss": "", "eval_loss": "4.0"},
+        ]
+        series = release.held_out_series(rows)
+        self.assertEqual(series["books"], [(0.0, 2.9), (30.0, 2.7)])
+        self.assertEqual(series["voice"], [(45.0, 4.0)])
+
+        for bad_series in (
+            {"books": [(0.0, float("nan")), (10.0, float("inf"))], "voice": [(20.0, float("-inf"))]},
+            {"books": [(-5.0, 2.0), (-1.0, 1.5)]},
+            {"books": [(0.0, -1e308), (1.0, 1e308)]},
+        ):
+            data = release.png(bad_series, 64, 32)
+            self.assertTrue(data.startswith(b"\x89PNG\r\n\x1a\n"))
+
+    def test_main_writes_generation_config_when_missing_and_clears_broken_symlinks(self):
+        release = load("make_release")
+        with tempfile.TemporaryDirectory() as tmp:
+            run, bundle = Path(tmp) / "run", Path(tmp) / "bundle"
+            (run / "release").mkdir(parents=True)
+            (run / "release" / "model.safetensors").write_bytes(b"weights")
+            (run / "release" / "config.json").write_text(json.dumps({
+                "bos_token_id": 1, "eos_token_id": 2, "pad_token_id": 0,
+            }), encoding="utf-8")
+            (run / "release" / "tokenizer.json").write_text(json.dumps({
+                "model": {"vocab": {"hi": 0, "@": 7}},
+                "added_tokens": [{"id": 50, "content": "@handle"}],
+            }), encoding="utf-8")
+            (run / "loss.csv").write_text("stage,step,train_loss,eval_loss\nbase,0,,2.9\nchat,20,5.4,5.3\n", encoding="utf-8")
+            (run / "gen.json").write_text(json.dumps({"say:": {"embryo": ["ok"], "base": ["ok"]}}), encoding="utf-8")
+            (run / "evals.json").write_text(json.dumps({"base_books": 2.9, "final_books": 2.8,
+                                                        "base_chat": {"voice": 4.6}, "final_chat": {"voice": 3.4}}), encoding="utf-8")
+            (run / "run.json").write_text('{"fingerprint": "x"}', encoding="utf-8")
+            bundle.mkdir()
+            (bundle / "special_tokens_map.json").symlink_to(Path(tmp) / "missing-old-file")
+            (bundle / "model.safetensors").symlink_to(Path(tmp) / "missing-old-weights")
+            release.main(str(run), str(bundle))
+            self.assertFalse((bundle / "special_tokens_map.json").is_symlink())
+            self.assertFalse((bundle / "special_tokens_map.json").exists())
+            self.assertEqual((bundle / "model.safetensors").read_bytes(), b"weights")
+            gen_cfg = json.loads((bundle / "generation_config.json").read_text(encoding="utf-8"))
+            self.assertEqual(gen_cfg["bos_token_id"], 1)
+            self.assertEqual(gen_cfg["eos_token_id"], 2)
+            self.assertEqual(gen_cfg["pad_token_id"], 0)
+            self.assertEqual(gen_cfg["repetition_penalty"], 1.1)
+            self.assertEqual(gen_cfg["no_repeat_ngram_size"], 4)
+            self.assertEqual(gen_cfg["bad_words_ids"], [[7], [50]])
 
 
 class Trainer(unittest.TestCase):

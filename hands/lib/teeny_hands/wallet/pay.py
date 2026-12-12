@@ -57,7 +57,7 @@ the execute was sent is `in_doubt`, and an in-doubt payment is never retried.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal, DecimalException
 from typing import Any, Callable, Mapping
 
 from .. import hand
@@ -98,14 +98,17 @@ def amount_raw(value: Any, asset: str) -> int:
         raise hand.Refused("the amount is a decimal number", rule="amount")
     try:
         amount = Decimal(str(value).strip())
-    except (InvalidOperation, ValueError):
+    except (DecimalException, ValueError):
         raise hand.Refused("the amount is a decimal number", rule="amount") from None
     if not amount.is_finite() or amount <= 0:
         raise hand.Refused("the amount must be above zero", rule="amount")
-    raw = amount * (10 ** caps.DECIMALS[asset])
-    if raw != raw.to_integral_value():
-        raise hand.Refused(f"{asset} has {caps.DECIMALS[asset]} decimals", rule="amount")
-    return int(raw)
+    decimals = caps.DECIMALS[asset]
+    try:
+        return caps.decimal_to_units(amount, decimals)
+    except OverflowError:
+        raise hand.Refused("the amount is out of range", rule="amount") from None
+    except ValueError:
+        raise hand.Refused(f"{asset} has {decimals} decimals", rule="amount") from None
 
 
 def _names_tiny(value: Any) -> bool:

@@ -106,6 +106,43 @@ class CountTest(Base):
                 self.assertEqual(code, 2)
                 self.assertIn("until", err)
 
+    def test_a_flag_named_twice_is_a_usage_error_not_the_last_one(self):
+        # --days=2 --days=5 used to count 5 days and say nothing: the first
+        # value was discarded, so a call that named two windows got one of
+        # them silently. The same for until and source, in either spelling.
+        for argv in (("--days=2", "--days=5"), ("days=2", "--days", "5"),
+                     ("--until=yesterday", "--until=2026-12-03"),
+                     ("--source", str(self.diary.root), f"source={self.diary.root}")):
+            with self.subTest(argv=argv):
+                code, out, err = self.run_tool(*argv)
+                self.assertEqual(code, 2)
+                self.assertIsNone(out)
+                self.assertIn("twice", err)
+
+    def test_until_9999_12_30_and_max_today_do_not_overflow_receipt_files(self):
+        # 9999-12-30 passes parse_args (end + 1 day == 9999-12-31), so
+        # receipt_files must stop at last without computing date.max + 1 day.
+        self.assertEqual(
+            oc.receipt_files(dt.date(9999, 12, 30), dt.date(9999, 12, 31)),
+            ["receipts/9999/12/9999-12-30.jsonl", "receipts/9999/12/9999-12-31.jsonl"],
+        )
+        self.diary.write("9999-12-30", [receipt(1, "9999-12-30T10:00:00Z", "x.post", id="1")], head=1)
+        code, out, _ = self.run_tool("days=1", "until=9999-12-30")
+        self.assertEqual(code, 0)
+        self.assertTrue(out["source_ok"])
+        self.assertEqual(out["days"][0]["so_far"], 1)
+
+        # Even if `now` is on date.max, main() must not overflow max(end, today) + 1 day.
+        code, out, _ = self.run_tool("days=1", "until=9999-12-30",
+                                     now=dt.datetime(9999, 12, 31, 12, 0, tzinfo=dt.timezone.utc))
+        self.assertEqual(code, 0)
+        self.assertTrue(out["source_ok"])
+
+    def test_non_ascii_or_negative_snowflake_ids_are_ignored_by_x_id_date(self):
+        for bad in ("-1000000000000000000", -1000000000000000000, "١٢٣٤٥٦٧٨٩٠", True, "1_000"):
+            with self.subTest(post_id=bad):
+                self.assertIsNone(oc.x_id_date(bad))
+
     def test_until_yesterday_word(self):
         self.fixture()
         code, out, _ = self.run_tool("days=1", "until=yesterday", now=dt.datetime(2026, 12, 4, 9, 30,
@@ -175,6 +212,35 @@ class CountTest(Base):
         self.assertEqual(out["days"][0]["originals"], 1)
         self.assertEqual(out["days"][0]["ids"], ["1"])
 
+    def test_same_seq_twice_counts_once(self):
+        # The chain gives each receipt one seq: a second line repeating a
+        # seq, even naming a different post, is that receipt again, not a
+        # second original on the day.
+        self.diary.write("2026-12-04", [
+            receipt(1, "2026-12-03T08:00:00Z", "x.post", id="201"),
+            receipt(1, "2026-12-03T09:00:00Z", "x.post", id="202"),
+            receipt(2, "2026-12-04T08:00:00Z", "github.comment", id=1),
+        ], head=2)
+        code, out, _ = self.run_tool("days=1", "until=2026-12-03")
+        self.assertEqual(code, 0)
+        self.assertEqual(out["days"][0]["originals"], 1)
+        self.assertEqual(out["days"][0]["ids"], ["201"])
+        self.assertEqual(out["skipped"], 0)
+
+    def test_quote_of_a_dropped_duplicate_seq_id_is_a_self_quote(self):
+        # The dropped duplicate does not count, but its id is still mine:
+        # quoting it later must not count as quoting someone else.
+        self.diary.write("2026-12-04", [
+            receipt(3, "2026-12-03T08:00:00Z", "x.reply", id="900"),
+            receipt(3, "2026-12-03T09:00:00Z", "x.post", id="901"),
+            receipt(4, "2026-12-03T10:00:00Z", "x.quote", id="902", quote_of="901"),
+            receipt(5, "2026-12-04T08:00:00Z", "github.comment", id=1),
+        ], head=5)
+        code, out, _ = self.run_tool("days=1", "until=2026-12-03")
+        self.assertEqual(code, 0)
+        self.assertEqual(out["days"][0]["originals"], 0)
+        self.assertEqual(out["days"][0]["ids"], [])
+
     def test_row_missing_created_at_or_kind_is_skipped(self):
         no_at = receipt(2, "x", "x.post", id="2")
         del no_at["at"]
@@ -191,6 +257,49 @@ class CountTest(Base):
         self.assertEqual(out["skipped"], 4)
         self.assertEqual(out["days"][0]["originals"], 1)
 
+    def test_a_bool_or_non_positive_seq_and_a_bool_id_are_skipped(self):
+        # bool is an int in Python, so a receipt with seq true or id true
+        # used to count (the id as "True"); seq 0 and negative seqs counted
+        # too, though the chain's seqs start at 1.
+        rows = [receipt(1, "2026-12-03T08:00:00Z", "x.post", id="1"),
+                receipt(True, "2026-12-03T09:00:00Z", "x.post", id="2"),
+                receipt(0, "2026-12-03T10:00:00Z", "x.post", id="3"),
+                receipt(-4, "2026-12-03T11:00:00Z", "x.post", id="4"),
+                receipt(5, "2026-12-03T12:00:00Z", "x.post", id=True),
+                receipt(6, "2026-12-04T08:00:00Z", "github.comment", id=1)]
+        self.diary.write("2026-12-04", rows, head=6)
+        code, out, _ = self.run_tool("days=1", "until=2026-12-03")
+        self.assertEqual(code, 0)
+        self.assertEqual(out["skipped"], 4)
+        self.assertEqual(out["days"][0]["originals"], 1)
+        self.assertEqual(out["days"][0]["ids"], ["1"])
+
+    def test_a_quote_without_a_usable_quote_of_is_skipped_not_an_original(self):
+        # A quote counts as an original only when it quotes someone else's
+        # post, which the receipt's quote_of is the only evidence for. A
+        # missing, empty or wrong-shaped quote_of (true, a list wrapping my
+        # own post's id) says nothing about whose post it was, so reading
+        # Padded ids normalize on both sides, and a skipped quote does
+        # not mark its id seen: a usable receipt with that id still counts.
+        # it as someone else's invents an original.
+        rows = [receipt(1, "2026-12-03T08:00:00Z", "x.post", id=" 201 "),
+                receipt(2, "2026-12-03T09:00:00Z", "x.quote", id="205", quote_of=True),
+                receipt(3, "2026-12-03T10:00:00Z", "x.quote", id="206", quote_of=["201"]),
+                receipt(4, "2026-12-03T11:00:00Z", "x.quote", id="207"),
+                receipt(5, "2026-12-03T12:00:00Z", "x.quote", id="208", quote_of=""),
+                receipt(6, "2026-12-03T13:00:00Z", "x.quote", id="209", quote_of="777"),
+                receipt(7, "2026-12-03T14:00:00Z", "x.quote", id="210", quote_of="   "),
+                receipt(8, "2026-12-03T15:00:00Z", "x.quote", id="211", quote_of=" 201 "),
+                receipt(9, "2026-12-03T16:00:00Z", "x.quote", id="212", quote_of="   "),
+                receipt(10, "2026-12-03T17:00:00Z", "x.quote", id="212", quote_of="777"),
+                receipt(11, "2026-12-04T08:00:00Z", "github.comment", id=1)]
+        self.diary.write("2026-12-04", rows, head=11)
+        code, out, _ = self.run_tool("days=1", "until=2026-12-03")
+        self.assertEqual(code, 0)
+        self.assertEqual(out["skipped"], 6)
+        self.assertEqual(out["days"][0]["originals"], 3)
+        self.assertEqual(out["days"][0]["quotes"], 2)
+        self.assertEqual(out["days"][0]["ids"], ["201", "209", "212"])
 
     def test_row_with_out_of_range_offset_time_is_skipped_not_a_crash(self):
         # The same OverflowError #954 fixed in changed-since: fromisoformat
@@ -216,13 +325,13 @@ class FailureTest(Base):
             self.assertNotIn(key, out)
 
     def test_bad_days(self):
-        for bad in ("0", "-1", "31", "seven", "2.5"):
+        for bad in ("0", "-1", "31", "seven", "2.5", "٥", "1_0", "+7", " 7 ", "9" * 5000):
             with self.subTest(days=bad):
                 code, out, err = self.run_tool("--days", bad)
                 self.assertEqual(code, 2)
                 self.assertIsNone(out)
                 self.assertIn("usage:", err)
-        for argv in (["--bogus"], ["--days"], ["until=tomorrow"]):
+        for argv in (["--bogus"], ["--days"], ["until=tomorrow"], ["until=20261209"], ["until=2026-W49-3"]):
             with self.subTest(argv=argv):
                 code, _, err = self.run_tool(*argv)
                 self.assertEqual(code, 2)
@@ -266,6 +375,20 @@ class FailureTest(Base):
         code, out, _ = self.run_tool("days=1", read=lambda rel: oc.read_cli(str(cli), rel))
         self.assert_source_failed(code, out)
 
+    def test_a_broker_answer_that_is_not_utf8_is_a_source_error(self):
+        # read_cli decodes the broker's stdout as text inside subprocess.run,
+        # so an answer that is not UTF-8 used to escape as a
+        # UnicodeDecodeError traceback (exit 1) instead of the documented
+        # exit 3 with {"source_ok": false} and no counts.
+        cli = Path(self.tmp.name) / "teeny"
+        cli.write_bytes(b"#!/bin/sh\nprintf '\\377\\376'\n")
+        cli.chmod(cli.stat().st_mode | stat.S_IXUSR)
+        with self.assertRaises(oc.SourceError) as caught:
+            oc.read_cli(str(cli), "head.json")
+        self.assertIn("UTF-8", str(caught.exception))
+        code, out, _ = self.run_tool("days=1", read=lambda rel: oc.read_cli(str(cli), rel))
+        self.assert_source_failed(code, out)
+
     def test_broker_fetch_answers(self):
         cli = Path(self.tmp.name) / "teeny"
 
@@ -279,7 +402,9 @@ class FailureTest(Base):
         self.assertIsNone(oc.read_cli(str(cli), "receipts/2026/12/2026-12-09.jsonl"))
         for body in ({"status": "refused", "error": "reading the web is off"},
                      {"status": "ok", "http": 500, "text": ""},
-                     {"status": "ok", "http": 200, "text": "{}", "truncated": True}):
+                     {"status": "ok", "http": 200, "text": "{}", "truncated": True},
+                     {"status": "ok", "http": 200, "text": 123, "truncated": False},
+                     {"status": "ok", "http": 200, "text": ["not", "str"], "truncated": False}):
             answer(body)
             with self.subTest(body=body), self.assertRaises(oc.SourceError):
                 oc.read_cli(str(cli), "head.json")

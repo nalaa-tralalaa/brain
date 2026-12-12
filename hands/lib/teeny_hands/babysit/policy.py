@@ -191,7 +191,7 @@ def deploy_all_on() -> bool:
     """BABYSIT_DEPLOY_ALL (default on, with BABYSIT_SELF_MERGE): every merge
     to main deploys, a person's, an agent's or a contributor's, not only
     the babysitter's own (deploy.follow)."""
-    return self_merge_on() and hand.flag("BABYSIT_DEPLOY_ALL", True)
+    return self_merge_on() and hand.flag("BABYSIT_DEPLOY_ALL", True, safe=False)
 
 
 def eval_affected_on() -> bool:
@@ -208,7 +208,7 @@ def self_merge_all_on() -> bool:
 def sitter_on() -> bool:
     """The babysitter's agent reads every self-change and says merge, fix or
     close (sitter.py). On while BABYSIT_SELF_MERGE_ALL is; 0 turns it off."""
-    return self_merge_all_on() and hand.flag("BABYSIT_SITTER", True)
+    return self_merge_all_on() and hand.flag("BABYSIT_SITTER", True, safe=False)
 
 
 #: What Python would import as a module.

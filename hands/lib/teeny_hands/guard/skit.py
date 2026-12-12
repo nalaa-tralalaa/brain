@@ -175,12 +175,28 @@ HARM_TEENY = re.compile(r"\b(" + SEXUAL_WORDS + r"|" + HATE_HARM_WORDS + r")\b",
 MONEY_WORDS = (r"\$?tiny token|tiny coin|tokens?|coins?|crypto\w*|memecoin\w*|bitcoin|btc|ethereum|solana|nfts?|"
                r"airdrop\w*|presale|giveaway\w*|wallets?|seed phrase|invest\w*|stock tip|shares in|buy now|"
                r"to the moon|pump\w*|price target|guarantee\w*|link in bio|promo code|discount code")
+#: A cashtag: a letter and up to 15 letters, digits or underscores,
+#: matching a prefix with no trailing boundary, so $T, $TINY2,
+#: $TINY_TOO and a 17-letter ticker are all tickers here. The old arm
+#: (2 to 10 plain letters and a boundary) let every one of those
+#: through a shot, the post's words, a film's sound and narration.
+#: Only a letter straight before the dollar keeps it from counting,
+#: and then only for one character after it: the dollar in Ma$e is
+#: part of the word, while a longer cashtag glued to a word
+#: ("buy$TINY", "buy$tiny") is the pitch the old pattern caught, and
+#: so is one straight after a digit, an underscore or another dollar
+#: ("1000$DOGE", "_$TINY", "$$TINY"). film.py's MONEY carries its own
+#: copy of the cashtag arm on main (from #1120, which this branch
+#: predates); it should build on TICKER once the two meet, so they
+#: cannot drift apart.
+TICKER = (r"(?<![A-Za-z])\$[a-z][a-z0-9_]{0,15}"
+          r"|(?<=[A-Za-z])\$[a-z][a-z0-9_]{1,15}")
 #: (d) Teeny, its token and any money product, in the shots or the logline.
-ENDORSE_SHOT = re.compile(r"(\$[a-z]{2,10}\b|\b(teeny|teenydroid|tiny_terminal|tinyterminal_?|mascot|yellow robot|" + MONEY_WORDS + r")\b)", re.I)
+ENDORSE_SHOT = re.compile(r"(" + TICKER + r"|\b(teeny|teenydroid|tiny_terminal|tinyterminal_?|mascot|yellow robot|" + MONEY_WORDS + r")\b)", re.I)
 #: (d) In the post's own words: no token pitch beside a real figure. (Teeny's
 #: wallet is part of who it is, and may be named in its own voice.)
 ENDORSE_WORDS = re.compile(
-    r"(\$[a-z]{2,10}\b|\b(tiny token|tiny coin|crypto\w*|memecoin\w*|nfts?|airdrop\w*|presale|"
+    r"(" + TICKER + r"|\b(tiny token|tiny coin|crypto\w*|memecoin\w*|nfts?|airdrop\w*|presale|"
     r"giveaway\w*|buy now|to the moon|pump (it|the)|price target|link in bio|promo code)\b)", re.I)
 #: (d) A spoken line on a real issue: an election, a policy, money, a product
 #: claim. No longer screened (2026-11-22): the judge's `quote` rule reads

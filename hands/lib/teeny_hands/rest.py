@@ -59,7 +59,9 @@ _OPENER = urllib.request.build_opener(_NoRedirect)
 def _parse(body: bytes) -> Any:
     try:
         return json.loads(body)
-    except (ValueError, UnicodeDecodeError):
+    except (ValueError, UnicodeDecodeError, RecursionError):
+        # A body nested too deeply is unreadable, not a traceback: the
+        # callers turn a None into a RestError either way.
         return None
 
 

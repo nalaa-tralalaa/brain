@@ -283,7 +283,7 @@ class Ledger:
             data = json.loads(self.path.read_text())
         except FileNotFoundError:
             data = {}
-        except (OSError, ValueError):
+        except (OSError, ValueError, RecursionError):
             data, self.note = {}, "unreadable"
         if not isinstance(data, dict):
             data, self.note = {}, "not an object"
@@ -337,7 +337,7 @@ def _lost_to_provider(state: Path, command: str, slot: float) -> bool:
         try:
             line = json.loads(text)
             at = dt.datetime.fromisoformat(str(line["at"]).replace("Z", "+00:00")).timestamp()
-        except (ValueError, KeyError, TypeError):
+        except (ValueError, KeyError, TypeError, RecursionError):
             continue
         if at >= slot:
             since.append(line)

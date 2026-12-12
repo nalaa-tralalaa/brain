@@ -109,6 +109,13 @@ class RunTest(DataJobCase):
         self.assertIn("exited 3", datajob.run(self.brain, "crash", "{}")["error"])
         self.assertIn("stopped after 1 s", datajob.run(self.brain, "slow", "{}", timeout=1)["error"])
 
+    @needs_jail
+    def test_an_output_nested_too_deeply_is_not_json_not_a_crash(self):
+        # json recurses per level: a job output nested past the limit is a
+        # RecursionError, not a ValueError, and it is still not JSON.
+        # 9,998 levels is 19,996 characters, under MAX_STDOUT (20,000).
+        self.job("nested", "print('['*9998 + ']'*9998)\n")
+        self.assertIn("not JSON", datajob.run(self.brain, "nested", "{}")["error"])
     def test_names_and_sizes_are_checked_before_anything_runs(self):
         self.assertIn("bad data job name", datajob.run(self.brain, "../secrets", "{}")["error"])
         self.assertIn("no data job", datajob.run(self.brain, "missing", "{}")["error"])

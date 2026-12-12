@@ -59,8 +59,13 @@ _last_request = [0.0]
 
 def _base() -> str:
     value = hand.setting("CHAN_API_BASE", API_BASE) or API_BASE
-    parts = urllib.parse.urlsplit(value)
-    if parts.scheme != "https" and (parts.hostname or "").lower() not in _LOCAL:
+    try:
+        parts = urllib.parse.urlsplit(value)
+        _ = parts.port
+    except ValueError:
+        raise hand.HandError("CHAN_API_BASE must be https") from None
+    host = (parts.hostname or "").lower()
+    if not host or (parts.scheme != "https" and not (parts.scheme == "http" and host in _LOCAL)):
         raise hand.HandError("CHAN_API_BASE must be https")
     return value
 
@@ -110,10 +115,18 @@ def boards(value: str | None = None) -> list[str]:
 def thread_no(value: object, what: str = "NO") -> int:
     if isinstance(value, bool):
         raise hand.HandError(f'"{what}" must be a 4chan thread number')
-    try:
-        number = int(str(value).strip())
-    except ValueError:
-        raise hand.HandError(f'"{what}" must be a 4chan thread number') from None
+    if isinstance(value, int):
+        number = value
+    elif isinstance(value, str):
+        text = value.strip()
+        if not (text.isascii() and text.isdigit()):
+            raise hand.HandError(f'"{what}" must be a 4chan thread number')
+        try:
+            number = int(text)
+        except ValueError:
+            raise hand.HandError(f'"{what}" must be a 4chan thread number') from None
+    else:
+        raise hand.HandError(f'"{what}" must be a 4chan thread number')
     if not 0 < number < _MAX_NO:
         raise hand.HandError(f'"{what}" must be a 4chan thread number')
     return number

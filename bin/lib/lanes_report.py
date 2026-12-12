@@ -32,7 +32,7 @@ def caps(lanes_toml: Path) -> dict[str, dict[str, int | None]]:
     out: dict[str, dict[str, int | None]] = {}
     for lane in lanes if isinstance(lanes, list) else []:
         if isinstance(lane, dict) and isinstance(lane.get("id"), str):
-            out[lane["id"]] = {k: v if isinstance(v, int) and not isinstance(v, bool) else None
+            out[lane["id"]] = {k: v if isinstance(v, int) and not isinstance(v, bool) and v >= 0 else None
                                for k, v in (("daily", lane.get("daily_tokens")), ("thread_daily", lane.get("thread_daily_tokens")))}
     return out
 
@@ -50,7 +50,7 @@ def rows(ledger: Path, days: list[str]) -> list[tuple[str, dict[str, Any]]]:
             except json.JSONDecodeError:
                 continue
             if isinstance(row, dict) and isinstance(row.get("lane"), str) and isinstance(row.get("session"), str) \
-                    and isinstance(row.get("total"), int) and not isinstance(row.get("total"), bool):
+                    and isinstance(row.get("total"), int) and not isinstance(row.get("total"), bool) and row["total"] >= 0:
                 out.append((day, row))
     return out
 
@@ -80,13 +80,13 @@ def report(lanes_toml: Path, ledger: Path, days: int, today: dt.date | None = No
     for lane, l in lanes.items():
         cap = limits.get(lane, {}).get("daily")
         l["daily_cap"] = cap
-        l["days_over"] = sorted(d for (ln, d), n in lane_day.items() if ln == lane and cap and n > cap)
+        l["days_over"] = sorted(d for (ln, d), n in lane_day.items() if ln == lane and cap is not None and n > cap)
     top = sorted(threads.values(), key=lambda t: (-t["tokens"], t["session"], t["lane"]))[:TOP_THREADS]
     for t in top:
         cap = limits.get(t["lane"], {}).get("thread_daily")
         t["daily_cap"] = cap
         t["peak_day"] = max((n for (ln, s, _), n in thread_day.items() if ln == t["lane"] and s == t["session"]), default=0)
-        t["days_over"] = sorted(d for (ln, s, d), n in thread_day.items() if ln == t["lane"] and s == t["session"] and cap and n > cap)
+        t["days_over"] = sorted(d for (ln, s, d), n in thread_day.items() if ln == t["lane"] and s == t["session"] and cap is not None and n > cap)
     return {"days": span, "enforced": False, "lanes": dict(sorted(lanes.items())), "top_threads": top}
 
 

@@ -237,7 +237,7 @@ def _sq_lease(job_id: str, occurrence_ms: int) -> tuple[int, Json] | None:
         return None
     try:
         body = json.loads(row[1])
-    except ValueError:
+    except (ValueError, RecursionError):
         return None
     return (int(row[0] or 0), body) if isinstance(body, dict) else None
 

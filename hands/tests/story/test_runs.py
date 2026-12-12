@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import os
+import sqlite3
 import subprocess
 import tempfile
 import unittest
@@ -123,6 +124,44 @@ class SlotTest(RunsTest):
         self.assertEqual(got["in_doubt"], [{"slot_id": "2026-11-18:1500", "run_id": "r1", "intent": {"text": "the post"}}])
         self.assertFalse(self.claim("2026-11-18:1500", "r3")["claimed"])
         self.assertEqual(self.claim("2026-11-18:0430", "r4")["in_doubt"], [])
+
+    def test_a_long_intent_is_kept_as_readable_json_not_a_cut_off_string(self):
+        # slot-mark caps the stored intent at 8000 characters. Cutting the
+        # serialized JSON there stored text no reader could parse, so the
+        # next claim -- the one that marks a posting slot in doubt instead
+        # of letting it post twice -- crashed on json.loads. A long intent
+        # is kept as a truncated-but-valid record, and a row already cut
+        # off that way reads back the same instead of crashing the claim.
+        self.claim("2026-11-18:1500", "r1")
+        self.mark("2026-11-18:1500", "r1", "posting", intent={"text": "x" * 9000})
+        # Pin the writer itself, before any reader can repair the row: the
+        # stored text parses and stays within the cap. A quote-heavy intent
+        # (every quote escapes, doubling it) still keeps most of its head.
+        conn = sqlite3.connect(self.root / "state" / "hands.db")
+        raw = conn.execute("SELECT intent FROM studio_slots WHERE slot_id = '2026-11-18:1500'").fetchone()[0]
+        conn.close()
+        self.assertLessEqual(len(raw), 8000)
+        self.assertTrue(json.loads(raw)["truncated"])
+        got = self.claim("2026-11-18:1900", "rq")
+        intent = got["in_doubt"][0]["intent"]
+        self.assertTrue(intent["truncated"])
+        self.assertIn("x" * 100, intent["intent"])
+        self.mark("2026-11-18:1900", "rq", "posting", intent={"text": '"' * 9000})
+        got = self.claim("2026-11-18:2300", "r2")
+        quoted = got["in_doubt"][0]["intent"]
+        self.assertTrue(quoted["truncated"])
+        self.assertIn('\\"' * 1000, quoted["intent"])
+        self.claim("2026-11-18:0430", "r3")
+        self.mark("2026-11-18:0430", "r3", "posting", intent={"text": "y" * 9000})
+        conn = sqlite3.connect(self.root / "state" / "hands.db")
+        conn.execute("UPDATE studio_slots SET intent = ? WHERE slot_id = '2026-11-18:0430'",
+                     ('{"text": "' + "y" * 7989,))
+        conn.commit()
+        conn.close()
+        got = self.claim("2026-11-19:1500", "r4")
+        intent = got["in_doubt"][0]["intent"]
+        self.assertTrue(intent["truncated"])
+        self.assertIn("y" * 100, intent["intent"])
 
     def test_force_reclaims_for_the_operator(self):
         self.claim("s", "r1")

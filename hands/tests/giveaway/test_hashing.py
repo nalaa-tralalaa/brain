@@ -197,6 +197,72 @@ class DrawOrderTest(unittest.TestCase):
         draw.rpc = empty_rpc
         self.assertIsNone(draw._last_produced(0, 500_449))
 
+    def test_a_non_object_rpc_answer_is_a_hand_error_not_a_crash(self):
+        # A JSON list/string/number from the RPC is an unreadable answer,
+        # like the wallet RPC clients treat it, not an AttributeError.
+        from unittest import mock
+
+        from teeny_hands import hand
+
+        response = mock.MagicMock()
+        response.__enter__.return_value.read.return_value = b"[]"
+        with mock.patch.object(draw.hand, "setting", return_value="http://127.0.0.1/rpc"), \
+                mock.patch.object(draw.urllib.request, "urlopen", return_value=response):
+                    with self.assertRaises(hand.HandError):
+                        draw._http("getSlot", [draw.FINALIZED])
+
+    def test_an_rpc_answer_nested_too_deeply_is_a_hand_error_not_a_crash(self):
+        # A body nested past the JSON decoder's recursion limit raises
+        # RecursionError, not ValueError: still an unreadable answer,
+        # not a traceback out of the draw.
+        from unittest import mock
+
+        from teeny_hands import hand
+
+        response = mock.MagicMock()
+        response.__enter__.return_value.read.return_value = b"[" * 10000 + b"]" * 10000
+        with mock.patch.object(draw.hand, "setting", return_value="http://127.0.0.1/rpc"), \
+                mock.patch.object(draw.urllib.request, "urlopen", return_value=response):
+                    with self.assertRaises(hand.HandError) as caught:
+                        draw._http("getSlot", [draw.FINALIZED])
+        self.assertIn("sent something unreadable", str(caught.exception))
+
+    def test_a_slot_that_is_not_a_plain_number_is_no_seed(self):
+        # The seed slot decides the draw, so an RPC answer that names it
+        # with a bool, a fraction, a string or a slot outside the range
+        # asked is unreadable: it is never truncated, read as 1, or taken
+        # as a block nobody asked about, and it never crashes the draw.
+        from teeny_hands import hand
+
+        def rpc_answering(tip, blocks, when=1001):
+            def fake_rpc(method, params):
+                if method == "getSlot":
+                    return tip
+                if method == "getBlocks":
+                    return blocks
+                if method == "getBlockTime":
+                    return when
+                raise AssertionError(f"unexpected RPC {method}")
+
+            return fake_rpc
+
+        original = draw.rpc
+        self.addCleanup(setattr, draw, "rpc", original)
+        for tip, blocks, when in (
+            (True, [100], 1001),
+            (-5, [100], 1001),
+            (200, [120.9], 1001),
+            (200, ["120"], 1001),
+            (200, [True], 1001),
+            (200, [None], 1001),
+            (200, [999], 1001),  # outside the range asked
+            (200, "120", 1001),  # not a list of slots
+            (200, [100], True),
+        ):
+            draw.rpc = rpc_answering(tip, blocks, when)
+            with self.assertRaises(hand.HandError, msg=(tip, blocks, when)):
+                draw.seed_slot(1000.0)
+
     def test_no_seed_before_a_block_past_the_deadline_is_final(self):
         fake = FakeSolana(tip=12000)
         original = draw.rpc

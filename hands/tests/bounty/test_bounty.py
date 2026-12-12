@@ -120,6 +120,8 @@ class BountyTest(Scratch):
 
         refused("prize", prize_usdc="51")  # over WALLET_MAX_PER_TX_USD
         refused("prize", prize_usdc="0")
+        refused("prize", prize_usdc="1e999999999")
+        refused("prize", prize_usdc="1e-999999999")
         refused("deadline", deadline=iso(T0 + 60))
         refused("deadline", deadline=iso(T0 + 90 * DAY))
         refused("channels", channels=["telegram"])
@@ -217,6 +219,25 @@ class BountyTest(Scratch):
         posts_before = len(self.web.requests("POST", "/2/tweets"))
         out = actions.pick({"bounty_id": bounty_id, "entry_id": self.entry_id("alice"), "reasons": "funny", "text": f"bounty #{bounty_id}: @alice"})
         self.assertTrue(out["dry_run"])
+        self.assertEqual(self.row(bounty_id)["status"], "open")
+        self.assertEqual(len(self.web.requests("POST", "/2/tweets")), posts_before)
+
+    def test_a_pick_id_that_is_not_a_whole_number_names_nobody(self):
+        # int() would quietly turn 1.9 into entry 1, True into bounty 1 and
+        # "1_2" into 12: a mistyped id must be refused, not rounded onto a
+        # real entry and announced as the winner.
+        bounty_id = self.open_and_announce()
+        self.collect_entries(bounty_id)
+        alice = self.entry_id("alice")
+        body = {"bounty_id": bounty_id, "entry_id": alice, "reasons": "funny",
+                "text": f"bounty #{bounty_id}: @alice"}
+        posts_before = len(self.web.requests("POST", "/2/tweets"))
+        for bad in ({"entry_id": alice + 0.9}, {"entry_id": True},
+                    {"entry_id": f" {alice} "}, {"bounty_id": bounty_id + 0.9},
+                    {"bounty_id": True}):
+            with self.assertRaises(hand.Refused) as caught:
+                actions.pick({**body, **bad})
+            self.assertEqual(caught.exception.detail["rule"], "ids", bad)
         self.assertEqual(self.row(bounty_id)["status"], "open")
         self.assertEqual(len(self.web.requests("POST", "/2/tweets")), posts_before)
 

@@ -5,6 +5,8 @@ judge is a fake script, and hands.db is built here."""
 
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import os
 import shutil
@@ -503,6 +505,29 @@ class EvalJudge(Scratch):
         (self.evals / "metagrader" / "selected.json").write_text('{"program": {"name": ""}, "promoted": true}')
         with self.assertRaises(evals.EvalError):
             evals.judge(self.evals, REPO / "brain", self.base, self.cand, self.out, self.ask)
+
+
+class Cli(unittest.TestCase):
+    def test_a_candidates_file_nested_too_deeply_is_a_clean_error_not_a_traceback(self):
+        with tempfile.TemporaryDirectory() as d:
+            cand = Path(d) / "candidates.json"
+            cand.write_text("[" * 20000 + "]" * 20000, encoding="utf-8")
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                code = metagrader.main(["metagrader", "select", "evals", "brain", "pairs",
+                                        str(cand), "out", "--", "true"])
+            self.assertEqual(code, 1)
+            self.assertTrue(err.getvalue().startswith("metagrader: maximum recursion depth"),
+                            err.getvalue()[-200:])
+            self.assertNotIn("Traceback", err.getvalue())
+
+    def test_a_trailing_value_flag_is_a_usage_error_not_a_traceback(self):
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            code = metagrader.main(["metagrader", "select", "evals", "brain", "pairs",
+                                    "cand", "out", "--limit"])
+        self.assertEqual(code, 2)
+        self.assertNotIn("Traceback", err.getvalue())
 
 
 if __name__ == "__main__":

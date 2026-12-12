@@ -22,6 +22,7 @@ These are pure functions: no network, no files.
 
 from __future__ import annotations
 
+import math
 import re
 from typing import Any
 
@@ -93,6 +94,16 @@ def clock(beats: list[Json], words: list[Json], beat_max: float = BEAT_MAX) -> J
     if sum(counts) != len(words):
         raise hand.Refused(f"the narration was read as {len(words)} words, and its text has {sum(counts)}",
                            rule="clock")
+    previous_end = 0.0
+    for word in words:
+        start = word.get("start") if isinstance(word, dict) else None
+        end = word.get("end") if isinstance(word, dict) else None
+        if (isinstance(start, bool) or isinstance(end, bool)
+                or not isinstance(start, (int, float)) or not isinstance(end, (int, float))
+                or not math.isfinite(start) or not math.isfinite(end)
+                or not previous_end <= start <= end):
+            raise hand.Refused("the narration timings are not in order", rule="clock")
+        previous_end = float(end)
     if not any(counts):
         raise hand.Refused("a film has no narration", rule="clock")
     # Each spoken beat's first and last word.

@@ -48,6 +48,7 @@ import datetime as dt
 import json
 import os
 import re
+import sqlite3
 import sys
 import tomllib
 from pathlib import Path
@@ -209,7 +210,7 @@ def _jsonl(path: Path) -> list[Json]:
     for line in lines:
         try:
             entry = json.loads(line)
-        except ValueError:
+        except (ValueError, RecursionError):
             continue
         if isinstance(entry, dict):
             out.append(entry)
@@ -518,6 +519,10 @@ def main(argv: list[str]) -> int:
         return 0
     except LadderError as exc:
         print(json.dumps({"ok": False, "status": "fail", "detail": str(exc)}))
+        return 2
+    except sqlite3.Error as exc:
+        print(json.dumps({"ok": False, "status": "fail",
+                          "detail": f"the ledger could not be read: {exc}"}))
         return 2
 
 

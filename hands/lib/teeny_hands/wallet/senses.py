@@ -35,7 +35,7 @@ from __future__ import annotations
 import base64
 import binascii
 import datetime as _dt
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal, DecimalException
 from typing import Any, Mapping
 
 from .. import hand, stimuli
@@ -76,13 +76,21 @@ def dust_floors() -> dict[str, int]:
     floors: dict[str, int] = {}
     for asset, default in DUST_DEFAULTS.items():
         key = f"WALLET_DUST_{asset}"
+        decimals = caps.DECIMALS[asset]
+        msg = f"{key} is an amount of {asset}, at most {decimals} decimals (0 switches it off)"
+        raw = hand.setting(key, default)
+        if isinstance(raw, bool):
+            raise hand.Refused(msg, rule="dust")
         try:
-            value = Decimal(str(hand.setting(key, default)).strip()) * 10 ** caps.DECIMALS[asset]
-        except InvalidOperation:
-            value = Decimal("NaN")
-        if not value.is_finite() or value < 0 or value != value.to_integral_value():
-            raise hand.Refused(f"{key} is an amount of {asset}, at most {caps.DECIMALS[asset]} decimals (0 switches it off)", rule="dust")
-        floors[asset] = int(value)
+            amount = Decimal(str(raw).strip())
+        except (DecimalException, ValueError):
+            raise hand.Refused(msg, rule="dust") from None
+        if not amount.is_finite() or amount < 0:
+            raise hand.Refused(msg, rule="dust")
+        try:
+            floors[asset] = caps.decimal_to_units(amount, decimals)
+        except (OverflowError, ValueError):
+            raise hand.Refused(msg, rule="dust") from None
     return floors
 
 

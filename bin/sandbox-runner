@@ -25,9 +25,16 @@ import sandbox  # noqa: E402
 
 def setting(name: str, default: str | None = None) -> int:
     value = os.environ.get(name, default)
-    if value is None or not value.isdigit():
+# isdigit() is True for superscripts ("²") but int() refuses them, so a
+# setting written with one crashed the runner instead of refusing to start.
+    if value is None or not value.isdecimal():
         sys.exit(f"sandbox-runner: {name} must be a uid or gid")
-    return int(value)
+    try:
+        return int(value)
+    except ValueError:
+        # int() also refuses over-long digit strings (Python's 4300-digit
+        # limit), so treat those as a refusal too, not a crash.
+        sys.exit(f"sandbox-runner: {name} must be a uid or gid")
 
 
 if len(sys.argv) != 3:

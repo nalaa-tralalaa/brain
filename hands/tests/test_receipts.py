@@ -299,6 +299,14 @@ class ReceiptsTest(ReceiptsCase):
         for bit in PRIVATE + ("never made it",):
             self.assertNotIn(bit, text)
 
+    def test_receipts_reads_a_ledger_that_is_not_a_database_as_a_clean_error(self):
+         (self.root / "state" / "hands.db").write_bytes(b"not a database, just text padding padding")
+         out = self.scratch / "out"
+         code, result = self.run_receipts("--preview", str(out))
+         self.assertEqual(code, 1, result)
+         self.assertFalse(result["ok"])
+         self.assertIn("the ledger could not be read", result["error"])
+    
     def test_a_tiny_buy_that_went_out_becomes_a_receipt_of_references_only(self):
         from teeny_hands.wallet import store as wallet_store
 
@@ -1128,6 +1136,24 @@ class SelfFilesTest(ReceiptsCase):
         (folder / f".{diary_self._key('self/models/b/README.md', 'x')}.txt.tmp").write_text("half")
         self.assertIsNone(diary_self._cached(folder, "self/models/b/README.md", "x"))
 
+    def test_a_line_nested_too_deeply_reads_as_no_line_not_a_crash(self):
+        import diary_self  # noqa: PLC0415
+
+        # _line() reads state/diary-self/line.json catching only
+        # (OSError, ValueError): nested deeper than the interpreter can
+        # parse it raises RecursionError, not ValueError, and the receipts
+        # run dies on a raw traceback instead of reading no line — the
+        # same gap #1028 closed for diary-days' withheld file. The line
+        # only orders pieces waiting for the guard, so no line is the
+        # safe fallback, like a missing file.
+        deep = "[" * 20000 + "]" * 20000
+        line_path = self.root / "state" / "diary-self" / "line.json"
+        line_path.parent.mkdir(parents=True, exist_ok=True)
+        line_path.write_text(deep)
+        self.assertEqual(diary_self._line(), {})
+        line_path.write_text('{"abc": 3}')
+        self.assertEqual(diary_self._line(), {"abc": 3})
+
     def test_the_hourly_run_pushes_only_self(self):
         bare = self.remote()
         self.seed()
@@ -1324,6 +1350,33 @@ class MemorySnapshotsTest(ReceiptsCase):
         self.assertEqual((seq, stamps), (2, {"20260913T203000Z-night", "20260914T083000Z-midday"}))
         code, out = self.run_receipts()
         self.assertEqual(out["memory"]["published"], [])  # never twice
+
+    def test_a_line_nested_too_deeply_refuses_instead_of_crashing(self):
+        # verify() promises Refused on any break, and read_snapshot()
+        # returns None for a head that is not a snapshot: a line nested
+        # deeper than the interpreter can parse raises RecursionError,
+        # not ValueError, so it must be refused the same way a line that
+        # is not JSON is. The same gap as #1028 (diary-days), in the
+        # memory chain's own readers.
+        deep = "[" * 20000 + "]" * 20000
+        broken = self.root / "broken-memory"
+        (broken / "memory").mkdir(parents=True)
+        (broken / "memory" / "chain.jsonl").write_text(deep + "\n", encoding="ascii")
+        with self.assertRaises(hand.Refused):
+            receipts.diary_memory.verify(broken)
+        (broken / "memory" / "chain.jsonl").write_text("", encoding="ascii")
+        (broken / "memory" / "head.json").write_text(deep, encoding="ascii")
+        with self.assertRaises(hand.Refused):
+            receipts.diary_memory.verify(broken)
+        snap = self.root / "state" / "dream" / "snapshots"
+        snap.mkdir(parents=True, exist_ok=True)
+        path = snap / "20260914T083000Z-midday.md"
+        path.write_text(f"---\n{deep}\n---\n# page\n", encoding="utf-8")
+        self.assertIsNone(receipts.diary_memory.read_snapshot(path))
+        withheld = self.root / "state" / "dream" / "withheld.json"
+        withheld.parent.mkdir(parents=True, exist_ok=True)
+        withheld.write_text(deep, encoding="utf-8")
+        self.assertEqual(receipts.diary_memory._withheld(), {})
 
     def test_private_details_are_redacted_before_anything_else(self):
         bare = self.remote()

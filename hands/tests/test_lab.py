@@ -204,6 +204,31 @@ class LabTest(unittest.TestCase):
         self.assertEqual([(e["id"], e["n"]) for e in ledger.score()["expired"]], [(1, 2)])
         self.assertIn("2 of 3 planned posts", ledger.lessons()["lessons"][0]["lesson"])
 
+    def test_a_views_post_awaiting_impressions_keeps_a_short_experiment_open(self):
+        # A views experiment is measured by impressions, which a checkpoint
+        # row may not carry yet (likes first, impressions at a later
+        # checkpoint): that post is pending on the metric, so the grace
+        # past the deadline holds the experiment open for it instead of
+        # concluding it unclear the moment the deadline passes.
+        ledger.propose(body(metric="views", posts=2, deadline_days=2))
+        self.x_post("1", 30, T0 + 1000, fmt="take")  # impressions 300
+        conn = x_metrics.db()
+        posting_rules.record_post(conn, "2", "post", "post 2", created_at=T0 + 2000, format="take")
+        conn.execute("INSERT INTO x_post_metrics (post_id, checkpoint, at, likes, replies, reposts, quotes, impressions)"
+                     " VALUES ('2', 1, ?, 5, 0, 0, 0, NULL)", (T0 + 3600,))
+        conn.commit()
+        self.at(T0 + 2 * DAY + 60)
+        out = ledger.score()
+        self.assertEqual(out["expired"], [])
+        self.assertEqual([(s["n"], s["written"], s["pending"]) for s in out["scored"]], [(1, 2, 1)])
+        conn.execute("INSERT INTO x_post_metrics (post_id, checkpoint, at, likes, replies, reposts, quotes, impressions)"
+                     " VALUES ('2', 24, ?, 7, 0, 0, 0, 500)", (T0 + 2 * DAY,))
+        conn.commit()
+        self.at(T0 + 3 * DAY)
+        out = ledger.score()
+        self.assertEqual(out["expired"], [])
+        self.assertEqual([(s["n"], s["avg"], s["pending"], s["due"]) for s in out["scored"]], [(2, 400, 0, True)])
+
     def test_a_tagged_post_not_yet_measured_is_not_a_stale_experiment(self):
         # The stale rule asks whether any post carried the format, not whether one has numbers.
         ledger.propose(body(posts=1, deadline_days=20))

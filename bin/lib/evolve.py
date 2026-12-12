@@ -411,16 +411,19 @@ def dry_run() -> bool:
 def read_jsonl(path: Path) -> list[Json]:
     out = []
     try:
-        lines = path.read_text(encoding="utf-8").splitlines()
+        raw_lines = path.read_bytes().split(b"\n")
     except FileNotFoundError:
         return out
-    for line in lines:
-        line = line.strip()
+    for raw_line in raw_lines:
+        try:
+            line = raw_line.decode("utf-8").strip()
+        except UnicodeDecodeError:
+            continue
         if not line:
             continue
         try:
             value = json.loads(line)
-        except ValueError:
+        except (ValueError, RecursionError):
             continue
         if isinstance(value, dict):
             out.append(value)
@@ -445,32 +448,76 @@ def write_json(path: Path, value: Any) -> None:
 MAX_JSON_STARTS = 8
 
 
+def _carries_lone_surrogate(value: Any) -> bool:
+    """Whether VALUE, or a string nested in it (keys included), holds a lone
+    surrogate: a `\\ud800`-`\\udfff` a model's JSON escape can carry, which
+    strict UTF-8 cannot encode, so no file, prompt or pull request of it can
+    be written. Iterative: the walk keeps its own stack on the heap, so
+    checking a deeply nested value cannot itself overflow the
+    interpreter's stack. A value nested past the stack never reaches this
+    walk at all: the decoder raises RecursionError first."""
+    stack = [value]
+    while stack:
+        item = stack.pop()
+        if isinstance(item, str):
+            if any(0xD800 <= ord(ch) <= 0xDFFF for ch in item):
+                return True
+        elif isinstance(item, Mapping):
+            stack.extend(item.keys())
+            stack.extend(item.values())
+        elif isinstance(item, list):
+            stack.extend(item)
+    return False
+
+
 def first_json(text: str) -> Any:
     """The first JSON object in a model's answer, in a code fence or not.
     A raw newline or tab inside a string is taken as written (models write
     markdown hypotheses that way), and a `{` in a line of prose before the
     answer is stepped over: the first of the next few that parses wins. An
-    answer cut off mid-string still fails, saying so."""
+    answer cut off mid-string still fails, saying so. So does one carrying
+    a lone surrogate: JSON allows the escape, but strict UTF-8 cannot write
+    it, so the answer could never be saved, shown or published; it is
+    stepped over the same way, and failing that the turn is asked once more
+    (see _json_turn)."""
     text = text.strip()
     if text.startswith("```"):
         text = text.split("\n", 1)[1] if "\n" in text else ""
         text = text.rsplit("```", 1)[0]
     decoder = json.JSONDecoder(strict=False)
-    start, first_error = text.find("{"), None
+    start, first_error, surrogate_error = text.find("{"), None, None
     if start < 0:
         raise EvolveError("no JSON in the answer")
     for _ in range(MAX_JSON_STARTS):
         try:
-            value, _ = decoder.raw_decode(text[start:])
+            value, end = decoder.raw_decode(text[start:])
         except json.JSONDecodeError as exc:
             first_error = first_error or exc
+        except RecursionError:
+            # An answer nested past the interpreter's stack is not JSON I
+            # can read, the same as one cut off mid-string: say so instead
+            # of crashing the turn with a traceback.
+            first_error = first_error or "nested too deeply"
         else:
             if isinstance(value, dict):
+                if _carries_lone_surrogate(value):
+                    # The surrogate is the reason this answer cannot be used:
+                    # keep it apart from the first decode error, so a `{` in
+                    # prose failing first does not hide it from the retry.
+                    surrogate_error = surrogate_error or ("a lone surrogate (\\ud800-\\udfff): "
+                                                          "text strict UTF-8 cannot write")
+                    # A rejected answer is one answer, nested objects included:
+                    # resume after its end, so a clean object nested inside it
+                    # is not read as a separate answer (review on #1131).
+                    start = text.find("{", start + end)
+                    if start < 0:
+                        break
+                    continue
                 return value
         start = text.find("{", start + 1)
         if start < 0:
             break
-    raise EvolveError(f"not JSON: {first_error}")
+    raise EvolveError(f"not JSON: {surrogate_error or first_error}")
 
 
 def run_json(argv: list[str], env: Mapping[str, str] | None = None, timeout: float = 120) -> Any:
@@ -484,7 +531,7 @@ def run_json(argv: list[str], env: Mapping[str, str] | None = None, timeout: flo
         return None
     try:
         return json.loads(done.stdout)
-    except ValueError:
+    except (ValueError, RecursionError):
         return None
 
 
@@ -638,6 +685,19 @@ def archive() -> dict[str, Json]:
     return entries
 
 
+def _gen(value: Any) -> int | float:
+    """A generation as a number for sorting. The archive's own writer stores
+    an int, but a hand-edited or torn line may carry anything else, and
+    comparing an int generation with a string one raises TypeError and kills
+    the run; carried_back guards the same field with isinstance before int().
+    A non-finite float (NaN from a hand-edited archive line, inf from 1e999)
+    compares False either way, so it could sit ahead of genuinely newer
+    generations; it sorts as 0."""
+    if isinstance(value, float):
+        return value if math.isfinite(value) else 0
+    return value if isinstance(value, int) else 0
+
+
 def seed_entry() -> Json:
     return {"id": SEED_ID, "parent": None, "verdict": "seed", "gate": {"ok": True, "checks": []},
             "scores": None, "at": iso(now())}
@@ -699,7 +759,7 @@ def summary(entries: Mapping[str, Json]) -> Json:
             out["learning"] = e["learning"].get("id")
         return out
 
-    recent = sorted(real, key=lambda e: (e.get("gen") or 0, e.get("cand") or 0))[-12:]
+    recent = sorted(real, key=lambda e: (_gen(e.get("gen")), _gen(e.get("cand"))))[-12:]
     merged = [brief_of(e) for e in real if e.get("merged_at")]
     return {"entries": len(real), "verdicts": verdicts, "recent": [brief_of(e) for e in recent],
             "open": [brief_of(e) for e in open_prs(entries)], "merged": merged[-10:]}
@@ -860,7 +920,7 @@ def history(entries: Mapping[str, Json], item_id: str) -> list[Json]:
     oldest first."""
     return sorted((e for e in entries.values() if isinstance(e.get("learning"), Mapping)
                    and e["learning"].get("id") == item_id),
-                  key=lambda e: (e.get("gen") or 0, e.get("cand") or 0))
+                  key=lambda e: (_gen(e.get("gen")), _gen(e.get("cand"))))
 
 
 def carries(entry: Mapping[str, Any], item: Learning) -> bool:
@@ -1415,8 +1475,15 @@ def git_env() -> dict[str, str]:
 
 def git(where: list[str], *args: str, check: bool = True, input: str | None = None,
         env: Mapping[str, str] | None = None) -> str:
-    done = subprocess.run(["git", *where, "-c", "core.hooksPath=/dev/null", *args], capture_output=True,
-                          text=True, env={**git_env(), **(env or {})}, input=input)
+    try:
+        done = subprocess.run(["git", *where, "-c", "core.hooksPath=/dev/null", *args], capture_output=True,
+                              text=True, encoding="utf-8", env={**git_env(), **(env or {})}, input=input)
+    except UnicodeError:
+        # A candidate tree can hold a name or a file's text that is not
+        # UTF-8 (a lab core writing raw bytes); git's -z name lists and its
+        # diff print those bytes as they are. That candidate is refused
+        # like any other git failure, not a decode crash of the run.
+        raise EvolveError(f"git {' '.join(args[:3])}: what git printed is not UTF-8") from None
     if check and done.returncode != 0:
         raise EvolveError(f"git {' '.join(args[:3])}: {done.stderr.strip()[-400:]}")
     return done.stdout
@@ -1844,8 +1911,14 @@ class AskProposer:
                 f"evolve:{request['gen']}:{request['cand']}:{uuid.uuid4().hex[:8]}"]
         for attempt in range(2 if retry else 1):
             try:
-                done = subprocess.run(argv, input=message, capture_output=True, text=True, env=code_env(),
-                                      timeout=900)
+                done = subprocess.run(argv, input=message, capture_output=True, text=True, encoding="utf-8",
+                                      env=code_env(), timeout=900)
+            except UnicodeDecodeError:
+                # The agent answers UTF-8 text (named above, so the locale
+                # never decides); bytes that are not UTF-8 are a turn that
+                # never answered, deferred like a timeout, never repaired
+                # into an answer and never a crash out of the generation.
+                raise ProposerTurnFailed("the proposer's turn answered bytes that are not UTF-8 text") from None
             except subprocess.TimeoutExpired:
                 raise ProposerTurnFailed("the proposer's turn took over 900 s") from None
             except OSError as exc:
@@ -1880,6 +1953,8 @@ class FileProposer:
             path = self.folder / f"cand-{request['cand']}.json"
         try:
             return json.loads(path.read_text(encoding="utf-8"))
+        except RecursionError:
+            raise EvolveError(f"{path}: nested too deeply") from None
         except (OSError, ValueError) as exc:
             raise EvolveError(f"{path}: {exc}") from None
 
@@ -1888,6 +1963,8 @@ class FileProposer:
         path = self.folder / f"fix-{request['slug']}.json"
         try:
             return json.loads(path.read_text(encoding="utf-8"))
+        except RecursionError:
+            raise EvolveError(f"{path}: nested too deeply") from None
         except (OSError, ValueError) as exc:
             raise EvolveError(f"{path}: {exc}") from None
 
@@ -1899,6 +1976,8 @@ class FileProposer:
             return None
         try:
             return json.loads(path.read_text(encoding="utf-8"))
+        except RecursionError:
+            raise EvolveError(f"{path}: nested too deeply") from None
         except (OSError, ValueError) as exc:
             raise EvolveError(f"{path}: {exc}") from None
 
@@ -1964,8 +2043,10 @@ class EvolverProposer:
         argv = [str(CODE / "bin" / "ask"), "--agent", self.cfg["EVOLVE_EVOLVER_AGENT"], "--cwd", str(tree),
                 "--thread", f"evolve:{request['gen']}:{request['cand']}:{uuid.uuid4().hex[:8]}"]
         try:
-            done = subprocess.run(argv, input=message, capture_output=True,
-                                  text=True, env=code_env(**lab.env()), timeout=1800)
+            done = subprocess.run(argv, input=message, capture_output=True, text=True, encoding="utf-8",
+                                  env=code_env(**lab.env()), timeout=1800)
+        except UnicodeDecodeError:
+            raise EvolveError("the evolver's turn answered bytes that are not UTF-8 text") from None
         except subprocess.TimeoutExpired:
             raise EvolveError("the evolver's turn took over 1800 s") from None
         finally:
@@ -2681,7 +2762,7 @@ def tried_before(entries: Mapping[str, Json], learning: Mapping[str, Any], files
         touched = sorted(_patch_files(e) & files) if files and not same else []
         if same or touched:
             rows.append((e, touched))
-    rows = sorted(rows, key=lambda r: (r[0].get("gen") or 0, r[0].get("cand") or 0))
+    rows = sorted(rows, key=lambda r: (_gen(r[0].get("gen")), _gen(r[0].get("cand"))))
     settling = [r for r in rows if not r[1] and _settles(r[0])]
     kept = rows[-MAX_TRIED:]
     if settling and settling[-1] not in kept:
@@ -2829,7 +2910,7 @@ class SearchBudget:
     def used(self) -> int:
         try:
             value = json.loads(self.path.read_text(encoding="utf-8")).get("used")
-        except (OSError, ValueError, AttributeError):
+        except (OSError, ValueError, RecursionError, AttributeError):
             return 0
         return value if isinstance(value, int) else 0
 
@@ -3025,7 +3106,7 @@ def pending_research(gdir: Path, i: int, learning: Mapping[str, Any]) -> Json:
     and the searches run on them ({} when there is none)."""
     try:
         saved = json.loads((gdir / f"cand-{i}.research.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return {}
     if (isinstance(saved, dict) and isinstance(saved.get("pending"), dict)
             and (saved.get("learning") or {}).get("hash") == learning.get("hash")):
@@ -3038,7 +3119,7 @@ def saved_research(gdir: Path, i: int, learning: Mapping[str, Any]) -> Json | No
     learning's text."""
     try:
         saved = json.loads((gdir / f"cand-{i}.research.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return None
     if (isinstance(saved, dict) and isinstance(saved.get("research"), dict)
             and (saved.get("learning") or {}).get("hash") == learning.get("hash")):
@@ -3258,7 +3339,9 @@ class AskReviewer:
             argv += ["--model", self.model]
         try:
             done = subprocess.run(argv, input='Answer with JSON only: {"verdict": "approve", "findings": []}',
-                                  capture_output=True, text=True, env=code_env(), timeout=300)
+                                  capture_output=True, text=True, encoding="utf-8", env=code_env(), timeout=300)
+        except UnicodeDecodeError:
+            raise ReviewTurnFailed("the reviewer's probe answered bytes that are not UTF-8 text") from None
         except (subprocess.TimeoutExpired, OSError) as exc:
             raise ReviewTurnFailed(f"the reviewer's probe did not finish: {exc}"[:300]) from None
         if done.returncode != 0:
@@ -3271,7 +3354,9 @@ class AskReviewer:
             argv += ["--model", self.model]
         try:
             done = subprocess.run(argv, input=render_review(request), capture_output=True, text=True,
-                                  env=code_env(), timeout=900)
+                                  encoding="utf-8", env=code_env(), timeout=900)
+        except UnicodeDecodeError:
+            raise ReviewTurnFailed("the reviewer's turn answered bytes that are not UTF-8 text") from None
         except (subprocess.TimeoutExpired, OSError) as exc:
             raise ReviewTurnFailed(f"the reviewer's turn did not finish: {exc}"[:300]) from None
         if done.returncode != 0:
@@ -3296,6 +3381,8 @@ class FileReviewer:
             if path.is_file():
                 try:
                     return json.loads(path.read_text(encoding="utf-8"))
+                except RecursionError:
+                    raise EvolveError(f"{path}: nested too deeply") from None
                 except (OSError, ValueError) as exc:
                     raise EvolveError(f"{path}: {exc}") from None
         return {"verdict": "approve", "findings": [], "note": "the operator's own proposal: no reviewer turn"}
@@ -3647,7 +3734,11 @@ def _judge_notes(entry: Mapping[str, Any], heldout_ids: set[str]) -> list[Json]:
         return []
     try:
         report = json.loads((evolve_dir() / rel).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
+        return []
+    # A report that parses but is not an object (a list, a string) has no
+    # pairs: it reads as no notes, the same fallback as an unreadable one.
+    if not isinstance(report, dict):
         return []
     return lost_pairs(report, heldout_ids)[:6]
 
@@ -4633,7 +4724,7 @@ def affected(cand: Json) -> Json:
         saved = json.loads(path.read_text(encoding="utf-8"))
         if isinstance(saved, dict) and isinstance(saved.get("tasks"), list):
             return saved
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         pass
     tree = evolve_dir() / cand["worktree"]
     done = _eval(["affected", "--root", str(tree), "--base", cand["base"]], code_env(), timeout=600)
@@ -4641,7 +4732,7 @@ def affected(cand: Json) -> Json:
         raise EvolveError(f"bin/eval affected failed: {(done.stderr.strip() or done.stdout.strip())[-300:]}")
     try:
         got = json.loads(done.stdout)
-    except ValueError:
+    except (ValueError, RecursionError):
         raise EvolveError("bin/eval affected did not answer JSON") from None
     if not isinstance(got, dict) or not isinstance(got.get("tasks"), list):
         raise EvolveError("bin/eval affected answered no task list")
@@ -4664,7 +4755,7 @@ def _ran(run: Path, tasks: list[str], samples: int, key: str) -> bool:
     """A run already holds every sample of TASKS: a resumed run reuses it."""
     try:
         marker = json.loads((run / RUN_MARK).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return False
     return (marker.get("samples") == samples and marker.get("key") == key
             and set(tasks) <= set(marker.get("tasks") or []))
@@ -4703,9 +4794,16 @@ class Baseline:
 
     def tasks(self) -> set[str]:
         try:
-            return set(json.loads((self.folder / "tasks.json").read_text(encoding="utf-8")))
-        except (OSError, ValueError, TypeError):
+            raw = json.loads((self.folder / "tasks.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError, RecursionError, TypeError):
             return set()
+        # A task list that is not a list of strings (an object, a string)
+        # is no task list: set() of it would be its keys or its characters,
+        # and missing() would then skip drafting a baseline that is really
+        # missing. Only a list of strings reads as tasks.
+        if not isinstance(raw, list) or not all(isinstance(t, str) for t in raw):
+            return set()
+        return set(raw)
 
     def missing(self, tasks: Iterable[str]) -> list[str]:
         return sorted(set(tasks) - self.tasks())
@@ -4851,7 +4949,7 @@ class TargetedEvaluator:
             return None
         try:
             report = json.loads((compare / "report.json").read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+        except (OSError, ValueError, RecursionError):
             return None
         # A regression still waiting to be confirmed is not a verdict yet.
         if (not isinstance(report, dict) or report.get("tasks", tasks) != tasks or report.get("confirm")
@@ -4921,7 +5019,14 @@ class TargetedEvaluator:
         # 0 pass, 2 regressed or inconclusive, 3 unmeasurable, 1 an error.
         if done.returncode not in (0, 2, 3) or not (compare / "report.json").is_file():
             raise EvolveError(f"the compare failed: {(done.stderr.strip() or done.stdout.strip())[-300:]}")
-        report = json.loads((compare / "report.json").read_text(encoding="utf-8"))
+        try:
+            report = json.loads((compare / "report.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError, RecursionError):
+            raise EvolveError(
+                f"the compare report could not be read: {(done.stderr.strip() or done.stdout.strip())[-300:]}"
+            ) from None
+        if not isinstance(report, dict):
+            raise EvolveError("the compare report could not be read")
         return self._settle(cand, report, tasks, samples, compare, cand_env, base_env, share)
 
     def _settle(self, cand: Json, report: Json, tasks: list[str], samples: int, compare: Path,
@@ -4947,7 +5052,7 @@ class TargetedEvaluator:
         """COMPARE's report when it still waits on a confirmation."""
         try:
             report = json.loads((compare / "report.json").read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+        except (OSError, ValueError, RecursionError):
             return None
         return report if isinstance(report, dict) and (report.get("confirm") or report.get("confirm_pairs")) else None
 
@@ -4977,7 +5082,15 @@ class TargetedEvaluator:
         judge = ["--judge-model", self.cfg.judge_model] if self.cfg.judge_model else []
         done = _eval(["confirm", "--judge-root", str(judge_root(self.src, cand["base"], self.gdir)), *judge,
                       str(compare), str(folder / "base"), str(folder / "cand")], self._env(base_env, share))
-        report = json.loads((compare / "report.json").read_text(encoding="utf-8")) if done.returncode in (0, 2) else {}
+        # A report I cannot read is no report: the confirmation fails the
+        # same clean way a failed confirm does, instead of crashing the run
+        # on a missing, torn, deeply nested, or non-object report.
+        try:
+            report = json.loads((compare / "report.json").read_text(encoding="utf-8")) if done.returncode in (0, 2) else {}
+        except (OSError, ValueError, RecursionError):
+            report = {}
+        if not isinstance(report, dict):
+            report = {}
         if not report or (folder.name == "confirm" and report.get("confirm")) or \
                 (folder.name == "confirm-pairs" and report.get("confirm_pairs")):
             raise EvolveError(f"the confirmation failed: {(done.stderr.strip() or done.stdout.strip())[-300:]}")
@@ -5043,7 +5156,7 @@ def _lines(paths: Iterable[Path]) -> int:
 def _report(path: Path) -> Json | None:
     try:
         value = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return None
     return value if isinstance(value, dict) else None
 
@@ -5224,9 +5337,11 @@ def generations_today(scheduled: bool = True) -> int:
     today = day(now())
     count = 0
     for meta in evolve_dir().glob("*/generation.json"):
+        # A generation meta nested too deeply is unreadable, not a crash:
+        # the cap count skips it, the same degraded read as a torn file.
         try:
             got = json.loads(meta.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+        except (OSError, ValueError, RecursionError):
             continue
         if not isinstance(got, dict) or (got.get("trigger", SCHEDULED) == SCHEDULED) != scheduled:
             continue
@@ -5236,10 +5351,12 @@ def generations_today(scheduled: bool = True) -> int:
 
 def _cut_off(gdir: Path) -> bool:
     """Whether a restart ended the generation in GDIR, or it crashed."""
+    # A result nested too deeply is unreadable, not a crash: the generation
+    # reads as not cut off, the same degraded read as a torn file.
     try:
         result = json.loads((gdir / "result.json").read_text(encoding="utf-8"))
         return bool(result.get("interrupted") or result.get("crashed"))
-    except (OSError, ValueError, AttributeError):
+    except (OSError, ValueError, RecursionError, AttributeError):
         return False
 
 
@@ -5276,11 +5393,15 @@ def doctor_red() -> str | None:
     green, or None when it is or there is none."""
     try:
         report = json.loads((state_dir() / "doctor.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return None
     if not isinstance(report, dict) or report.get("ok") is not False:
         return None
-    failed = [c.get("check") for c in report.get("checks", []) if isinstance(c, dict) and c.get("status") == "fail"]
+    # A checks field that is not a list (null, a string) is no list of
+    # checks: the doctor is still red, but no check is named.
+    checks = report.get("checks")
+    checks = checks if isinstance(checks, list) else []
+    failed = [c.get("check") for c in checks if isinstance(c, dict) and c.get("status") == "fail"]
     return ", ".join(str(f) for f in failed[:5]) or "it failed"
 
 
@@ -5325,7 +5446,7 @@ def preconditions(cfg: Config, new_generation: bool = True,
     if red:
         skips.append(Skip("doctor", f"the last doctor report (state/doctor.json) is not green: {red}"))
         since = None
-        with contextlib.suppress(OSError, ValueError, AttributeError):
+        with contextlib.suppress(OSError, ValueError, RecursionError, AttributeError):
             since = _when_of(json.loads(doctor_red_path().read_text(encoding="utf-8")))
         if since is None:
             since = now()
@@ -5341,7 +5462,7 @@ def preconditions(cfg: Config, new_generation: bool = True,
         with contextlib.suppress(FileNotFoundError):
             doctor_red_path().unlink()
     fb = None
-    with contextlib.suppress(OSError, ValueError):
+    with contextlib.suppress(OSError, ValueError, RecursionError):
         fb = json.loads(fallback_path().read_text(encoding="utf-8"))
     if fallback_path().exists():
         fb = fb if isinstance(fb, dict) else {}
@@ -6049,7 +6170,7 @@ class HandsPublisher:
 def open_prs(entries: Mapping[str, Json]) -> list[Json]:
     """The evolve pull requests still open, as the archive last heard."""
     return sorted((e for e in entries.values() if e.get("pr_number") and not e.get("merged_at") and not e.get("closed")),
-                  key=lambda e: (e.get("gen") or 0, e.get("cand") or 0))
+                  key=lambda e: (_gen(e.get("gen")), _gen(e.get("cand"))))
 
 
 def refresh_prs(entries: dict[str, Json], publisher: Publisher | None) -> list[str]:
@@ -6207,7 +6328,7 @@ def _saved_proposal(gdir: Path, i: int, learning: Mapping[str, Any]) -> Json | N
     was for this learning's text."""
     try:
         saved = json.loads((gdir / f"cand-{i}.proposal.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return None
     if not isinstance(saved, dict) or not isinstance(saved.get("proposal"), dict):
         return None
@@ -6228,7 +6349,7 @@ def load_rounds(gdir: Path, i: int, learning: Mapping[str, Any]) -> list[Json]:
     cand-<i>.proposal.json: that is round 1."""
     try:
         saved = json.loads(rounds_path(gdir, i).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         saved = None
     if isinstance(saved, dict) and isinstance(saved.get("rounds"), list):
         if (saved.get("learning") or {}).get("hash") == learning.get("hash"):
@@ -7157,7 +7278,7 @@ def pr_words_screened(cand: Json, proposer: Proposer | None) -> tuple[str, str]:
         ask = getattr(proposer, "repair", None)
         try:
             saved = json.loads(saved_path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+        except (OSError, ValueError, RecursionError):
             saved = {}
         proposal = dict(saved.get("proposal") or {})
         held = {k: v for k, v in _pr_fields(cand, proposal).items() if pr_held(v) is not None}
@@ -7488,7 +7609,7 @@ def waiting(entries: Mapping[str, Json], learnings: list[Learning]) -> list[Json
     stale: its learning is open again, for a new candidate."""
     current = {item.id: item for item in learnings}
     out = []
-    for e in sorted(entries.values(), key=lambda e: (e.get("gen") or 0, e.get("cand") or 0)):
+    for e in sorted(entries.values(), key=lambda e: (_gen(e.get("gen")), _gen(e.get("cand")))):
         if e.get("verdict") != "waiting":
             continue
         ref = e.get("learning") or {}
@@ -7509,9 +7630,30 @@ def resumable() -> int | None:
     for gen in reversed(cut):
         try:
             meta = json.loads((gen_dir(gen) / "generation.json").read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+        except (OSError, ValueError, RecursionError):
             meta = {}
-        if resume_gen is None and isinstance(meta.get("learnings"), list):
+        if not isinstance(meta, dict):
+            meta = {}
+        # Only a generation I can actually resume counts: one whose meta is
+        # an object naming its learnings and its base. Anything else (torn
+        # by a partial write, nested too deeply, not an object, or from
+        # before a base was recorded) is interrupted, not a crash, and the
+        # run below would fail on meta["base"] for a base-less one — an
+        # empty base is no commit to resume from either. Every
+        # learning must be a mapping naming the fields the resume path
+        # reads — run() indexes learning["id"] for each pick, and
+        # learning_text() then reads learning["section"] and
+        # learning["text"] — so a learning missing any of them (a bare
+        # number, {}, or {"id": ...} alone) would crash the resumed run
+        # the same way.
+        learnings = meta.get("learnings")
+        if (resume_gen is None and isinstance(learnings, list)
+                and all(isinstance(learning, dict)
+                        and isinstance(learning.get("id"), str)
+                        and isinstance(learning.get("section"), str)
+                        and isinstance(learning.get("text"), str)
+                        for learning in learnings)
+                and isinstance(meta.get("base"), str) and meta["base"]):
             resume_gen = gen
             continue
         write_json(gen_dir(gen) / "result.json", {"gen": gen, "interrupted": True, "at": iso(now()),
@@ -7574,9 +7716,18 @@ def send_back(cfg: Config, cand: Json, heldout_ids: set[str], findings: list[Jso
     if cand.get("report"):
         try:
             report = json.loads((evolve_dir() / cand["report"]).read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+        except (OSError, ValueError, RecursionError):
             report = {}
-    if (cand.get("eval") or {}).get("fences") or report.get("fences") or (report.get("heldout") or {}).get("fences"):
+    # A report that parses but is not an object (a list, a string) carries
+    # no fences: it reads as empty, the same fallback as an unreadable one.
+    # The held-out section is read the same way — a truthy non-object there
+    # has no fences either.
+    if not isinstance(report, dict):
+        report = {}
+    heldout = report.get("heldout")
+    if not isinstance(heldout, dict):
+        heldout = {}
+    if (cand.get("eval") or {}).get("fences") or report.get("fences") or heldout.get("fences"):
         return False
     rounds[-1]["eval"] = {"verdict": cand.get("verdict"),
                           "reason": str((cand.get("reason") if findings else None) or cand.get("eval_reason")
@@ -7840,9 +7991,16 @@ def _run_generation(cfg: Config, n: int | None, proposals: str | None, publisher
     progress.update(gen=gen, picks=picks)
     held = heldout_tasks()
     markers = [m for t in held for m in t["markers"]]
+    evidence = None
     if (gdir / "evidence.json").is_file():
-        evidence = json.loads((gdir / "evidence.json").read_text(encoding="utf-8"))
-    else:
+        # A resumed run re-reads what the run before the restart observed;
+        # a file it cannot read (torn by a partial write, nested too deeply,
+        # not an object) is re-observed, not a crash out of the run.
+        with contextlib.suppress(OSError, ValueError, RecursionError):
+            evidence = json.loads((gdir / "evidence.json").read_text(encoding="utf-8"))
+        if not isinstance(evidence, dict):
+            evidence = None
+    if evidence is None:
         evidence = observe(entries)
         write_json(gdir / "evidence.json", evidence)
     proposer = make_proposer(cfg, proposals)
@@ -8711,7 +8869,7 @@ def watch(cfg: Config, publisher: Publisher | None = None, ask: probes_lib.Ask |
     fb = None
     try:
         fb = json.loads(fallback_path().read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         pass
     if isinstance(fb, dict) and (_when_of(fb) or 0) >= t0:
         said = [(str(e["id"]), *boot_blame(e, fb)) for e in group]
@@ -9263,9 +9421,9 @@ def status() -> Json:
         "candidates": [{"id": e["id"], "learning": (e.get("learning") or {}).get("id"), "verdict": e.get("verdict"),
                         **({"eval": (e.get("eval") or {}).get("verdict")} if e.get("eval") else {}),
                         **({"pr_url": e["pr_url"]} if e.get("pr_url") else {})}
-                       for e in sorted([*current, *waits], key=lambda e: (e.get("gen") or 0, e.get("cand") or 0))],
+                       for e in sorted([*current, *waits], key=lambda e: (_gen(e.get("gen")), _gen(e.get("cand"))))],
         "deferred": [{"id": e["id"], "learning": (e.get("learning") or {}).get("id"), "reason": e.get("reason")}
-                     for e in sorted(entries.values(), key=lambda e: (e.get("gen") or 0, e.get("cand") or 0))
+                     for e in sorted(entries.values(), key=lambda e: (_gen(e.get("gen")), _gen(e.get("cand"))))
                      if e.get("verdict") == DEFERRED and e.get("gen") == latest],
         "merged": [{"id": e["id"], "title": e.get("title"), "merged_at": e.get("merged_at"),
                     "check": evolve_outcomes.describe(e.get("check")),

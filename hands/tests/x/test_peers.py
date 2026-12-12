@@ -435,6 +435,8 @@ class SuggestTest(SuggestBase):
             {"candidates": [self.candidate()] * 4},
             {"candidates": [self.candidate(relevance=6)]},
             {"candidates": [self.candidate(relevance="high")]},
+            {"candidates": [self.candidate(relevance="²")]},
+            {"candidates": [self.candidate(relevance="9" * 5000)]},
             {"candidates": [self.candidate(format="raid")]},
             {"candidates": [self.candidate(quote_of="https://x.com/a/status/1")]},
             {"candidates": [{**self.candidate(), "text": ""}]},
@@ -444,6 +446,10 @@ class SuggestTest(SuggestBase):
             with self.subTest(body=body), self.assertRaises(hand.HandError):
                 peers.suggest(body)
         self.assertEqual(self.table("x_peer_candidates"), [])
+
+    def test_a_long_zero_padded_relevance_is_still_its_number(self):
+        peers.suggest({"candidates": [self.candidate("202", "0" * 5000 + "3")]})
+        self.assertEqual(self.statuses(), [("202", 3, "skipped", "relevance")])
 
     def test_an_image_on_a_candidate_is_accepted_and_left_to_bin_act(self):
         out = peers.suggest({"candidates": [self.candidate("202", 5, image="teeny waving at a lighthouse")]})
@@ -639,6 +645,23 @@ class ReuseTest(SuggestBase):
         self.at(T0 + 3 * HOUR)
         out = peers.read(skip_quoted=True, reuse_hours=4)
         self.assertEqual([p["id"] for p in out["posts"]], ["201"])
+
+    def test_a_reused_read_holds_the_per_peer_cap(self):
+        # A read that kept two posts a peer answers a later --per-peer 1
+        # with one a peer, as a fresh read would, not both it kept. The
+        # fresh read asks a younger window, so it is not the set-up read
+        # the search cache hands back.
+        self.x.route("GET", SEARCH, found(
+            ("204", "bob_builder", "bob newest", T0 - HOUR),
+            ("203", "alice", "alice newest", T0 - 2 * HOUR),
+            ("202", "bob_builder", "bob older", T0 - 3 * HOUR),
+            ("201", "alice", "alice older", T0 - 4 * HOUR),
+        ))
+        peers.read(per_peer=2, max_age_hours=6)
+        self.at(T0 + 3 * HOUR)
+        out = peers.read(per_peer=1, reuse_hours=4)
+        self.assertTrue(out["reused"])
+        self.assertEqual([p["id"] for p in out["posts"]], ["204", "203"])
 
 
 class TouchTest(PeersBase):

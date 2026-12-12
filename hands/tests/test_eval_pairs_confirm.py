@@ -118,6 +118,14 @@ class Confirmation(PairsCase):
         self.assertEqual(final["verdict"], "pass")
 
 
+class RescoreReportRead(PairsCase):
+    def test_a_report_nested_too_deeply_is_not_a_compare_report_not_a_crash(self):
+        deep = self.dir / "deep.json"
+        deep.write_text("[" * 20000 + "]" * 20000)
+        with self.assertRaisesRegex(evals.EvalError, "not a compare report"):
+            evals.rescore(deep)
+
+
 class BalancedOrder(unittest.TestCase):
     """The judge picks draft 2 in 55.7% of the 483 decided pairs on the box
     (gens 11, 13 and the A/A run; p = 0.014). Shown each way equally often

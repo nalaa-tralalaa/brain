@@ -2,7 +2,7 @@
   "method": "openhuman.wallet_status",
   "call_sites": [
     "bin/wallet-setup:81",
-    "hands/lib/teeny_hands/wallet/pay.py:196"
+    "hands/lib/teeny_hands/wallet/pay.py:199"
   ],
   "params": {
     "fields": {},

@@ -151,6 +151,18 @@ class PickTest(Scratch):
         requests.pick({"id": str(rid), "reason": "ok"})
         self.assertEqual(self.status(rid), "picked")
 
+    def test_an_id_that_is_not_a_plain_number_is_refused_not_a_crash(self):
+        # A superscript id passes str.isdigit but int() refuses it, and
+        # an over-long digit string or a JSON number past SQLite's range
+        # raises the same way further in: each used to crash instead of
+        # reading as "must be a build request id".
+        for bad in ("\u00b2", "9" * 5000, "99999999999999999999", 10**20):
+            with self.subTest(id=str(bad)[:20]):
+                with self.assertRaises(hand.HandError):
+                    requests.pick({"id": bad, "reason": "ok"})
+                with self.assertRaises(hand.HandError):
+                    requests.outcome(1, "in_pr", "opened", pr=bad)
+
 
 class SkipAndResetTest(Scratch):
     def test_skip_records_why(self):
@@ -403,7 +415,7 @@ class VoteTest(Scratch):
 
     def test_choice_reads_a_number_first(self):
         for text, want in (("2", 2), ("@tinyterminal_ 3!", 3), ("vote #1 please", 1), ("#2", 2), ("i like 2", None),
-                           ("12", None), ("4", None), ("@a @b, 1", 1)):
+                           ("12", None), ("4", None), ("@a @b, 1", 1), ("2.5", None), ("2,5 stars", None), ("2.", 2), ("@a1, 2.5", None), ("@a1 2", 2)):
             self.assertEqual(self.votes.choice(text, 3), want, text)
 
     def test_one_account_one_vote_counted_by_code(self):
@@ -493,6 +505,10 @@ class VoteTest(Scratch):
         self.assertEqual(refused.detail["rule"], "numbers")
         with self.assertRaises(hand.HandError):
             self.votes.open_vote({"text": self.TEXT, "options": [self.ids[0]]})
+        # An id too big for the ledger is a bad option, not an OverflowError
+        # out of the pending check (requests._id bounds ids the same way).
+        with self.assertRaises(hand.HandError):
+            self.votes.open_vote({"text": self.TEXT, "options": [self.ids[0], 10**30]})
         requests.skip({"id": self.ids[2], "reason": "no"})
         self.assertEqual(self.refused(self.votes.open_vote, {"text": self.TEXT, "options": self.ids[:3]}).detail["rule"], "option")
         self.assertFalse((self.root / "x-calls.jsonl").exists())  # nothing was posted
@@ -509,6 +525,48 @@ class VoteTest(Scratch):
         self.assertTrue(self.votes.open_vote({"text": self.TEXT, "options": [self.ids[0], self.ids[3]]})["opened"])
         calls = [json.loads(line) for line in (self.root / "x-calls.jsonl").read_text().splitlines()]
         self.assertEqual(calls[-1]["body"]["anchor"], "requests:" + ",".join(str(i) for i in (self.ids[0], self.ids[3])))
+
+    def test_two_runs_opening_together_open_one_vote(self):
+        # The check ("no vote open", "one vote a week") and the post + record
+        # are one step: a second run that starts while the first is still
+        # posting must wait, then be refused, not post a second vote.
+        import threading
+
+        entered, release = threading.Event(), threading.Event()
+        posts = []
+
+        def slow_post(text, anchor=None):
+            posts.append(text)
+            entered.set()
+            release.wait(10)
+            return {"id": f"9{len(posts)}"}
+
+        results = {}
+
+        def run(name):
+            try:
+                results[name] = self.votes.open_vote({"text": self.TEXT, "options": self.ids[:3]})
+            except hand.Refused as refused:
+                results[name] = refused
+
+        with mock.patch.object(self.votes.xpost, "post", slow_post):
+            first = threading.Thread(target=run, args=("first",))
+            first.start()
+            self.assertTrue(entered.wait(10))
+            second = threading.Thread(target=run, args=("second",))
+            second.start()
+            second.join(1)  # a window for the second run to reach the post
+            release.set()
+            first.join(10)
+            second.join(10)
+        self.assertEqual(len(posts), 1, posts)
+        opened = [r for r in results.values() if isinstance(r, dict) and r.get("opened")]
+        refused = [r for r in results.values() if isinstance(r, hand.Refused)]
+        self.assertEqual(len(opened), 1, results)
+        self.assertEqual([r.detail["rule"] for r in refused], ["open"], results)
+        conn = hand.db()
+        self.assertEqual(conn.execute("SELECT count(*) AS n FROM votes").fetchone()["n"], 1)
+        conn.close()
 
     def test_the_cli(self):
         env = dict(os.environ)

@@ -11,7 +11,7 @@ from contextlib import redirect_stdout
 
 from rent.support import GOOD, HOUR, KEY, T0, Crash, Scratch, create_bounty, created, error, preview
 from teeny_hands import hand
-from teeny_hands.rent import actions, cli
+from teeny_hands.rent import actions, cli, store
 
 
 class PostTest(Scratch):
@@ -234,5 +234,20 @@ class CliTest(Scratch):
         self.assertNotIn(KEY, json.dumps(out))
 
 
+
+
+class StoreTest(Scratch):
+    def test_an_id_too_big_for_the_ledger_is_refused_not_a_crash(self) -> None:
+        # SQLite INTEGER is signed 64-bit; an id past it names no job, so
+        # need refuses it instead of dying on the binding (or, past the
+        # int-to-string digit limit, on formatting it back).
+        conn = store.db()
+        try:
+            for bad in (2**63, 10**30, 10**4300):
+                with self.subTest(bits=bad.bit_length()):
+                    with self.assertRaises(hand.Refused):
+                        store.need(conn, bad)
+        finally:
+            conn.close()
 if __name__ == "__main__":
     unittest.main()

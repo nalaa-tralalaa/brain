@@ -191,7 +191,10 @@ def run(brain: Path, name: str, stdin: str, timeout: float = MAX_SECS) -> Json:
             else:
                 try:
                     out.update(ok=True, output=json.loads(proc.stdout))
-                except ValueError:
+                except (ValueError, RecursionError):
+                    # json recurses per level: an output nested too deeply
+                    # is a RecursionError, not a ValueError, and it is
+                    # still not JSON instead of crashing the run.
                     out["error"] = "its output is not JSON"
     finally:
         shutil.rmtree(scratch, ignore_errors=True)

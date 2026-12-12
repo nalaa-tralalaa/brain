@@ -19,6 +19,12 @@ class CapsLoadTest(unittest.TestCase):
                 with self.assertRaises(caps.CapsError, msg=f"{key}={bad!r}"):
                     caps.load({**good, key: bad})
 
+    def test_to_atomic_refuses_extreme_underflowing_exponents(self):
+        for tiny in ("1e-999999999", "1e-1000000"):
+            with self.assertRaises(ValueError, msg=tiny):
+                caps.to_atomic(tiny, "GIVEAWAY_POOL_MAX_TINY")
+        self.assertEqual(caps.to_atomic("1234.50000000", "GIVEAWAY_POOL_MAX_TINY"), 1_234_500_000)
+
     def test_the_caps_must_fit_inside_each_other(self):
         good = {k: v for k, v in CAPS.items() if k in caps.CAP_KEYS}
         with self.assertRaises(caps.CapsError):

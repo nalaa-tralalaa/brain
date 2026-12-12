@@ -115,6 +115,49 @@ describe("startCore", () => {
       await core.stop();
     }
   });
+
+  it("fails fast when OPENCLAW_GATEWAY_PORT is not a port", async () => {
+    const root = mkdtempSync(join(tmpdir(), "teeny-core-"));
+    mkdirSync(join(root, "secrets"));
+    const base = {
+      PATH: "/usr/bin",
+      TEENY_ROOT: root,
+      OPENHUMAN_WORKSPACE: join(root, "brain"),
+      OPENHUMAN_CORE_PORT: "0",
+      OPENHUMAN_CORE_TOKEN: "core-token-xyz",
+      OPENHUMAN_KEYRING_MASTER_KEY_FILE: "/nonexistent",
+    };
+    const badSpawnAttempts: unknown[] = [];
+    const opts = {
+      log: () => undefined,
+      spawn: (_cmd: unknown, args: unknown) => {
+        badSpawnAttempts.push(args);
+        throw new Error("gateway must not spawn on a bad port");
+      },
+    };
+    for (const bad of ["nope", "70000", "18789.5", "-1", "0", " ", "0x4965", "1.8789e4"]) {
+      await expect(startCore({ ...base, OPENCLAW_GATEWAY_PORT: bad }, opts as never)).rejects.toThrow(
+        /OPENCLAW_GATEWAY_PORT is not a port/,
+      );
+    }
+    expect(badSpawnAttempts).toHaveLength(0);
+    const spawned: unknown[] = [];
+    const core = await startCore(
+      { ...base, OPENCLAW_GATEWAY_PORT: "18789" },
+      {
+        log: () => undefined,
+        spawn: (_cmd, args) => {
+          spawned.push(args);
+          return new QuietChild() as never;
+        },
+      },
+    );
+    try {
+      expect(spawned).toHaveLength(1);
+    } finally {
+      await core.stop();
+    }
+  });
 });
 
 describe("the Gateway's exec stays denied until the plugin is proven loaded", () => {
