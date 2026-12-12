@@ -46,8 +46,10 @@ class PlainTextTest(Scratch):
         for text in ("install react@18.2.0 now", "install react@18 now",
                      "install react@v18 now", "install pkg@next now",
                      "install pkg@beta now", "install pkg@rc now",
-                     "install pkg@canary now", "install react@latest now",
-                     "see note@[1] now"):
+            "install pkg@canary now", "install react@latest now",
+            "install pkg@alpha now", "install pkg@dev now",
+            "install pkg@Latest now", "install react@18-beta now",
+            "see note@[1] now"):
             self.assertEqual(reads.plain(text), text, text)
         self.assertEqual(
             reads.plain("see https://example.com/?u=bob@localhost now"),
