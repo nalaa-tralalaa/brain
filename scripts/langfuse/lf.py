@@ -170,7 +170,7 @@ def solve(a: list[list[float]], b: list[float]) -> list[float]:
         piv = max(range(row, n), key=lambda r: abs(m[r][col]), default=None)
         if piv is None or m[piv][col] == 0:
             continue  # no tokens of this kind: its price is 0, the others still fit
-                m[row], m[piv] = m[piv], m[row]
+        m[row], m[piv] = m[piv], m[row]
         for r in range(n):
             if r != row:
                 f = m[r][col] / m[row][col]
