@@ -160,6 +160,64 @@ class SignInTest(Scratch):
             '{"cookie": "[the key]", "detail": "try again"}',
         )
 
+    def test_scrub_quoted_value_with_an_escaped_quote(self):
+        # Serialized JSON inside a message: an escaped quote in the
+        # credential value is part of the value, not its closing quote.
+        # Stopping there would leave the rest of the token in the text;
+        # the fields after the real closing quote stay.
+        from teeny_hands import rest
+
+        scrubbed = rest._scrub(
+            '{"set-cookie": "a\\"serverSECRET", "detail": "retry"}', ())
+        self.assertNotIn("serverSECRET", scrubbed)
+        self.assertEqual(
+            scrubbed,
+            '{"set-cookie": "[the key]", "detail": "retry"}',
+        )
+        self.assertEqual(
+            rest._scrub('{"cookie": "a\\\\bSECRET", "detail": "x"}', ()),
+            '{"cookie": "[the key]", "detail": "x"}',
+        )
+
+    def test_scrub_known_token_leaks_no_suffix(self):
+        # A known token goes whole before any shape rule can rewrite part
+        # of it: a query rule matching inside the token would break the
+        # literal match and strand the tail, and a header token beginning
+        # with the secret would strand what follows it.
+        from teeny_hands import rest
+
+        token = "prefix?token=abc123&tailSECRET"
+        scrubbed = rest._scrub(f"echo {token} end", (token,))
+        self.assertNotIn("tailSECRET", scrubbed)
+        self.assertNotIn("abc123", scrubbed)
+        self.assertEqual(scrubbed, "echo [the key] end")
+        self.assertEqual(
+            rest._scrub("authorization: abcdefghIJK", ("abcdefgh",)),
+            "authorization: [the key]",
+        )
+        self.assertEqual(
+            rest._scrub("authorization: XYZabcdefghIJK", ("abcdefgh",)),
+            "authorization: [the key]",
+        )
+
+    def test_parse_and_scrub_survive_a_deeply_nested_body(self):
+        # A 600-deep body parses but must not recurse _scrub into a
+        # RecursionError; a body past json's own limit is unreadable
+        # (None), not an exception escaping request().
+        from teeny_hands import rest
+
+        for levels in (600, 5000):
+            body = ('{"a":' * levels + "1" + "}" * levels).encode()
+            scrubbed = rest._scrub(rest._parse(body), ())
+            if scrubbed is None:
+                continue
+            depth = 0
+            while isinstance(scrubbed, dict):
+                depth += 1
+                scrubbed = scrubbed["a"]
+            self.assertEqual(scrubbed, "[nested]")
+            self.assertLessEqual(depth, rest._SCRUB_DEPTH + 1)
+
     def test_polls_no_faster_than_asked(self):
         self.signin(pending=2, poll_after=0.25)
         waits = []
