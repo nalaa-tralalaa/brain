@@ -34,6 +34,15 @@ class PlainTextTest(Scratch):
             reads.plain("mail josé@example.com or jane@exämple.com please"),
             "mail [address] or [address] please")
 
+    def test_a_quoted_local_part_email_is_taken_out(self):
+        # A quoted-string local part is a real address form: the spaces
+        # (and an @ or an escaped quote) inside the quotes must not let
+        # it sail through as ordinary words.
+        for text in ('"jane doe"@example.com', '"jane@doe"@example.com',
+                     r'"jane\"doe"@example.com'):
+            self.assertEqual(reads.plain("write " + text + " now"),
+                             "write [address] now", text)
+
     def test_a_malformed_domain_is_still_taken_out(self):
         # Everything the ASCII pattern took out must still go: a missed
         # address leaks it.

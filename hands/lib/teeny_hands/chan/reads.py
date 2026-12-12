@@ -49,8 +49,10 @@ PREMISE_MIN = 24
 POOL = 40
 _REPLY_LINK = re.compile(r">>>?/?[a-z0-9]*/?\d+")
 #: An email address: scrub takes URLs, IP addresses and key-like strings,
-#: but an email is an address too and must not leave the hand.
-_EMAIL = re.compile(r"\b[\w.%+-]+@[\w.-]+\.[^\W\d_]{2,}\b")
+#: but an email is an address too and must not leave the hand. The local
+#: part may be a quoted string ("jane doe"@example.com), spaces, an @
+#: and escaped quotes inside it included.
+_EMAIL = re.compile(r"(?:\b[\w.%+-]+|\"(?:[^\"\\]|\\.)*\")@[\w.-]+\.[^\W\d_]{2,}\b")
 #: An IPv6 literal: scrub takes out a dotted-quad host, but a coloned
 #: address sailed through verbatim. Full form is eight hex groups; the
 #: compressed form must hold "::" with hex on at least one side, so a clock
