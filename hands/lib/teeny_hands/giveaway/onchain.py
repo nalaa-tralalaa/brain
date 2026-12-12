@@ -454,9 +454,14 @@ class CoreChain:
     def _expired(self, attempt: Mapping[str, Any]) -> bool:
         height = self.rpc("getBlockHeight", [FINALIZED])
         # A bool height is no height: it must never expire an attempt, which
-        # is resent on a guess the moment it is marked dead.
+        # is resent on a guess the moment it is marked dead. The stored
+        # last_valid is held to the same rule _blockhash now enforces: a row
+        # written before that guard can hold a bool, zero or negative height,
+        # and int(True) == 1 would expire it at once. Only a real height
+        # (an int above zero) expires an attempt.
+        last_valid = attempt["last_valid"]
         return isinstance(height, int) and not isinstance(height, bool) \
-            and attempt["last_valid"] is not None and height > int(attempt["last_valid"])
+            and type(last_valid) is int and last_valid > 0 and height > last_valid
 
     def _first_signature(self, address: str, newest: bool) -> str | None:
         try:
