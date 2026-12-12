@@ -50,8 +50,10 @@ POOL = 40
 _REPLY_LINK = re.compile(r">>>?/?[a-z0-9]*/?\d+")
 #: A link, scheme or not: a www. link is an address too and must not
 #: leave the hand. The lookbehind keeps an email local part that ends
-#: in www (bobwww.example@host.net) for EMAIL to take out whole.
-_URL = re.compile(r"https?://\S+|(?<![\w.%+-])www\.\S+", re.IGNORECASE)
+#: in www (bobwww.example@host.net) and a www. domain inside an email
+#: (bob@www.example.com) for EMAIL to take out whole: taken as a link
+#: first, the name in front of the @ would leak.
+_URL = re.compile(r"https?://\S+|(?<![\w.%+@-])www\.\S+", re.IGNORECASE)
 #: An IPv6 literal: scrub takes out a dotted-quad host, but a coloned
 #: address sailed through verbatim. Full form is eight hex groups; the
 #: compressed form must hold "::" with hex on at least one side, so a clock
