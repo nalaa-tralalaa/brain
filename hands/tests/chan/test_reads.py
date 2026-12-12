@@ -38,7 +38,7 @@ class PlainTextTest(Scratch):
         # bob@www.example.com: the www pass runs first, so without @
         # in its lookbehind the domain went as a link and "bob@"
         # leaked; EMAIL must take the address whole.
-        for text in ("bob@localhost", "bob@[127.0.0.1]", "bob@[::1]", "bob@[2001:db8::192.0.2.1]", "alice@secret.example-archive", "bobwww.example@host.net", "bob@www.example.com", "bob@WWW.example.com"):
+        for text in ("bob@localhost", "bob@[127.0.0.1]", "bob@[::1]", "bob@[2001:db8::192.0.2.1]", "alice@secret.example-archive", "bobwww.example@host.net", "bob@www.example.com", "bob@WWW.example.com", "bob.www.example@host.net", "www.bob@example.com"):
             self.assertEqual(
                 reads.plain("mail " + text + " please"), "mail [address] please", text
             )
@@ -59,16 +59,32 @@ class PlainTextTest(Scratch):
             "see [url] now")
 
     def test_an_email_with_a_bare_ip_domain_is_taken_out(self):
-        for text in ("bob@10.0.0.5", "bob@::1", "bob@2001:db8::1", "bob@10.0.5.nip.io", "bob@::ffff:192.0.2.1"):
+        # bob@10.0.0.5..example.com: the IPv4 prefix matched first
+        # and left "..example.com" behind. bob@2001::1 and bob@::
+        # are compressed IPv6 domains and go whole too.
+        for text in ("bob@10.0.0.5", "bob@::1", "bob@2001:db8::1", "bob@10.0.5.nip.io", "bob@::ffff:192.0.2.1", "bob@10.0.0.5..example.com", "bob@2001::1", "bob@::"):
             self.assertEqual(
                 reads.plain("mail " + text + " please"),
                 "mail [address] please", text)
+
+    def test_a_clock_time_after_an_at_sign_is_not_an_email(self):
+        # A clock time is not an IPv6 domain.
+        for text in ("meet@12:34:56", "meet@12:34"):
+            self.assertEqual(reads.plain(text), text, text)
 
     def test_a_www_link_is_taken_out(self):
         self.assertEqual(reads.plain("see www.example.com/a?b=1 ok"),
                          "see [url] ok")
         self.assertEqual(reads.plain("see www.reddit.com/r/x ok"),
                          "see [url] ok")
+        # Prose punctuation in front of a www. link must not hide
+        # it: a dot in the lookbehind let an ellipsis through.
+        self.assertEqual(reads.plain("see ...www.example.com/a?b=1 ok"),
+                         "see ...[url] ok")
+        self.assertEqual(reads.plain("see (www.example.com) ok"),
+                         "see ([url]) ok")
+        self.assertEqual(reads.plain("see:www.example.com/a ok"),
+                         "see:[url] ok")
 
     def test_a_malformed_domain_is_still_taken_out(self):
         # Everything the ASCII pattern took out must still go: a missed
