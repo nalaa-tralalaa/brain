@@ -562,15 +562,70 @@ class PostQueueTest(unittest.TestCase):
     def test_fmt_time_writes_a_year_parse_time_can_read_back(self):
         # strftime %Y left years under 1000 unpadded ("500-01-01..."),
         # which parse_time rejected, so a row the tool wrote itself
-        # became unreadable. New writes are padded, and the old
-        # unpadded form still reads back.
+        # became unreadable. New writes are padded, so strict
+        # parse_time reads them back; the old unpadded form reads
+        # back only through the stored-row reader.
         import datetime
         early = datetime.datetime(500, 1, 2, 3, 4, 5,
                                   tzinfo=datetime.timezone.utc)
         self.assertEqual(post_queue.fmt_time(early), "0500-01-02T03:04:05Z")
         self.assertEqual(post_queue.parse_time(post_queue.fmt_time(early)),
                          early)
-        self.assertEqual(post_queue.parse_time("500-01-02T03:04:05Z"), early)
+        self.assertIsNone(post_queue.parse_time("500-01-02T03:04:05Z"))
+        self.assertEqual(post_queue._stored_time("500-01-02T03:04:05Z"),
+                         early)
+
+    def test_a_short_year_on_the_command_line_is_refused_not_read_as_ancient(self):
+        # The legacy short-year padding is for stored rows only, so a
+        # mistyped CLI year is a usage failure instead of a time in
+        # year 26: `add r1 0 26-12-31...` used to store an expiry in
+        # 0026 and the next command expired the post at once, and
+        # `--now 26-12-07...` was read as year 26.
+        for bad in ("26-12-31T00:00:00Z", "26-12-07T00:00:00Z",
+                    "500-01-02T03:04:05Z"):
+            self.assertIsNone(post_queue.parse_time(bad), bad)
+        for argv in (
+                ["add", "r1", "0", "26-12-31T00:00:00Z", "--now", T0],
+                ["add", "r1", "0", "--expires", "26-12-31T00:00:00Z",
+                 "--now", T0],
+                ["add", "r1", "0", "--ready", "26-12-31T00:00:00Z",
+                 "--now", T0],
+                ["next", "--now", "26-12-07T00:00:00Z"],
+                ["next", "26-12-07T00:00:00Z"],
+                ["stats", "--since", "26-12-07T00:00:00Z", "--now", T0],
+                ["stats", "26-12-07T00:00:00Z", "--now", T0]):
+            with self.subTest(argv=argv):
+                code, _ = self.run_tool(*argv)
+                self.assertEqual(code, 1)
+        # The refused adds stored nothing.
+        self.assertEqual(post_queue.load_queue(self.queue), [])
+
+    def test_a_stored_short_year_row_still_reads_back(self):
+        # A row written before fmt_time padded its years carries the
+        # short form in its stored times. It still loads and answers,
+        # with "500-..." read as 0500 and a stored "26-..." expiry
+        # read as 0026, even though the same text is refused on the
+        # command line.
+        entry = self.add("notes/early.md", "0", now=T0)
+        entries = post_queue.load_queue(self.queue)
+        entries[0]["added"] = "500-01-02T03:04:05Z"
+        entries[0]["ready"] = "500-01-02T03:04:05Z"
+        entries[0]["expires"] = None
+        post_queue.save_queue(self.queue, entries)
+        code, data = self.run_tool("next", "--now", "0499-06-01T00:00:00Z")
+        self.assertEqual(code, 0)
+        self.assertIsNone(data["entry"])
+        self.assertEqual(data["look_again_at"], "0500-01-02T03:04:05Z")
+        code, data = self.run_tool("next", "--now", T1)
+        self.assertEqual(code, 0)
+        self.assertEqual(data["entry"]["id"], entry["id"])
+        entries[0]["expires"] = "26-12-31T00:00:00Z"
+        post_queue.save_queue(self.queue, entries)
+        code, data = self.run_tool("next", "--now", T1)
+        self.assertEqual(code, 0)
+        self.assertIsNone(data["entry"])
+        _, stats = self.run_tool("stats", "--now", T1)
+        self.assertEqual(stats["expired"], 1)
 
     def test_a_malformed_queue_row_is_a_clean_error_not_a_traceback(self):
         # A queue row of the wrong shape (a hand edit, a corrupt write, an
