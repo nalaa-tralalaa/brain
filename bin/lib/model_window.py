@@ -82,7 +82,10 @@ def window_of(listing: Any, model: str) -> int | None:
     for item in data if isinstance(data, list) else []:
         if not isinstance(item, dict):
             continue
-        names = [item.get("id")] + list(item.get("aliases") or [])
+        aliases = item.get("aliases")
+        # A listing item whose aliases is not a list carries no extra names:
+        # it is skipped for matching instead of crashing the lookup.
+        names = [item.get("id")] + (list(aliases) if isinstance(aliases, list) else [])
         if model not in names:
             continue
         for key in ("context_length", "context_window"):

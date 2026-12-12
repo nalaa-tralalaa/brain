@@ -963,6 +963,9 @@ def main(argv: list[str]) -> int:
     except hand.HandError as error:
         hand.emit({"ok": False, "error": str(error)})
         return 1
+    except sqlite3.Error as error:
+        hand.emit({"ok": False, "error": f"the ledger could not be read: {error}"})
+        return 1
 
 
 if __name__ == "__main__":

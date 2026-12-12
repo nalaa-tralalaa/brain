@@ -915,11 +915,14 @@ def check_hands(copy: Path, changes: list[Change], base_tree: set[str],
             refused.append(Refusal(RULE_HAND,
                                    f"new hand {name} exited {code} (the contract allows 0, 1, 2)"))
             continue
+        # A hand answer nested too deeply is unreadable, not a crash: the
+        # hand is refused for breaking the contract, the same as a malformed
+        # answer.
         try:
             parsed = json.loads(stdout.strip())
             if not isinstance(parsed, dict):
                 raise ValueError("not an object")
-        except (json.JSONDecodeError, ValueError):
+        except (json.JSONDecodeError, ValueError, RecursionError):
             refused.append(Refusal(RULE_HAND,
                                    f"new hand {name} did not print exactly one JSON object"))
             continue

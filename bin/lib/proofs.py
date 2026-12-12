@@ -520,6 +520,9 @@ def main(argv: list[str]) -> int:
         except autonomy.LadderError as exc:
             print(json.dumps({"ok": False, "error": str(exc)}))
             return 2
+        except sqlite3.Error as exc:
+            print(json.dumps({"ok": False, "error": f"the ledger could not be read: {exc}"}))
+            return 1
         print(autonomy.text(out) if args.text else json.dumps(out, ensure_ascii=False))
         return 0
     try:

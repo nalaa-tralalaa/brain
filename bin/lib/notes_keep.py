@@ -211,14 +211,31 @@ def _remove(parent: int, name: str, depth: int = 0) -> None:
 # --- the alerts --------------------------------------------------------------------------
 
 
+def _whole_alert(alert: Any) -> bool:
+    """An alert entry whole enough to act on: every field snapshot() and
+    _inbox() read, in the shape _shrunk() wrote it. alerts.json sits in
+    notes/.keep/, inside the mind's own home, so an entry there can be any
+    shape; one that is not whole is no alert, and must not stop the
+    snapshot (a line count that is not a number, a missing field its inbox
+    note needs) every run until a person edits the file."""
+    if not isinstance(alert, dict):
+        return False
+    counts = (alert.get("lines_before"), alert.get("lines_now"))
+    return (alert.get("file") in FIXED
+            and isinstance(alert.get("stamp"), str) and _is_stamp(alert["stamp"])
+            and all(isinstance(n, int) and not isinstance(n, bool) and n >= 0 for n in counts)
+            and all(isinstance(alert.get(k), str) for k in ("before_at", "seen_at", "last_full_copy"))
+            and isinstance(alert.get("vanished", False), bool)
+            and isinstance(alert.get("notified", True), bool))
+
+
 def _load_alerts(keep: int) -> list[Json]:
     text = _read_file(keep, ALERTS)
     try:
         value = json.loads(text) if text else []
     except ValueError:
         return []
-    return [a for a in value if isinstance(a, dict) and isinstance(a.get("file"), str)
-            and isinstance(a.get("stamp"), str) and _is_stamp(a["stamp"])] if isinstance(value, list) else []
+    return [a for a in value if _whole_alert(a)] if isinstance(value, list) else []
 
 
 def _save_alerts(alerts: list[Json]) -> None:

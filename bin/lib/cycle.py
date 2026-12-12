@@ -52,6 +52,7 @@ from __future__ import annotations
 import argparse
 import fcntl
 import json
+import math
 import os
 import re
 import shlex
@@ -166,6 +167,21 @@ def read_json(path: Path, default: Any = None) -> Any:
 Claude = Callable[..., Json]
 
 
+def _append_cost_row(cost_log: Path, row: Json) -> None:
+    """Append one cost row, first terminating a torn last line.
+
+    A run killed mid-write leaves a partial line with no newline; appending
+    the next row straight onto it fuses the two into one unparseable line
+    and the new cost is silently lost with the fragment. A lone newline
+    quarantines the fragment so the next row parses on its own line."""
+    with cost_log.open("a+b") as fh:
+        if fh.tell() > 0:
+            fh.seek(-1, os.SEEK_END)
+            if fh.read(1) != b"\n":
+                fh.write(b"\n")
+        fh.write((json.dumps(row) + "\n").encode())
+
+
 def claude_run(prompt: str, *, model: str, cwd: Path, tools: list[str] | None, max_turns: int,
                timeout: int, cost_log: Path, stage: str, budget_usd: float | None = None) -> Json:
     """One headless Claude Code session. `tools` None means none at all.
@@ -217,17 +233,19 @@ def claude_run(prompt: str, *, model: str, cwd: Path, tools: list[str] | None, m
               "error": None if out else "timeout", "events": len(events)}
     if out and out.returncode != 0:
         answer["error"] = (out.stderr.decode("utf-8", "replace") or result.get("subtype") or "")[:300]
-    with cost_log.open("a") as fh:
-        fh.write(json.dumps({"stage": stage, "runner": "claude", "model": model,
-                             **{k: answer[k] for k in ("ok", "cost_usd", "turns", "seconds", "error", "events")}})
-                 + "\n")
+    _append_cost_row(cost_log, {"stage": stage, "runner": "claude", "model": model,
+                                **{k: answer[k] for k in ("ok", "cost_usd", "turns", "seconds", "error", "events")}})
     return answer
 
 
 def _event(line: str) -> Json | None:
     try:
         event = json.loads(line)
-    except ValueError:
+    except (ValueError, RecursionError):
+        # A stream line nested deeper than this interpreter can parse (json
+        # recurses per level; 20000-deep breaks it on both 3.11 and 3.12)
+        # is skipped the same way a line that is not JSON is, instead of
+        # crashing the stage with a RecursionError traceback.
         return None
     return event if isinstance(event, dict) else None
 
@@ -342,12 +360,10 @@ def core_run(prompt: str, *, stage: str, cost_log: Path, timeout: int, tools: li
     cost = core_cost(started, ended, CORE_AGENT)
     answer = {"ok": bool(text) and error is None, "text": text, "cost_usd": cost.get("cost_usd"), "turns": tries,
               "seconds": round(ended - started), "error": error}
-    with cost_log.open("a") as fh:
-        fh.write(json.dumps({"stage": stage, "runner": "core", "agent": CORE_AGENT,
-                             "model": CORE_MODEL or cost.get("model") or "the agent's own",
-                             **{k: answer[k] for k in ("ok", "cost_usd", "turns", "seconds", "error")},
-                             "bytes": size, **{k: cost[k] for k in ("window_usd", "window_calls") if k in cost}})
-                 + "\n")
+    _append_cost_row(cost_log, {"stage": stage, "runner": "core", "agent": CORE_AGENT,
+                                "model": CORE_MODEL or cost.get("model") or "the agent's own",
+                                **{k: answer[k] for k in ("ok", "cost_usd", "turns", "seconds", "error")},
+                                "bytes": size, **{k: cost[k] for k in ("window_usd", "window_calls") if k in cost}})
     return answer
 
 
@@ -853,17 +869,70 @@ def run(date: str, only: str | None = None, dry_run: bool = False, claude: Claud
     return {"ok": True, "cycle": date, "done": done}
 
 
+def _cost_value(row: Json) -> float:
+    """One ledger row's cost as a finite number, or 0.0.
+
+    A row's cost_usd is untrusted data (the ledger is append-only and a
+    torn write can leave anything behind), so only a real, finite number
+    counts: a string "0.5" used to raise TypeError on the sum, a bool True
+    used to add $1, and a NaN made the total nan, which json.dumps prints
+    as a bare NaN that jq and JSON.parse reject. A JSON integer too large
+    for a float raises OverflowError on float() — it is skipped, not a
+    crash.
+    """
+    value = row.get("cost_usd")
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return 0.0
+    try:
+        number = float(value)
+    except (OverflowError, ValueError):
+        return 0.0
+    return number if math.isfinite(number) else 0.0
+
+
 def status() -> Json:
     days = sorted(d for d in CYCLES.iterdir() if d.is_dir()) if CYCLES.is_dir() else []
     if not days:
-        return {"cycles": 0}
+        return {"cycles": 0, "cost_read_error": False}
     day = days[-1]
-    costs = [json.loads(l) for l in (day / "cost.jsonl").read_text().splitlines()] \
-        if (day / "cost.jsonl").exists() else []
+    costs: list[Json] = []
+    cost_read_error = False
+    try:
+        path = day / "cost.jsonl"
+        # Bytes + errors="replace": a torn multi-byte UTF-8 character must
+        # spoil only its own line, not the valid rows around it — the old
+        # read_text() raised UnicodeDecodeError for the whole file and a
+        # valid $1.50 row read back as cost_usd 0.
+        lines = path.read_bytes().decode("utf-8", "replace").splitlines() if path.exists() else []
+    except OSError:
+        # A ledger that cannot be read at all still reads as no costs, but
+        # now says so: without the flag a failed read is indistinguishable
+        # from a genuine zero.
+        lines = []
+        cost_read_error = True
+    for line in lines:
+        # A torn, deeply nested or wrong-shaped cost line is skipped, not a
+        # crash: the ledger is append-only, and a run killed mid-write leaves
+        # a partial last line behind. Only the good lines count.
+        if not line.strip():
+            continue
+        try:
+            row = json.loads(line)
+        except (ValueError, RecursionError):
+            continue
+        if isinstance(row, dict):
+            costs.append(row)
+    total = sum(_cost_value(c) for c in costs)
+    # Two huge rows can still sum past float range; a non-finite total
+    # would print as Infinity and break every JSON consumer, so it reads
+    # as zero rather than crashing the report.
+    if not math.isfinite(total):
+        total = 0.0
     return {"cycles": len(days), "latest": day.name,
             "stages": {s: (day / OUTPUT[s]).exists() for s in STAGES},
             "error": read_json(day / "error.json"),
-            "cost_usd": round(sum(c.get("cost_usd") or 0 for c in costs), 2),
+            "cost_usd": round(total, 2),
+            "cost_read_error": cost_read_error,
             "tracking": (read_json(day / "filed.json", {}) or {}).get("tracking"),
             "stopped": (CYCLES / "STOP").exists()}
 

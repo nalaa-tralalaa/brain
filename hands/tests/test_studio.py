@@ -1187,6 +1187,16 @@ class PublishTest(unittest.TestCase):
                     pass
             self.assertEqual(room.asked[0], (["x", "slot"], None, dry))
 
+    def test_a_saved_desk_nested_too_deeply_is_a_clean_failure_not_a_traceback(self):
+        nested = "[" * 20000 + "]" * 20000
+        args = argparse.Namespace(no_slot=True, force_slot=False, dry_run=False, desk="x")
+        room = ClaimRoom((True, {"open": True}), dry=False)
+        with mock.patch.object(Path, "read_text", return_value=nested):
+            with self.assertRaises(studio.Stop):
+                studio.read_slot_and_desk(room, args)
+        with mock.patch.object(Path, "read_text", return_value="{}"):
+            self.assertEqual(studio.read_slot_and_desk(room, args), ({}, {}))                                            
+
     def test_a_hands_x_that_did_not_answer_stops_in_case_it_went_out(self):
         room = XRoom({"a": (-1, "TimeoutExpired: x post")})
         out = studio.publish(room, {}, ["P1", "P2"], blind("a", "b"))
@@ -1887,6 +1897,24 @@ class MainTest(unittest.TestCase):
                 contextlib.redirect_stdout(io.StringIO()) as printed:
             self.assertEqual(studio.main(["--veto"]), 0)
         self.assertEqual(json.loads(printed.getvalue())["verdict"], "pick")
+
+    def test_veto_answers_none_for_a_candidate_nested_too_deeply(self):
+        # json recurses per level: a candidate nested past the limit is a
+        # RecursionError, not a ValueError, and --veto must still answer.
+        nested = "[" * 20000 + "]" * 20000
+        with mock.patch.dict(os.environ, {"TEENY_SECRETS": self.tmp.name, "STUDIO": "1"}), \
+                mock.patch.object(sys, "stdin", io.StringIO(nested)), \
+                contextlib.redirect_stdout(io.StringIO()) as printed:
+            self.assertEqual(studio.main(["--veto"]), 0)
+        self.assertEqual(json.loads(printed.getvalue())["verdict"], "none")
+
+    def test_meme_answers_no_meme_for_a_body_nested_too_deeply(self):
+        nested = "[" * 20000 + "]" * 20000
+        with mock.patch.dict(os.environ, {"TEENY_SECRETS": self.tmp.name}), \
+                mock.patch.object(sys, "stdin", io.StringIO(nested)), \
+                contextlib.redirect_stdout(io.StringIO()) as printed:
+            self.assertEqual(studio.main(["--meme"]), 0)
+        self.assertIn("not a JSON object", json.loads(printed.getvalue())["note"]["failed"])
 
     def test_an_unknown_legacy_playbook_is_refused(self):
         with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):

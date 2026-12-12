@@ -95,7 +95,14 @@ def _me(bot: client.Bot) -> Mapping[str, Any]:
 
 def _for_teeny(message: Mapping[str, Any], text: str, me: Mapping[str, Any]) -> bool:
     username = str(me.get("username") or "")
-    if username and f"@{username.lower()}" in text.lower():
+    # A whole @username only: @teenydroid_bot2 is someone else, and the
+    # @teenydroid_bot inside ana@teenydroid_bot.example is an address. A
+    # group command addresses me as /ask@teenydroid_bot, so a /command
+    # right before the @ counts too (but /ask@teenydroid_bot2 does not).
+    if username and re.search(
+        rf"(?:(?<![A-Za-z0-9_])|(?<![A-Za-z0-9_])/\w+)@{re.escape(username)}(?![A-Za-z0-9_])",
+        text, re.IGNORECASE | re.ASCII,
+    ):
         return True
     replied = message.get("reply_to_message")
     if isinstance(replied, Mapping) and isinstance(replied.get("from"), Mapping) and replied["from"].get("id") == me["id"]:
@@ -135,7 +142,13 @@ def ingest(limit: int = 100, bot: client.Bot | None = None) -> Mapping[str, Any]
             text = message.get("text") or message.get("caption")
             if not isinstance(text, str) or not text.strip():
                 continue
-            chat, sender = message["chat"], message.get("from") or {}
+            chat = message["chat"]
+            sender = message.get("from")
+            sender = sender if isinstance(sender, Mapping) else {}
+            sender_id = sender.get("id")
+            sender_id = sender_id if isinstance(sender_id, int) and not isinstance(sender_id, bool) else None
+            date = message.get("date")
+            date = date if isinstance(date, int) and not isinstance(date, bool) else None
             chat_id, mid = chat.get("id"), message.get("message_id")
             if not isinstance(chat_id, int) or not isinstance(mid, int):
                 continue
@@ -143,7 +156,7 @@ def ingest(limit: int = 100, bot: client.Bot | None = None) -> Mapping[str, Any]
             if conn.execute("SELECT 1 FROM telegram_messages WHERE id = ?", (key,)).fetchone():
                 continue
             private = chat.get("type") == "private"
-            owner = private and sender.get("id") in owners
+            owner = private and sender_id in owners
             kind = "dm" if private else ("mention" if _for_teeny(message, text, me) else "chatter")
             status, note, hold_id = None, None, None
             if sender.get("is_bot"):
@@ -170,8 +183,8 @@ def ingest(limit: int = 100, bot: client.Bot | None = None) -> Mapping[str, Any]
                 conn.execute(
                     "INSERT INTO telegram_messages (id, chat_id, message_id, sender_id, sender, text, kind, status, note,"
                     " hold_id, sent_at, seen_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                    (key, chat_id, mid, sender.get("id"), client.name_of(sender), text[:TEXT_CHARS], kind, status, note,
-                     hold_id, message.get("date"), now, now))
+                    (key, chat_id, mid, sender_id, client.name_of(sender), text[:TEXT_CHARS], kind, status, note,
+                     hold_id, date, now, now))
             counts[status] += 1
             who = client.name_of(sender)
             payload = {"chat_id": chat_id, "message_id": mid, "chat": _chat_name(chat), "chat_type": chat.get("type")}

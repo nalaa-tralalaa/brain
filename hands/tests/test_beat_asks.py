@@ -167,6 +167,15 @@ class BeatAsks(unittest.TestCase):
         self.assertLessEqual(len(about), beat_asks.ABOUT_CHARS + 3)
         self.assertTrue(about.endswith("..."))
 
+    def test_a_ref_with_a_superscript_or_overlong_id_closes_instead_of_crashing_refresh(self):
+        beat_asks.record("hand_to_mind", "request:²", "a superscript ref")
+        beat_asks.record("queue_task", "task:" + "9" * 5000, "an over-long ref")
+        beat_asks.record("queue_task", "task:" + "9" * 20, "a ref past SQLite int64")
+        closed = beat_asks.refresh()
+        self.assertEqual([c["ended"] for c in closed],
+                         ["its ref names no ledger", "its ref names no ledger", "its ref names no ledger"])
+        self.assertEqual(beat_asks.waiting(), [])
+
     def test_an_unknown_intent_is_refused(self):
         with self.assertRaises(hand.HandError):
             beat_asks.record("reply_x", "x:1", "hi")

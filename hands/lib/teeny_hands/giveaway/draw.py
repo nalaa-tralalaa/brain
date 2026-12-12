@@ -71,6 +71,12 @@ def _http(method: str, params: list[Any]) -> Any:
         raise hand.HandError(f"{method}: the giveaway RPC answered HTTP {exc.code}") from None
     except (urllib.error.URLError, TimeoutError, OSError, ValueError):
         raise hand.HandError(f"{method}: the giveaway RPC could not be reached") from None
+    except RecursionError:
+        # A body nested past the JSON decoder's limit is an unreadable
+        # answer, not a crash out of the draw.
+        raise hand.HandError(f"{method}: the giveaway RPC sent something unreadable") from None
+    if not isinstance(payload, dict):
+        raise hand.HandError(f"{method}: the giveaway RPC sent something unreadable")
     if payload.get("error"):
         error = payload["error"]
         raise solana.RpcError(f"{method}: {error.get('message', error) if isinstance(error, dict) else error}")
@@ -81,14 +87,37 @@ def _http(method: str, params: list[Any]) -> Any:
 rpc: Callable[[str, list[Any]], Any] = _http
 
 
+def _slot(value: Any, what: str) -> int:
+    """A slot the RPC named: a plain whole number, never a bool, a fraction
+    or a string read as one, and never below zero."""
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        raise hand.HandError(f"the giveaway RPC gave no usable {what}")
+    return value
+
+
+def _blocks(start: int, end: int) -> list[int]:
+    """The produced slots in [start, end], as the RPC lists them. A slot
+    outside the range asked is not an answer to the question, and a list
+    that is not a list of slots is unreadable, not a seed."""
+    result = rpc("getBlocks", [start, end, FINALIZED])
+    if result is None:
+        return []
+    if not isinstance(result, list):
+        raise hand.HandError("the giveaway RPC gave no usable block list")
+    blocks = [_slot(value, "block slot") for value in result]
+    if any(not start <= slot <= end for slot in blocks):
+        raise hand.HandError("the giveaway RPC gave a block slot outside the range asked")
+    return blocks
+
+
 def _produced_from(start: int, tip: int) -> int | None:
     """The first produced (finalized) slot at or after `start`, up to `tip`."""
     at = start
     while at <= tip:
         end = min(at + WINDOW, tip)
-        blocks = rpc("getBlocks", [at, end, FINALIZED]) or []
+        blocks = _blocks(at, end)
         if blocks:
-            return int(min(blocks))
+            return min(blocks)
         at = end + 1
     return None
 
@@ -104,16 +133,16 @@ def _last_produced(start: int, end: int) -> int | None:
     at = end
     while at >= start:
         low = max(at - WINDOW, start)
-        blocks = rpc("getBlocks", [low, at, FINALIZED]) or []
+        blocks = _blocks(low, at)
         if blocks:
-            return int(max(blocks))
+            return max(blocks)
         at = low - 1
     return None
 
 
 def _time(slot: int) -> int:
     value = rpc("getBlockTime", [slot])
-    if not isinstance(value, int):
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
         raise hand.HandError(f"the giveaway RPC has no block time for slot {slot}")
     return value
 
@@ -121,13 +150,11 @@ def _time(slot: int) -> int:
 def seed_slot(deadline: float) -> dict[str, Any]:
     """{slot, blockhash}: the first finalized slot with a block time at or
     after `deadline`. Refused (rule `seed_not_final`) until one exists."""
-    tip = rpc("getSlot", [FINALIZED])
-    if not isinstance(tip, int):
-        raise hand.HandError("the giveaway RPC did not say its finalized slot")
-    recent = rpc("getBlocks", [max(0, tip - WINDOW), tip, FINALIZED]) or []
+    tip = _slot(rpc("getSlot", [FINALIZED]), "finalized slot")
+    recent = _blocks(max(0, tip - WINDOW), tip)
     if not recent:
         raise hand.HandError("the giveaway RPC has no finalized block near its tip")
-    tip_slot = int(max(recent))
+    tip_slot = max(recent)
     tip_time = _time(tip_slot)
     if tip_time < deadline:
         raise NotFinal("no finalized block after the deadline yet")

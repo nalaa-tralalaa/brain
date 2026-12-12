@@ -399,6 +399,16 @@ class Heartbeats(CheckCase):
         (cycle_beat.cycles_dir() / "STOP").touch()
         self.assertEqual(cycle_beat.alarm(T0 + 27 * HOUR)[0], "warn")
 
+    def test_a_heartbeat_from_the_future_is_not_fresh(self):
+        cycle_beat.write(True, {"ok": True})
+        cycle_beat.write(False, {"ok": True})
+        # Written after the caller sampled `at`, read a moment later: fresh.
+        self.assertEqual(cycle_beat.alarm(T0 - 1)[0], "ok")
+        status, detail = cycle_beat.alarm(T0 - HOUR)
+        self.assertEqual(status, "fail")
+        self.assertIn("daily heartbeat is in the future", detail)
+        self.assertIn("hourly heartbeat is in the future", detail)
+
 
 if __name__ == "__main__":
     unittest.main()

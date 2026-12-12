@@ -231,13 +231,24 @@ def github(now: float) -> Json:
 
 
 def last_cycle(cycles: Path, today: str) -> Json:
-    """The newest earlier cycle: what it filed, and where each issue stands now."""
+    """The newest earlier cycle: what it filed, and where each issue stands now.
+    A filing I cannot read is skipped for the next earlier one; with none
+    readable there is no earlier cycle to track."""
     earlier = sorted(d for d in cycles.iterdir() if d.is_dir() and d.name < today and (d / "filed.json").exists()) \
         if cycles.is_dir() else []
-    if not earlier:
+    filed = None
+    prev = None
+    for day in reversed(earlier):
+        try:
+            read = json.loads((day / "filed.json").read_text())
+        except (OSError, ValueError, RecursionError):
+            continue
+        if not isinstance(read, dict):
+            continue
+        prev, filed = day, read
+        break
+    if filed is None:
         return {"cycle": None}
-    prev = earlier[-1]
-    filed = json.loads((prev / "filed.json").read_text())
     issues = []
     for item in filed.get("issues", []):
         n = item.get("number")
@@ -397,7 +408,7 @@ def _scorecard(day: Path) -> dict[int, Json]:
     for name in ("filed.json", "plan.json"):
         try:
             card = json.loads((day / name).read_text()).get("scorecard") or []
-        except (OSError, ValueError, AttributeError):
+        except (OSError, ValueError, AttributeError, RecursionError):
             continue
         for row in card if isinstance(card, list) else []:
             if isinstance(row, dict) and str(row.get("issue", "")).lstrip("#").isdigit():
@@ -446,7 +457,7 @@ def tried_before(state: Path, today: str) -> Json:
     for day in days:
         try:
             filed = json.loads((day / "filed.json").read_text())
-        except (OSError, ValueError):
+        except (OSError, ValueError, RecursionError):
             continue
         for item in filed.get("issues") or []:
             n = item.get("number")
@@ -556,7 +567,7 @@ def compact(facts: Path, budget: int, first: tuple[str, ...] = EVIDENCE_SECTIONS
     index = {}
     try:
         index = json.loads((facts / "index.json").read_text()).get("sections", {})
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         pass
     names = [n for n in first if (facts / f"{n}.json").is_file()]
     names += sorted(p.stem for p in facts.glob("*.json") if p.stem not in names and p.stem != "index")
@@ -564,7 +575,7 @@ def compact(facts: Path, budget: int, first: tuple[str, ...] = EVIDENCE_SECTIONS
     for name in names:
         try:
             data[name] = _brief(name, json.loads((facts / f"{name}.json").read_text()))
-        except (OSError, ValueError) as exc:
+        except (OSError, ValueError, RecursionError) as exc:
             data[name] = f"(unreadable: {type(exc).__name__})"
         sizes[name] = len(json.dumps(data[name], separators=(",", ":"), ensure_ascii=False,
                                      default=str).encode("utf-8"))

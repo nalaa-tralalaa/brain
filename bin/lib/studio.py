@@ -993,7 +993,10 @@ def read_slot_and_desk(room: Room, args: argparse.Namespace) -> tuple[Json, Json
     if args.desk:
         try:
             desk = json.loads(Path(args.desk).read_text(encoding="utf-8"))
-        except (OSError, ValueError) as exc:
+        except (OSError, ValueError, RecursionError) as exc:
+            # json recurses per level: a desk file nested too deeply raises
+            # RecursionError, not ValueError, so it needs naming here or
+            # the run dies with a traceback instead of a clean Stop.
             raise Stop("failed", f"the saved desk could not be read: {exc}", 1, failure="studio") from exc
     else:
         ok, got = room.hand(["story", "desk"])
@@ -1515,14 +1518,20 @@ def main(argv: list[str]) -> int:
     if args.veto:
         try:
             body = json.loads(sys.stdin.read() or "null")
-        except ValueError:
+        except (ValueError, RecursionError):
+            # json recurses per level: a body nested too deeply raises
+            # RecursionError, not ValueError, so it needs naming here or
+            # the run dies with a traceback instead of answering "none".
             body = None
         print(json.dumps(veto(body, environ), ensure_ascii=False))
         return 0
     if args.meme:
         try:
             body = json.loads(sys.stdin.read() or "null")
-        except ValueError:
+        except (ValueError, RecursionError):
+            # json recurses per level: a body nested too deeply raises
+            # RecursionError, not ValueError, so it needs naming here or
+            # the run dies with a traceback instead of answering "none".
             body = None
         print(json.dumps(quote_meme(body, environ), ensure_ascii=False))
         return 0

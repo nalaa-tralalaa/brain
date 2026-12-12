@@ -296,7 +296,7 @@ def _stimuli(ledger: Ledger, surface: str, kinds: tuple[str, ...], since: float)
 def _payload(row: sqlite3.Row) -> Json:
     try:
         value = json.loads(row["payload"] or "{}")
-    except ValueError:
+    except (ValueError, RecursionError):
         return {}
     return value if isinstance(value, dict) else {}
 
@@ -349,7 +349,7 @@ def health_now() -> list[Json]:
         health = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError as exc:
         raise Missing("no state/health.json") from exc
-    except ValueError as exc:
+    except (ValueError, RecursionError) as exc:
         raise Missing("state/health.json is not JSON") from exc
     if not isinstance(health, dict) or not health.get("failures") or not isinstance(health.get("first_failed_at"), (int, float)):
         return []

@@ -122,6 +122,16 @@ class BriefTest(unittest.TestCase):
             briefs.post({"id": brief_id, "text": "hello"})
         self.assertEqual(self.status(brief_id), "open")
 
+    def test_a_success_without_a_post_id_leaves_the_brief_open(self):
+        # hands/x answers a taken post with its id: exit 0 with no id (or a
+        # non-object answer) is no evidence X took it, so nothing is marked.
+        brief_id = briefs.add("post this properly")["brief"]["id"]
+        for answer in ({}, {"ok": True}, []):
+            self.x_answers(answer)
+            with self.assertRaises(hand.HandError):
+                briefs.post({"id": brief_id, "text": "hello"})
+            self.assertEqual(self.status(brief_id), "open")
+
     def test_a_cancelled_brief_is_never_offered(self):
         brief_id = briefs.add("never mind")["brief"]["id"]
         briefs.cancel(brief_id)
@@ -134,6 +144,15 @@ class BriefTest(unittest.TestCase):
             briefs.post({"text": "no id"})
         with self.assertRaises(hand.Refused):
             briefs.post({"id": 1, "text": " "})
+
+    def test_an_id_too_big_for_the_ledger_is_refused_not_a_crash(self):
+        # SQLite INTEGER is signed 64-bit; an id past it names no brief, so
+        # post refuses it instead of dying on the binding.
+        for bad in (2**63, 10**30, 10**4300, -(2**63) - 1):
+            with self.assertRaises(hand.Refused):
+                briefs.post({"id": bad, "text": "hello"})
+            with self.assertRaises(hand.Refused):
+                briefs.cancel(bad)
 
     def test_the_hand_takes_add_from_the_command_line(self):
         env = dict(os.environ)
@@ -157,6 +176,19 @@ class BriefTest(unittest.TestCase):
         self.assertEqual(briefs.next_open(), {"brief": None})
         x_brief = briefs.add("the x topic")["brief"]["id"]
         self.assertEqual(briefs.next_open()["brief"]["id"], x_brief)
+
+    def test_a_lead_cannot_be_posted_to_x(self):
+        # A lead is never an X brief and never marked used: naming its id
+        # in `post` must not put it on X or mark it posted.
+        self.x_answers({"id": "1902", "kind": "post", "text": "hello"})
+        for surface in ("moltbook", "reddit"):
+            with self.subTest(surface=surface):
+                lead_id = briefs.add(f"a {surface} thread", surface=surface)["brief"]["id"]
+                with self.assertRaises(hand.Refused):
+                    briefs.post({"id": lead_id, "text": "hello"})
+                self.assertEqual(self.status(lead_id), "open")
+                self.assertIn(lead_id, [lead["id"] for lead in briefs.leads(surface)["leads"]])
+        self.assertFalse(self.log.exists())
 
     def test_leads_are_the_open_moltbook_ones_from_the_last_two_days_newest_first(self):
         old = briefs.add("old thread", surface="moltbook")["brief"]["id"]

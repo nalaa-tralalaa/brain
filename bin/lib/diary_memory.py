@@ -125,7 +125,7 @@ def read_snapshot(path: Path) -> tuple[Json, str] | None:
     head, page = text[4:].split("\n---\n", 1)
     try:
         meta = json.loads(head)
-    except ValueError:
+    except (ValueError, RecursionError):
         return None
     return (meta, page) if isinstance(meta, dict) else None
 
@@ -148,7 +148,7 @@ def verify(root: Path) -> tuple[int, str, set[str]]:
     for number, line in enumerate(lines, 1):
         try:
             entry = json.loads(line)
-        except ValueError:
+        except (ValueError, RecursionError):
             raise hand.Refused("the memory chain does not verify", at=f"chain.jsonl:{number}") from None
         if (not isinstance(entry, dict) or canonical(entry) != line or entry.get("seq") != seq + 1
                 or entry.get("prev") != prev or not SNAPSHOT.fullmatch(f"{entry.get('snapshot')}")):
@@ -163,7 +163,7 @@ def verify(root: Path) -> tuple[int, str, set[str]]:
     if seq or head.is_file():
         try:
             stated = json.loads(head.read_text(encoding="ascii"))
-        except (OSError, ValueError):
+        except (OSError, ValueError, RecursionError):
             stated = None
         if stated != {"seq": seq, "hash": prev}:
             raise hand.Refused("the memory chain does not verify", at="head.json")
@@ -177,7 +177,7 @@ def _withheld_path() -> Path:
 def _withheld() -> dict[str, Json]:
     try:
         value = json.loads(_withheld_path().read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return {}
     return value if isinstance(value, dict) else {}
 

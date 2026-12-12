@@ -132,7 +132,11 @@ def _age_hours(published: Any) -> float | None:
 
 
 def _count(value: Any) -> int | None:
-    if isinstance(value, str) and value.isdigit():
+    # isdigit() alone also accepts a superscript ("²"), which int() rejects,
+    # and an over-long digit string trips int()'s conversion limit: either
+    # raised out of the provider read and lost every candidate beside it.
+    # A count past the bound below is unknown, like every other bad count.
+    if isinstance(value, str) and value.isascii() and value.isdigit() and len(value) <= 13:
         value = int(value)
     return value if isinstance(value, int) and not isinstance(value, bool) and 0 <= value < 10**13 else None
 

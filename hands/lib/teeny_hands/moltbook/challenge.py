@@ -657,7 +657,7 @@ def solve(challenge: str) -> str | None:
 
 def compute(a: Decimal, op: str, b: Decimal) -> str | None:
     """`a op b` with two decimals, or None for an unknown operation, a
-    division by zero or a result below zero."""
+    division by zero, a result below zero or one too big to write."""
     try:
         if op == "+":
             result = a + b
@@ -692,5 +692,10 @@ def numbers_in(challenge: str) -> set[Decimal] | None:
         return None
 
 
-def _format(value: Decimal) -> str:
-    return f"{value.quantize(Decimal('0.01'), rounding=ROUND_HALF_UP):.2f}"
+def _format(value: Decimal) -> str | None:
+    try:
+        return f"{value.quantize(Decimal('0.01'), rounding=ROUND_HALF_UP):.2f}"
+    except InvalidOperation:
+        # Too many digits to write with two decimals in the Decimal
+        # context: no confident answer, not a crash.
+        return None

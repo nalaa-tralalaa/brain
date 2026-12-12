@@ -44,7 +44,7 @@ export type Stats =
 
 const DATE = /^(\d{4})-(\d{2})-(\d{2})$/
 
-function realDate(value: unknown): value is string {
+export function realDate(value: unknown): value is string {
   if (typeof value !== 'string') return false
   const match = DATE.exec(value)
   if (!match) return false
@@ -62,7 +62,7 @@ export function parseStats(text: string): Snapshot | undefined {
   }
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return undefined
   const file = parsed as Record<string, unknown>
-  if (!realDate(file.date)) return undefined
+  if (!realDate(file.date)) return undefined; if (file.date > new Date().toISOString().slice(0, 10)) return undefined // date is the UTC day the numbers were read, so a future snapshot cannot be shown yet
   const stats: Stat[] = []
   for (const source of Object.keys(STAT_METRICS) as StatSource[]) {
     const metrics = file[source]

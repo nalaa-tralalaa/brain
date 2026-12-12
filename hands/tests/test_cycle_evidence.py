@@ -205,6 +205,21 @@ class TriedBeforeTest(Tmp):
         got = cycle_gather.tried_before(self.state, "2026-11-30")
         self.assertEqual(got["cycle_issues"][0]["verdict"], "ungraded")
 
+    def test_a_filed_json_nested_too_deeply_is_skipped_not_a_crash(self):
+        deep = "[" * 20000 + "]" * 20000
+        self.day("2026-11-29", filed_json={"issues": [{"number": 690, "title": "Cap mention age"}]})
+        self.day("2026-11-30", filed_json=deep)
+        got = cycle_gather.tried_before(self.state, "2026-12-01")
+        by = {i["issue"]: i for i in got["cycle_issues"]}
+        self.assertEqual(sorted(by), [690])
+
+    def test_a_scorecard_nested_too_deeply_is_skipped_not_a_crash(self):
+        deep = "[" * 20000 + "]" * 20000
+        self.day("2026-11-29", filed_json={"issues": [{"number": 690, "title": "Cap mention age"}]},
+                 plan_json=deep)
+        got = cycle_gather.tried_before(self.state, "2026-11-30")
+        self.assertEqual(got["cycle_issues"][0]["verdict"], "ungraded")
+
     def test_evolve_changes_that_failed_and_only_those(self):
         archive = self.state / "evolve" / "archive.jsonl"
         archive.parent.mkdir(parents=True)
@@ -297,6 +312,20 @@ class CompactTest(Tmp):
         github = text.split("## github\n")[1].split("\n## ")[0]
         self.assertIn('"checks":{"SUCCESS":9}', github)
         self.assertNotIn("detailsUrl", github)
+
+    def test_a_section_nested_too_deeply_is_unreadable_not_a_crash(self):
+        f = self.facts()
+        (f / "notes.json").write_text("[" * 20000 + "]" * 20000)
+        text = cycle_gather.compact(f, 20000)
+        self.assertIn('## notes\n"(unreadable: RecursionError)"', text)
+        self.assertIn('## cron\n{"jobs":3}', text)
+
+    def test_an_index_nested_too_deeply_is_no_index_not_a_crash(self):
+        f = self.facts()
+        (f / "index.json").write_text("[" * 20000 + "]" * 20000)
+        text = cycle_gather.compact(f, 20000)
+        self.assertIn('## cron\n{"jobs":3}', text)
+        self.assertNotIn("Sections that failed to load", text)
 
 
 class FakeAsk:

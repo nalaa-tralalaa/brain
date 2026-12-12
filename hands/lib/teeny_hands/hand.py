@@ -329,11 +329,23 @@ def require(name: str) -> str:
     return value
 
 
-def flag(name: str, default: bool) -> bool:
+def flag(name: str, default: bool, *, safe: bool | None = None) -> bool:
+    """A switch setting: 1/true/yes/on is on, 0/false/no/off is off, and
+    anything else keeps the default, as `number` does, so a typo cannot
+    turn a default-on guard (DRY_RUN, a voice check) off or a default-off
+    switch on. Where the default is the open side (BOX_NETWORK, the
+    babysitter's deploy/sitter switches), the caller passes `safe`, the
+    restrictive side, and an unrecognised value falls there instead: a
+    mistyped off value must not keep a permissive switch open."""
     value = setting(name)
     if value is None:
         return default
-    return value.strip().lower() in ("1", "true", "yes", "on")
+    text = value.strip().lower()
+    if text in ("1", "true", "yes", "on"):
+        return True
+    if text in ("0", "false", "no", "off"):
+        return False
+    return default if safe is None else safe
 
 
 def dry_run() -> bool:
@@ -520,8 +532,17 @@ def read_body() -> Any:
         return None
     try:
         return json.loads(text)
-    except json.JSONDecodeError as exc:
-        raise HandError(f"stdin is not JSON: {exc.msg}") from exc
+    except (json.JSONDecodeError, RecursionError, ValueError) as exc:
+        if isinstance(exc, json.JSONDecodeError):
+            why = exc.msg
+        elif isinstance(exc, RecursionError):
+            why = "nested too deeply"
+        else:
+            # json.loads also raises a plain ValueError when an integer in
+            # the body is longer than the interpreter's conversion limit
+            # (4300 digits): a bad body, not a raw error.
+            why = "an integer is too long to read"
+        raise HandError(f"stdin is not JSON: {why}") from exc
 
 
 def emit(obj: Mapping[str, Any]) -> None:

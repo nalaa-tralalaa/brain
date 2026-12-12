@@ -99,7 +99,7 @@ def listing() -> Json:
     """Every first in the calendar, with what bin/proofs says of its proof."""
     try:
         text = calendar_path().read_text(encoding="utf-8")
-    except OSError:
+    except (OSError, UnicodeDecodeError):
         return {"firsts": [], "note": "no brain/narrative/FIRSTS.md"}
     firsts = parse(text)
     proofs = _proofs()

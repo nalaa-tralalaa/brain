@@ -79,7 +79,10 @@ def run_hand(name: str, argv: list[str], body: Any) -> tuple[int, Json]:
                           capture_output=True, text=True, cwd=ROOT, timeout=300)
     try:
         out = json.loads(proc.stdout.strip().splitlines()[-1]) if proc.stdout.strip() else {}
-    except json.JSONDecodeError:
+    except (json.JSONDecodeError, RecursionError):
+        # json recurses per level: a hand answer nested too deeply is a
+        # RecursionError, not a JSONDecodeError, so it reads as raw like
+        # any other unreadable last line instead of crashing the run.
         out = {"raw": proc.stdout[-300:]}
     if not isinstance(out, dict):
         out = {"raw": out}
@@ -103,7 +106,7 @@ def _undelivered() -> dict[str, Json]:
     conversation: {"action", "text"?, "note"?}."""
     try:
         got = json.loads(_undelivered_path().read_text())
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return {}
     return got if isinstance(got, dict) else {}
 
@@ -156,7 +159,10 @@ def parse(answer: Any) -> Json | None:
         return None
     try:
         action = json.loads(text[start:end + 1])
-    except json.JSONDecodeError:
+    except (json.JSONDecodeError, RecursionError):
+        # json recurses per level: an answer nested too deeply is a
+        # RecursionError, not a JSONDecodeError, so it is no action
+        # like any other unreadable answer instead of crashing the run.
         return None
     if not isinstance(action, dict) or action.get("action") not in ("reply", "skip", "handoff"):
         return None

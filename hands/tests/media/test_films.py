@@ -281,6 +281,16 @@ class FilmTest(unittest.TestCase):
         shots = [r for r in self.rows() if r["kind"] == "shot"]
         self.assertTrue(all(r["cost_micro"] == 1_500_000 and r["estimated"] == 0 for r in shots))  # the bill
 
+    def test_a_superscript_clip_quote_is_an_odd_quote_not_a_crash(self):
+        # "²".isdigit() is True but int("²") raises: the quote must read as
+        # no quote (the ceiling is held), not crash the film after the job
+        # was accepted.
+        self.api.quote = "²"
+        out = self.make()
+        self.assertEqual(out["status"], "done", out)
+        shots = [r for r in self.rows() if r["kind"] == "shot"]
+        self.assertTrue(all(r["cost_micro"] == 1_500_000 and r["estimated"] == 0 for r in shots))
+
     def test_each_clip_is_bought_at_the_shortest_length_that_covers_its_beat(self):
         out = self.make()
         manifest = films.load(out["id"])

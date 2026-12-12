@@ -54,6 +54,15 @@ class RunwayTest(Scratch):
         bad.write_text("[tiers.low]\nbelow_days = 0\n")
         with self.assertRaises(hand.HandError):
             runway.tiers(bad)
+    def test_a_tiers_file_saved_with_a_utf8_bom_reads(self):
+        # An editor that saves UTF-8 with a BOM puts one U+FEFF before the
+        # first key, and tomllib fails on it.
+        text = "[tiers.low]\nbelow_days = 7\n"
+        plain = self.root / "runway.toml"
+        plain.write_text(text, encoding="utf-8")
+        bom = self.root / "bom.toml"
+        bom.write_text("\ufeff" + text, encoding="utf-8")
+        self.assertEqual(runway.tiers(bom), runway.tiers(plain))
 
     # --- the daily sense --------------------------------------------------------------------------
 

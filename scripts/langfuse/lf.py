@@ -18,9 +18,39 @@ Every command takes --hours N (only charges from the last N hours) and
 from __future__ import annotations
 
 import argparse
+import math
 import os
+import re
 import subprocess
 import sys
+
+_ASCII_DIGITS = re.compile(r"[0-9]+")
+_MAX_INT64 = 2**63 - 1
+
+
+def _positive_int(text: str) -> int:
+    if not _ASCII_DIGITS.fullmatch(text):
+        raise argparse.ArgumentTypeError(f"must be a positive whole number, got {text!r}")
+    try:
+        value = int(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"must be a positive whole number, got {text!r}") from None
+    if not 1 <= value <= _MAX_INT64:
+        raise argparse.ArgumentTypeError(f"must be 1..{_MAX_INT64}, got {text!r}")
+    return value
+
+
+def _positive_hours(text: str) -> float:
+    try:
+        value = float(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"hours must be a positive number, got {text!r}") from None
+    if not math.isfinite(value) or value <= 0:
+        raise argparse.ArgumentTypeError(f"hours must be a positive finite number, got {text!r}")
+    seconds = value * 3600
+    if not math.isfinite(seconds) or round(seconds) > _MAX_INT64:
+        raise argparse.ArgumentTypeError(f"hours is too large, got {text!r}")
+    return value
 
 COMPOSE = os.environ.get("LF_COMPOSE", os.path.expanduser("~/teeny/deploy/compose.yaml"))
 SERVICE = os.environ.get("LF_CLICKHOUSE_SERVICE", "langfuse-clickhouse")
@@ -52,11 +82,11 @@ def since(args, col: str = "c.start_time") -> str:
     return f"AND {col} >= now() - INTERVAL {round(args.hours * 3600)} SECOND" if args.hours else ""
 
 
-def runs_cte(agent: str | None = None) -> str:
+def runs_cte(agent: str | None = None, width: int = 10) -> str:
     where = f"AND {AGENT} = {quote(agent)}" if agent else ""
     return f"""runs AS (
   SELECT trace_id, any({AGENT}) agent, any({TRIGGER}) trig, any(start_time) st,
-         any(substring(replaceRegexpAll(input, '\\\\s+', ' '), 1, {{w}})) p
+         any(substring(replaceRegexpAll(input, '\\\\s+', ' '), 1, {int(width)})) p
   FROM events_core FINAL WHERE name = 'openclaw.run' {where} GROUP BY trace_id)"""
 
 
@@ -73,7 +103,7 @@ TOKENS = """count() calls, uniqExact(c.trace_id) runs, round(sum(c.total_cost), 
 
 
 def cmd_cost(args) -> None:
-    show(f"""WITH {runs_cte().format(w=10)}
+    show(f"""WITH {runs_cte(width=10)}
 SELECT coalesce(nullIf(r.agent, ''), '(no run)') agent, c.provided_model_name model, {TOKENS}
 FROM events_core c FINAL LEFT JOIN runs r USING trace_id
 WHERE c.name = 'surplus.charge' {since(args)}
@@ -81,7 +111,7 @@ GROUP BY agent, model WITH TOTALS ORDER BY cost DESC""", args)
 
 
 def cmd_prompts(args) -> None:
-    show(f"""WITH {runs_cte(args.agent).format(w=args.width)}
+    show(f"""WITH {runs_cte(args.agent, width=args.width)}
 SELECT r.p prompt_start, c.provided_model_name model, {TOKENS},
   round(avg(c.usage_details['input'] + c.usage_details['input_cached_tokens'])) avg_prompt
 FROM events_core c FINAL JOIN runs r USING trace_id
@@ -90,7 +120,7 @@ GROUP BY prompt_start, model ORDER BY cost DESC LIMIT {int(args.limit)}""", args
 
 
 def cmd_runs(args) -> None:
-    show(f"""WITH {runs_cte(args.agent).format(w=args.width)}
+    show(f"""WITH {runs_cte(args.agent, width=args.width)}
 SELECT r.st started, r.trig trigger, c.trace_id trace, {TOKENS},
   max(c.usage_details['input'] + c.usage_details['input_cached_tokens']) max_ctx,
   round(1000 * cost / calls, 2) milli_usd_per_call, r.p prompt_start
@@ -100,7 +130,7 @@ GROUP BY started, trigger, trace, prompt_start ORDER BY {args.sort} DESC LIMIT {
 
 
 def cmd_tools(args) -> None:
-    show(f"""WITH {runs_cte(args.agent).format(w=10)}
+    show(f"""WITH {runs_cte(args.agent, width=10)}
 SELECT r.agent agent, t.name tool, count() calls, uniqExact(t.trace_id) runs,
   round(avg(t.output_length)) avg_output_chars, sum(t.output_length) output_chars
 FROM events_core t FINAL JOIN runs r USING trace_id
@@ -115,7 +145,11 @@ def cmd_prices(args) -> None:
 WHERE c.name = 'surplus.charge' {since(args)}""", "TSV")
     rows: dict[str, list[tuple[float, ...]]] = {}
     for line in tsv.splitlines():
+        if not line.strip():
+            continue
         m, *v = line.split("\t")
+        if len(v) != 4:
+            continue
         rows.setdefault(m, []).append(tuple(float(x) for x in v))
     print("model\tcalls\tusd_per_M_uncached\tusd_per_M_cached\tusd_per_M_out\tusd_uncached\tusd_cached\tusd_out\tusd_total")
     for m, rs in sorted(rows.items(), key=lambda kv: -sum(r[3] for r in kv[1])):
@@ -149,18 +183,18 @@ def cmd_sql(args) -> None:
 def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser(prog="lf", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     common = argparse.ArgumentParser(add_help=False)
-    common.add_argument("--hours", type=float, help="only the last N hours")
+    common.add_argument("--hours", type=_positive_hours, help="only the last N hours")
     common.add_argument("--tsv", action="store_true", help="tab-separated output with a header")
-    common.add_argument("--limit", type=int, default=40)
+    common.add_argument("--limit", type=_positive_int, default=40)
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("cost", parents=[common], help="spend by agent and model").set_defaults(fn=cmd_cost)
     p = sub.add_parser("prompts", parents=[common], help="spend grouped by how each run's prompt starts")
     p.add_argument("--agent")
-    p.add_argument("--width", type=int, default=90, help="prompt characters to group on")
+    p.add_argument("--width", type=_positive_int, default=90, help="prompt characters to group on")
     p.set_defaults(fn=cmd_prompts)
     p = sub.add_parser("runs", parents=[common], help="spend run by run")
     p.add_argument("--agent")
-    p.add_argument("--width", type=int, default=60)
+    p.add_argument("--width", type=_positive_int, default=60)
     p.add_argument("--sort", default="cost", choices=["cost", "started", "calls", "uncached_in", "max_ctx"])
     p.set_defaults(fn=cmd_runs)
     p = sub.add_parser("tools", parents=[common], help="tool calls, by agent")

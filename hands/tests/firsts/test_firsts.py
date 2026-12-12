@@ -145,6 +145,10 @@ class CalendarTest(Scratch):
         self.assertEqual(by["typo"]["status"], "invalid")
         self.assertIn("never due", by["upstream-merge"]["note"])
 
+    def test_an_undecodable_calendar_reads_as_no_calendar(self):
+        (self.root / "brain" / "narrative" / "FIRSTS.md").write_bytes(b"\xff\xfe")
+        self.assertEqual(calendar.listing(), {"firsts": [], "note": "no brain/narrative/FIRSTS.md"})
+
     def test_nothing_is_due_until_the_proof_is_met(self):
         self.replies(49)
         # exactly two empty lists, so the milestone playbook's required input skips before any model turn

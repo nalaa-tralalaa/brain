@@ -67,7 +67,7 @@ def valid_name(value):
     return value
 
 
-def load_state(path):
+def load_state(path, at):
     try:
         raw = path.read_text(encoding="utf-8")
         if len(raw) > 65536:
@@ -75,11 +75,26 @@ def load_state(path):
         value = json.loads(raw)
         if not isinstance(value, dict):
             raise ValueError("state is not an object")
-        if not isinstance(value.get("hash"), str) or parse_time(value.get("next_at")) is None:
+        digest = value.get("hash")
+        gap_seconds = value.get("gap_seconds")
+        last_at = parse_time(value.get("last_at"))
+        next_at = parse_time(value.get("next_at"))
+        if not isinstance(digest, str) or re.fullmatch(r"[0-9a-f]{64}", digest) is None or last_at is None or next_at is None:
             raise ValueError("incomplete state")
-        gap = dt.timedelta(seconds=value["gap_seconds"])
-        if not dt.timedelta(0) < gap <= MAX_GAP:
+        if type(gap_seconds) is not int or not 0 < gap_seconds <= int(MAX_GAP.total_seconds()):
             raise ValueError("bad gap")
+        # The writer always sets next_at to last_at plus the gap, so a
+        # state that says otherwise is torn or corrupt, however well
+        # formed each field is alone: trusting its next_at could keep a
+        # check silent far past the twelve-hour cap. Corrupt is due.
+        if next_at - last_at != dt.timedelta(seconds=gap_seconds):
+            raise ValueError("inconsistent state")
+        # Shifting both times out together keeps that arithmetic, but the
+        # writer only ever stamps a look that already happened, so a
+        # last_at still in the future is torn or corrupt too: trusting
+        # its next_at would keep the check silent far past the cap.
+        if last_at > at:
+            raise ValueError("future state")
         return value
     except (OSError, ValueError, TypeError, KeyError, OverflowError, RecursionError, json.JSONDecodeError):
         return None
@@ -118,7 +133,7 @@ def emit(**values):
 
 def command_due(directory, name, at):
     directory.mkdir(parents=True, exist_ok=True)
-    state = load_state(directory / f"{name}.json")
+    state = load_state(directory / f"{name}.json", at)
     due = state is None or at >= parse_time(state["next_at"])
     next_at = state["next_at"] if state else None
     append_log(directory, {"at": fmt_time(at), "name": name, "kind": "due", "due": due})
@@ -136,14 +151,17 @@ def command_read(directory, name, flags, at):
     digest = hashlib.sha256(raw).hexdigest()
     path = directory / f"{name}.json"
     with locked(directory, name):
-        previous = load_state(path)
+        previous = load_state(path, at)
         changed = previous is None or previous["hash"] != digest
         if changed:
             gap = min(minimum, MAX_GAP)
         else:
             old_gap = dt.timedelta(seconds=previous["gap_seconds"])
             gap = min(max(old_gap * 2, minimum), MAX_GAP)
-        next_at = at + gap
+        try:
+            next_at = at + gap
+        except OverflowError:
+            raise ValueError("next_at time out of range") from None
         state = {"hash": digest, "gap_seconds": int(gap.total_seconds()),
                  "last_at": fmt_time(at), "next_at": fmt_time(next_at)}
         save_state(directory, name, state)
@@ -155,21 +173,32 @@ def command_read(directory, name, flags, at):
 
 
 def command_stats(directory, flags, at):
-    directory.mkdir(parents=True, exist_ok=True)
-    hours = int(flags.get("hours", "48"))
+    hours_raw = flags.get("hours", "48")
+    if not (isinstance(hours_raw, str) and hours_raw.isascii() and hours_raw.isdigit()):
+        raise ValueError("hours must be between 1 and 8784")
+    try:
+        hours = int(hours_raw)
+    except ValueError:
+        raise ValueError("hours must be between 1 and 8784") from None
     if not 1 <= hours <= 24 * 366:
         raise ValueError("hours must be between 1 and 8784")
+    try:
+        since = at - dt.timedelta(hours=hours)
+    except OverflowError:
+        raise ValueError("stats window out of range") from None
     # A corrupt log is data to ignore, never a reason to hide a due check.
-    since = at - dt.timedelta(hours=hours)
+    directory.mkdir(parents=True, exist_ok=True)
     append_log(directory, {"at": fmt_time(at), "name": "stats", "kind": "stats", "hours": hours})
     counts = {"checks_made": 0, "skipped": 0, "changed": 0, "unchanged": 0, "due_calls": 0}
     try:
-        lines = (directory / "log.jsonl").read_text(encoding="utf-8").splitlines()
+        # I decode each line strictly below: a line that is not UTF-8 is
+        # corrupt and skipped, never repaired into a countable entry.
+        raw_lines = (directory / "log.jsonl").read_bytes().splitlines()
     except OSError:
-        lines = []
-    for line in lines[-100000:]:
+        raw_lines = []
+    for raw_line in raw_lines[-100000:]:
         try:
-            entry = json.loads(line)
+            entry = json.loads(raw_line.decode("utf-8"))
             timestamp = parse_time(entry["at"])
             if timestamp is None or timestamp < since or timestamp > at:
                 continue
@@ -195,10 +224,14 @@ def split_flags(argv):
     flags, positional = {}, []
     i = 0
     while i < len(argv):
-        if argv[i] in ("--due",):
-            flags[argv[i][2:]] = True
-            i += 1
-        elif argv[i] in ("--min-gap", "--hours", "--state-dir", "--now"):
+        if argv[i] in ("--due", "--min-gap", "--hours", "--state-dir", "--now"):
+            # A flag named twice must not silently keep only its last value.
+            if argv[i][2:] in flags:
+                raise ValueError(f"{argv[i]} given twice")
+            if argv[i] == "--due":
+                flags["due"] = True
+                i += 1
+                continue
             if i + 1 >= len(argv):
                 raise ValueError(f"{argv[i]} needs a value")
             flags[argv[i][2:]] = argv[i + 1]
@@ -223,6 +256,15 @@ def main(argv=None):
         if positional[0] == "stats":
             if len(positional) != 1:
                 raise ValueError("stats takes no name")
+            allowed = {"hours"}
+        elif flags.get("due"):
+            allowed = {"due"}
+        else:
+            allowed = {"min-gap"}
+        stray = set(flags) - allowed - {"state-dir", "now"}
+        if stray:
+            raise ValueError(f"--{sorted(stray)[0]} does not belong to this command")
+        if positional[0] == "stats":
             return command_stats(directory, flags, at)
         if len(positional) != 1:
             raise ValueError("give exactly one check name")

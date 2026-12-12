@@ -571,8 +571,21 @@ def _drafter(conn) -> sqlite3.Row:
     """The run that drafts: TINKER_DRAFTER (a run id or name), else my latest finished run."""
     chosen = hand.setting("TINKER_DRAFTER")
     if chosen:
-        row = conn.execute("SELECT * FROM tinker_runs WHERE (id = ? OR name = ?) AND status = 'done' ORDER BY id DESC LIMIT 1",
-                           (int(chosen) if chosen.isdigit() else -1, chosen)).fetchone()
+        # isdigit() is True for superscripts ("²") but int() refuses them, so
+        # a setting written with one crashed the draft instead of refusing
+        # with "no finished run"; int() also refuses over-long digit strings
+        # (Python's 4300-digit limit), so those refuse the same way. With the
+        # limit disabled (PYTHONINTMAXSTRDIGITS=0) int() accepts them and
+        # SQLite refuses the oversized id instead, so that refuses too.
+        try:
+            chosen_id = int(chosen) if chosen.isdecimal() else -1
+        except ValueError:
+            chosen_id = -1
+        try:
+            row = conn.execute("SELECT * FROM tinker_runs WHERE (id = ? OR name = ?) AND status = 'done' ORDER BY id DESC LIMIT 1",
+                               (chosen_id, chosen)).fetchone()
+        except OverflowError:
+            row = None
     else:
         row = conn.execute("SELECT * FROM tinker_runs WHERE status = 'done' ORDER BY id DESC LIMIT 1").fetchone()
     if row is None:

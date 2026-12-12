@@ -84,6 +84,32 @@ class VoiceDataGateTest(unittest.TestCase):
             got, out = self.gate(records, labels)
             self.assertEqual((got, out["duplicates"]), (code, copies))
 
+    def test_the_same_messages_under_an_extra_field_are_still_duplicates(self):
+        # A record is an id beside its messages: a fresh id and a metadata
+        # field do not make the same messages a new training example, the
+        # same way the holdout overlap check already reads them.
+        labels = {f"r{n}": "own" for n in range(100)}
+        for copies, code in ((5, 0), (6, 1)):
+            with self.subTest(copies=copies):
+                records = [record(n) for n in range(100 - copies)]
+                records += [record(100 - copies + n, f"invented line {n}") | {"source": "again"}
+                            for n in range(copies)]
+                got, out = self.gate(records, labels)
+                self.assertEqual((got, out["duplicates"]), (code, copies))
+                if code:
+                    self.assertEqual(out["reasons"], ["too many exact duplicates"])
+
+    def test_a_duplicate_written_with_combining_marks_is_still_a_duplicate(self):
+        labels = {f"r{n}": "own" for n in range(100)}
+        for copies, code in ((5, 0), (6, 1)):
+            with self.subTest(copies=copies):
+                records = [record(n, f"caf\u00e9 line {n}") for n in range(100 - copies)]
+                records += [record(100 - copies + n, f"cafe\u0301 line {n}") for n in range(copies)]
+                got, out = self.gate(records, labels)
+                self.assertEqual((got, out["duplicates"]), (code, copies))
+                if code:
+                    self.assertEqual(out["reasons"], ["too many exact duplicates"])
+
     def test_input_it_cannot_read_exits_2_and_never_passes(self):
         good = json.dumps(record(0)) + "\n"
         labels = '{"r0": "own"}'

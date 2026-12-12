@@ -117,7 +117,13 @@ def _int(value: Any) -> int | None:
     if isinstance(value, int):
         return value
     if isinstance(value, str) and value.isdigit():
-        return int(value)
+        # isdigit() is wider than int(): "²" passes it and then raises, as
+        # does a digit string past Python's conversion limit. A counter or
+        # id twitr shaped that way is unreadable, not a crash.
+        try:
+            return int(value)
+        except ValueError:
+            return None
     return None
 
 
@@ -350,9 +356,11 @@ class TwitrApi:
             body["advancedQuery"] = f"since_id:{options.since_id}"
         response = self.tool("x_search", body, max(FLOOR, wanted * PER_RECORD))
         posts = [p for p in (to_post(i) for i in response.get("items") or []) if p]
-        if options.since_id and options.since_id.isdigit():
-            posts = [p for p in posts if p["id"].isdigit() and int(p["id"]) > int(options.since_id)]
-        newest = max((p["id"] for p in posts if p["id"].isdigit()), key=int, default=None)
+        since = _int(options.since_id)
+        if since is not None:
+            posts = [p for p in posts if (number := _int(p["id"])) is not None and number > since]
+        numbered = [(number, p["id"]) for p in posts if (number := _int(p["id"])) is not None]
+        newest = max(numbered, default=(None, None))[1]
         return {"posts": posts, "nextToken": None, "newestId": newest}
 
     def search_posts(self, query: str, options: SearchOptions) -> list[Json]:

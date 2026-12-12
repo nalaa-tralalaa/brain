@@ -137,5 +137,14 @@ class CommandTest(unittest.TestCase):
         self.assertEqual(out["unknown"], ["claude-opus-5.5"])
 
 
+class WindowOfTest(unittest.TestCase):
+    def test_a_listing_item_with_non_list_aliases_does_not_crash(self):
+        listing = {"data": [{"id": "x", "aliases": 5, "context_length": 8192}]}
+        self.assertEqual(model_window.window_of(listing, "x"), 8192)
+        listing["data"][0]["aliases"] = "abc"
+        self.assertEqual(model_window.window_of(listing, "x"), 8192)
+        listing["data"][0]["aliases"] = ["x-alias"]
+        self.assertEqual(model_window.window_of(listing, "x-alias"), 8192)
+
 if __name__ == "__main__":
     unittest.main()

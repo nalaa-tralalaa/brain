@@ -78,6 +78,12 @@ describe("methods match the contract", () => {
     expect(() => parseSchedule({ kind: "cron", expr: "nope", tz: "UTC" })).toThrow();
     expect(() => parseSchedule({ kind: "cron", expr: "* * * * *", tz: "Mars/Base" })).toThrow();
     expect(() => parseSchedule({ kind: "weekly" })).toThrow();
+    // a day that does not exist must refuse, not roll over to the next month
+    expect(() => parseSchedule({ kind: "at", at: "2026-02-30T12:00:00Z" })).toThrow(/RFC 3339/);
+    expect(() => parseSchedule({ kind: "at", at: "2026-04-31T00:00:00Z" })).toThrow(/RFC 3339/);
+    expect(() => parseSchedule({ kind: "at", at: "2026-12-11" })).toThrow(/RFC 3339/);
+    expect(() => parseSchedule({ kind: "at", at: "Dec 11 2026" })).toThrow(/RFC 3339/);
+    expect(parseSchedule({ kind: "at", at: "2028-02-29T12:00:00+07:00" })).toEqual({ kind: "at", at: "2028-02-29T05:00:00.000Z" });
   });
 });
 

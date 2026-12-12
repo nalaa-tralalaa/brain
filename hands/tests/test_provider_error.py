@@ -3,6 +3,7 @@ model-provider failure it was, so bin/act can record it, skip cron's quick
 retries of one that cannot clear (2026-11-14: HTTP 402 for three hours, each
 run tried three times in twenty seconds), and bin/health can raise the alarm."""
 
+import os
 import subprocess
 import sys
 import unittest
@@ -60,6 +61,13 @@ class ProviderErrorTest(unittest.TestCase):
         self.assertEqual(run(LIVE_402), "payment lasting")
         self.assertEqual(run(LIVE_CUT), "server passing")
         self.assertEqual(run(LIVE_BARE), "server passing")
+        # Error text is not promised to be UTF-8; an undecodable byte must not
+        # turn the classifier itself into the failure (it exits 0 either way).
+        got = subprocess.run([sys.executable, str(REPO / "bin" / "lib" / "provider_error.py")],
+                             input=b"model error: HTTP 402 (insufficient_allowance) \xff",
+                             env={**os.environ, "PYTHONIOENCODING": "utf-8:strict"},
+                             capture_output=True, check=False)
+        self.assertEqual((got.returncode, got.stdout.decode().strip()), (0, "payment lasting"))
         self.assertEqual(run("invalid params"), "")
 
 

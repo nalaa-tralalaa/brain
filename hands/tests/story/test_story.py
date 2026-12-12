@@ -7,10 +7,14 @@ numbers, and the audit flags a beat whose ref does not resolve."""
 
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import os
 import re
+import sqlite3
 import subprocess
+import tempfile
 from unittest import mock
 from pathlib import Path
 
@@ -20,7 +24,7 @@ from teeny_hands.lore import events as lore
 from teeny_hands.media import assets
 from teeny_hands.people import records
 from teeny_hands.stats import collect
-from teeny_hands.story import audit, desk, store
+from teeny_hands.story import audit, cli, desk, store
 from teeny_hands.surplus import sweep
 from teeny_hands.wallet import store as wallet_store
 from teeny_hands.x import mentions as x_mentions
@@ -384,6 +388,27 @@ class DeskTest(StoryScratch):
         self.assertEqual([i["source"] for i in items], ["file:state/health.json"])
         self.assertEqual(items[0]["what"], f"its model is not answering right now (since {store.iso(T0 - 900)})")
 
+    def test_a_health_payload_or_file_nested_too_deeply_hides_no_other_outage(self):
+        # _payload already reads a malformed stimulus payload as {} and
+        # health_now a malformed health.json as Missing, but JSON nested
+        # deeper than the parser recurses raises RecursionError, which
+        # neither catches: one such row took the whole health source down
+        # with it (every good outage hidden behind "unavailable"), and a
+        # such health.json was named RecursionError instead of not JSON.
+        self.health("alarm", "outage:100", {"failures": 2, "first_failed_at": T0 - 2 * HOUR})
+        conn = self.conn(stimuli.SCHEMA)
+        conn.execute("INSERT INTO stimuli (id, surface, kind, ref, text, payload, at, status, updated_at)"
+                     " VALUES ('health:alarm:cron:200', 'health', 'alarm', 'cron:200', 'health text', ?, ?, 'done', ?)",
+                     ("[" * 10000 + "]" * 10000, T0 - HOUR, T0 - HOUR))
+        conn.close()
+        hand.state_dir()
+        (self.root / "state" / "health.json").write_text("[" * 10000 + "]" * 10000)
+        items, got = self.items("outage")
+        self.assertEqual(sorted(i["source"] for i in items),
+                         ["stimuli:health:alarm:cron:200", "stimuli:health:alarm:outage:100"])
+        self.assertIn("health.json: state/health.json is not JSON", got["unavailable"])
+        self.assertFalse(any("RecursionError" in u for u in got["unavailable"]), got["unavailable"])
+
     def test_an_ongoing_outage_with_its_alarm_is_one_item(self):
         first = T0 - 900.5
         self.health("alarm", f"outage:{int(first)}", {"failures": 2, "first_failed_at": first})
@@ -512,6 +537,21 @@ class DeskTest(StoryScratch):
         self.assertTrue(set(out) >= {"items", "storylines", "due", "scoreboard", "ideas", "unavailable"})
         code, _ = self.run_hand("desk", "--hours", "500")
         self.assertNotEqual(code, 0)
+        p = cli.parser()
+        for argv in (
+            ["due", "--days", "1_0"],
+            ["due", "--days", "+3"],
+            ["due", "--days", "٣"],
+            ["due", "--days", " 3 "],
+            ["desk", "--hours", "1_2"],
+            ["desk", "--hours", "١٢"],
+            ["runs", "--limit", "1_0"],
+            ["runs", "--limit", "+5"],
+        ):
+            with self.subTest(argv=argv):
+                with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                    p.parse_args(argv)
+        self.assertEqual(p.parse_args(["due", "--days", "0003"]).days, 3)
 
 
 # --- the audit ------------------------------------------------------------------------------
@@ -543,12 +583,88 @@ class AuditTest(StoryScratch):
         self.assertFalse(got["clean"])
         self.assertFalse(got["model_checked"])
 
+    def test_a_gh_ref_github_cannot_have_is_flagged_not_unchecked(self):
+        # An owner ending in a hyphen, an owner with a doubled hyphen
+        # and a repo ending in ".git" are shapes GitHub cannot have
+        # (the dripsplan slug check refuses them), so the audit flags
+        # them as malformed instead of listing them as unchecked like
+        # a real ref.
+        store.beat({**BEAT, "refs": ["gh:someone-/tool#4", "gh:some--one/tool#4",
+                                     "gh:someone/tool.git#4", "gh:some-one/tool#4"]})
+        got = audit.audit("rent")
+        rent = next(s for s in got["storylines"] if s["key"] == "rent")
+        flagged = {u["ref"]: u["why"] for u in rent["unsourced"]}
+        self.assertEqual(flagged, {"gh:someone-/tool#4": "a gh ref is gh:<owner/repo>#<n>",
+                                   "gh:some--one/tool#4": "a gh ref is gh:<owner/repo>#<n>",
+                                   "gh:someone/tool.git#4": "a gh ref is gh:<owner/repo>#<n>"})
+        self.assertEqual([u["ref"] for u in got["unchecked"]], ["gh:some-one/tool#4"])
+        self.assertFalse(got["clean"])
+
+    def test_unusable_file_ref_is_flagged_instead_of_crashing(self):
+        bad_ref = "file:foo\x00bar"
+        store.beat({**BEAT, "refs": [bad_ref]})
+        got = audit.audit("rent")
+        flagged = {u["ref"]: u["why"] for u in got["storylines"][0]["unsourced"]}
+        self.assertEqual(flagged, {bad_ref: "no such file"})
+        self.assertFalse(got["clean"])
+
+    def test_a_ledger_table_i_cannot_read_is_unsourced_instead_of_crashing(self):
+        # A table left in an older shape (no id column, no source/metric)
+        # resolves nothing: the audit flags the refs it cannot check and
+        # still reports the ones it can, instead of dying on the query.
+        conn = sqlite3.connect(self.root / "state" / "hands.db")
+        conn.execute("DROP TABLE x_posts")
+        conn.execute("CREATE TABLE x_posts (name TEXT)")
+        conn.execute("CREATE TABLE stats (date TEXT)")
+        conn.commit()
+        conn.close()
+        store.beat({**BEAT, "refs": ["wallet_payments:1", "stats:2026-09-14:x:followers"]})
+        got = audit.audit("rent")
+        whys = {(u["ref"], u["why"]) for u in got["storylines"][0]["unsourced"]}
+        self.assertEqual(whys, {("x_posts:900", "the post is not in the X ledger"),
+                                ("stats:2026-09-14:x:followers", "no such stats row")})
+        self.assertFalse(got["clean"])
+
+    def test_a_ledger_i_cannot_open_is_unsourced_instead_of_crashing(self):
+        # The file exists but SQLite cannot open another connection to it:
+        # Resolver resolves nothing instead of raising out of the audit.
+        with mock.patch.object(audit.sqlite3, "connect", side_effect=sqlite3.OperationalError("unable to open")):
+            resolver = audit.Resolver()
+        try:
+            self.assertEqual(resolver.resolve("x_posts:900"), "no such x_posts row")
+        finally:
+            resolver.close()
+
     def test_a_clean_beat_passes_and_one_with_no_post_or_refs_does_not(self):
         store.beat(BEAT)
         self.assertTrue(audit.audit("rent")["clean"])
         store.beat({"storyline": "count", "post_id": "404", "text": "lost one"})
         whys = {u["why"] for u in audit.audit("count")["storylines"][0]["unsourced"]}
         self.assertEqual(whys, {"the post is not in the X ledger", "the beat cites nothing"})
+
+    def test_stored_refs_that_are_not_a_list_of_refs_are_unsourced_not_clean_or_a_crash(self):
+        # store.beat writes refs as a list of strings, but the column is
+        # just JSON: an older or torn write can hold another shape. A
+        # mapping's keys must not be read as the refs it names (that
+        # called the beat clean), a bare number must not crash the
+        # audit, and a non-string entry is flagged while the real refs
+        # beside it still resolve.
+        store.beat(BEAT)
+        conn = store.db()
+        try:
+            for stored, why in (('{"wallet_payments:1": true}', "the beat cites nothing"),
+                                ("123", "the beat cites nothing"),
+                                ("[" * 10000 + "]" * 10000, "the beat cites nothing"),
+                                ('[123, "wallet_payments:1"]', "not a source ref")):
+                conn.execute("UPDATE story_beats SET refs = ?", (stored,))
+                conn.commit()
+                got = audit.audit("rent")
+                rent = got["storylines"][0]
+                self.assertEqual([u["why"] for u in rent["unsourced"]], [why], stored)
+                self.assertFalse(got["clean"], stored)
+            self.assertEqual(rent["refs"], 2)
+        finally:
+            conn.close()
 
     def test_every_desk_source_resolves(self):
         conn = self.conn(records.SCHEMA)
@@ -566,3 +682,26 @@ class AuditTest(StoryScratch):
                              {i["source"]: None for i in items})
         finally:
             resolver.close()
+
+    def test_resolver_opens_state_dir_with_uri_special_chars(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            special = Path(tmp) / "run#1?mode=rw"
+            special.mkdir()
+            db_path = special / "hands.db"
+            c = sqlite3.connect(db_path)
+            c.execute("CREATE TABLE x_posts (id TEXT PRIMARY KEY)")
+            c.execute("INSERT INTO x_posts (id) VALUES ('900')")
+            c.commit()
+            c.close()
+            with mock.patch.object(hand, "state_dir", return_value=special):
+                resolver = audit.Resolver()
+                try:
+                    self.assertFalse((Path(tmp) / "run").exists())
+                    self.assertIsNone(resolver.resolve("x_posts:900"))
+                    self.assertEqual(resolver.resolve("x_posts:999"), "no such x_posts row")
+                finally:
+                    resolver.close()
+
+    def test_audit_empty_storyline_key_is_refused(self):
+        with self.assertRaises(hand.Refused):
+            audit.audit("")

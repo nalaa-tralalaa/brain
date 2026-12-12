@@ -2165,6 +2165,23 @@ class NotesAppendTest(BrokerCase):
         self.assertGreaterEqual(broker_client.TAIL_BYTES,
                                 (broker_client.BURST_ENTRIES + 1) * (broker_client.MAX_ENTRY + len("### 2026-11-30T00:00:00Z\n")))
 
+    def test_an_argument_nested_too_deeply_is_a_clean_error_not_a_traceback(self):
+        # _object() parses the client's JSON argument with json.loads and
+        # main() turns a ValueError into a clean {"status": "error"}: nested
+        # deeper than the interpreter can parse it raises RecursionError,
+        # not ValueError, so the client died on a raw traceback instead of
+        # the clean error a malformed argument already gets. The argument
+        # is model-built on the way through `teeny do`, so a deep one is
+        # not only an operator typo.
+        deep = "[" * 20000 + "]" * 20000
+        proc = self.client("do", deep)
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+        self.assertEqual(json.loads(proc.stdout)["status"], "error")
+        self.assertNotIn("Traceback", proc.stderr)
+        proc = self.client("do", "{not json")
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+        self.assertEqual(json.loads(proc.stdout)["status"], "error")
+
     def test_a_burst_of_journal_entries_in_a_minute_is_refused_even_when_each_one_differs(self):
         words = ["alpha", "bravo", "charlie", "delta", "echo", "foxtrot", "golf", "hotel", "india", "juliet", "kilo", "lima"]
         for w in words:

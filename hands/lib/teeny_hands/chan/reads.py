@@ -241,11 +241,24 @@ def thread(board: Any, no: Any, max_posts: int, api: RestApi | None = None) -> J
         raise hand.HandError(f"no thread {number} on /{name}/ (gone, or never there)")
     dropped = Dropped()
     out: list[Json] = []
+    seen: set[int] = set()
     for post in posts:
         if len(out) >= max_posts:
             break
         if not isinstance(post, Mapping):
             continue
+        # Only this thread's own numbered posts: the OP is the requested
+        # number with resto 0, a reply names it in resto. Anything else
+        # (a string or bool `no`, which would leave unscreened, another
+        # thread's post, the same post twice) is not a post of this thread.
+        post_no, resto = post.get("no"), post.get("resto")
+        if (isinstance(post_no, bool) or not isinstance(post_no, int)
+                or not 0 < post_no < client._MAX_NO or post_no in seen
+                or isinstance(resto, bool) or not isinstance(resto, int)
+                or (post_no != number if resto == 0
+                    else resto != number or post_no == number)):
+            continue
+        seen.add(post_no)
         text = _clip(plain(post.get("com")), _TEXT_CHARS)
         subject = plain(post.get("sub"))
         if not text and not subject:
@@ -254,7 +267,7 @@ def thread(board: Any, no: Any, max_posts: int, api: RestApi | None = None) -> J
         if not clean(f"{subject}\n{text}"):
             dropped.screened += 1
             continue
-        entry: Json = {"no": post.get("no"), "op": post.get("resto") == 0}
+        entry: Json = {"no": post_no, "op": resto == 0}
         if subject:
             entry["subject"] = subject
         entry["text"] = text

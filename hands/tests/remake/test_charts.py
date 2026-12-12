@@ -205,6 +205,22 @@ class FilterTest(Base):
         self.assertEqual(self.ids(got), ["chart:yt:aaaaaaaaaaa", "chart:tt:1", "chart:yt:bbbbbbbbbbb"])
         self.assertEqual([c["rank"] for c in got["candidates"]], [1, 2, 3])
 
+    def test_a_superscript_or_overlong_view_count_is_unknown_not_a_failed_provider(self):
+        # "²".isdigit() is True but int("²") raises, and a 5000-digit string
+        # trips Python's int conversion limit: either one used to fail the
+        # whole provider read, losing every candidate beside it.
+        self.youtube_items = [item("aaaaaaaaaaa", views="²"), item("bbbbbbbbbbb", views=100)]
+        self.ingest.lists[TT.format("alice")] = [entry("1", views="9" * 5000), entry("2", views=200)]
+        got = self.top()
+        self.assertEqual(sorted(self.ids(got)),
+                         ["chart:tt:1", "chart:tt:2", "chart:yt:aaaaaaaaaaa", "chart:yt:bbbbbbbbbbb"])
+        views = {c["id"]: c["views"] for c in got["candidates"]}
+        self.assertIsNone(views["chart:yt:aaaaaaaaaaa"])
+        self.assertIsNone(views["chart:tt:1"])
+        self.assertEqual(views["chart:yt:bbbbbbbbbbb"], 100)
+        self.assertEqual(views["chart:tt:2"], 200)
+        self.assertEqual(got["unavailable"], [])
+
     def test_a_video_listed_twice_is_one_candidate(self):
         self.ingest.lists[TT.format("alice")] = [entry("1", views=5), entry("1", views=9)]
         self.assertEqual(self.ids(self.top()), ["chart:tt:1"])

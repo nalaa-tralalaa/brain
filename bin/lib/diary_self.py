@@ -231,7 +231,9 @@ def _line() -> dict[str, int]:
     the back, and a piece handed to the guard goes to the back again."""
     try:
         found = json.loads(_line_path().read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
+        # A line file nested too deeply raises RecursionError, not
+        # ValueError: it is no line, not a traceback out of the run.
         return {}
     if not isinstance(found, dict):
         return {}

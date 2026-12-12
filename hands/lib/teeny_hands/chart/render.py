@@ -66,7 +66,7 @@ def _fmt(price: float) -> str:
     if magnitude >= 2:
         return f"{price:.2f}"
     digits = min(9, max(2, 5 - magnitude))
-    if price >= 10**-digits:
+    if abs(price) >= 10**-digits:
         return f"{price:.{digits}f}"
     return f"{price:.2e}"  # smaller than the digits reach: exponent form, never a false zero
 
@@ -89,6 +89,17 @@ def _png(pixels: bytearray, width: int, height: int) -> bytes:
     )
 
 
+_MAX_DAYS = 2**63 - 1
+
+
+def _validate_coin_days(coin: object, days: object) -> tuple[str, int]:
+    if not isinstance(coin, str) or not coin or not all(ch.isascii() and (ch.isalnum() or ch in "-_") for ch in coin):
+        raise hand.Refused("chart: bad coin")
+    if not isinstance(days, int) or isinstance(days, bool) or days <= 0 or days > _MAX_DAYS:
+        raise hand.Refused("chart: bad days")
+    return coin, days
+
+
 def path_for(coin: str, days: int) -> Path:
     """Where the PNG for `coin` over `days` goes.
 
@@ -96,9 +107,10 @@ def path_for(coin: str, days: int) -> Path:
     quotes can be attached. One file per read (suffix = hand.now() plus a random token, so same-second and pinned-clock reads still differ): a later
     read never overwrites a chart an earlier caller still holds.
     """
+    coin, days = _validate_coin_days(coin, days)
     directory = hand.state_dir() / "media" / "chart"
     directory.mkdir(parents=True, exist_ok=True)
-    return directory / f"{coin}-{int(days)}d-{int(hand.now())}-{uuid.uuid4().hex}.png"
+    return directory / f"{coin}-{days}d-{int(hand.now())}-{uuid.uuid4().hex}.png"
 
 
 def render(candles: list[tuple], path: Path) -> dict[str, Any]:
@@ -107,15 +119,28 @@ def render(candles: list[tuple], path: Path) -> dict[str, Any]:
     Answers the numbers a post may quote: last_close, change_pct, high, low,
     Answers last_close, change_pct, high and low with enough significant digits that sub-cent prices survive.
     """
+    if not isinstance(candles, (list, tuple)):
+        raise hand.Refused("chart: bad candle range")
     if not candles:
         raise hand.Refused("chart: no candles to draw")
-    for _ts, o, h, l, c in candles:
+    parsed: list[tuple[Any, float, float, float, float]] = []
+    for row in candles:
+        if not isinstance(row, (list, tuple)) or len(row) != 5:
+            raise hand.Refused("chart: bad candle range")
+        ts, raw_o, raw_h, raw_l, raw_c = row
+        if not all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in (raw_o, raw_h, raw_l, raw_c)):
+            raise hand.Refused("chart: bad candle range")
+        try:
+            o, h, l, c = float(raw_o), float(raw_h), float(raw_l), float(raw_c)
+        except OverflowError:
+            raise hand.Refused("chart: bad candle range") from None
         if not all(math.isfinite(v) for v in (o, h, l, c)) or not (
             l <= h and l <= min(o, c) <= max(o, c) <= h
         ):
             raise hand.Refused("chart: bad candle range")
-    first_open = float(candles[0][1])
-    last_close = float(candles[-1][4])
+        parsed.append((ts, o, h, l, c))
+    first_open = parsed[0][1]
+    last_close = parsed[-1][4]
     if not first_open:
         # A zero first open has no percent change to quote; 0.0 would read as flat.
         raise hand.Refused("chart: bad candle range")
@@ -123,6 +148,11 @@ def render(candles: list[tuple], path: Path) -> dict[str, Any]:
     if not math.isfinite(change_pct):
         # A subnormal first open against an ordinary close overflows the
         # percent change; quoting Infinity would not even be JSON.
+        raise hand.Refused("chart: bad candle range")
+    highs = [c[2] for c in parsed]
+    lows = [c[3] for c in parsed]
+    high, low = max(highs), min(lows)
+    if not math.isfinite(high - low):
         raise hand.Refused("chart: bad candle range")
     pixels = bytearray(WIDTH * HEIGHT * 3)
     for i in range(len(pixels) // 3):
@@ -148,20 +178,17 @@ def render(candles: list[tuple], path: Path) -> dict[str, Any]:
                     if bit == "1":
                         put(x + i * 6 + gx, y + gy, color)
 
-    highs = [c[2] for c in candles]
-    lows = [c[3] for c in candles]
-    high, low = max(highs), min(lows)
     span = (high - low) or 1.0
     plot_h = HEIGHT - MARGIN_T - MARGIN_B
     plot_w = WIDTH - MARGIN_L - MARGIN_R
-    n = len(candles)
+    n = len(parsed)
     slot = plot_w / n
     body_w = max(1, int(slot * 0.6))
 
     def y_of(price: float) -> int:
         return MARGIN_T + int((high - price) / span * plot_h)
 
-    for index, (_ts, o, h, l, c) in enumerate(candles):
+    for index, (_ts, o, h, l, c) in enumerate(parsed):
         color = UP if c >= o else DOWN
         x = MARGIN_L + int(slot * index + slot / 2)
         top = max(0, min(HEIGHT - 1, y_of(h)))

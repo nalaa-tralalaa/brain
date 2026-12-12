@@ -2,6 +2,7 @@
 
 Each test runs the tool as the box would, with a fake `$TEENY_CLI` whose
 `pulse` answers what the test puts in a file."""
+import datetime as dt
 import fcntl
 import json
 import os
@@ -142,6 +143,41 @@ class FollowersTrueTest(unittest.TestCase):
         self.record(333)
         self.assertEqual(self.run_tool("stats", "--days", "7")[1]["first"], 333)
 
+    def test_stats_leaves_out_a_line_stamped_in_the_future(self):
+        # A clock that jumped ahead and came back leaves a line dated after
+        # the line that follows it. Rows are taken in file order, so on
+        # main that line is the window's first value (999, delta -666) for
+        # as long as its date has not arrived. Judged by order it is out
+        # of order and left out. The line is an accepted one (raw equal to
+        # accepted) so load() keeps it and summary() is what leaves it
+        # out -- a lone leading rejected line would be dropped by load()
+        # before summary() ever saw it.
+        self.state.parent.mkdir(parents=True)
+        self.state.write_text(
+            json.dumps({"at": "2999-01-01T00:00:00Z", "raw": 999, "accepted": 999,
+                        "verdict": "accepted"}) + "\n")
+        self.record(333)
+        code, out = self.run_tool("stats", "--days", "7")
+        self.assertEqual(code, 0)
+        self.assertEqual(out, {"first": 333, "last": 333, "delta": 0, "readings": 1,
+                               "rejected": 0, "max_step": 0})
+
+    def test_stats_keeps_a_newest_line_stamped_slightly_ahead(self):
+        # The host clock runs an hour ahead when record appends today's
+        # snapshot, then NTP steps it back. The newest line is a real
+        # reading stamped after now, with no line after it to show the
+        # clock came back, so stats keeps it instead of answering with
+        # the previous value.
+        self.record(335)
+        ahead = dt.datetime.now(dt.timezone.utc) + dt.timedelta(hours=1)
+        with self.state.open("a") as fh:
+            fh.write(json.dumps({"at": ahead.strftime("%Y-%m-%dT%H:%M:%SZ"), "raw": 340,
+                                 "accepted": 340, "verdict": "accepted"}) + "\n")
+        code, out = self.run_tool("stats", "--days", "7")
+        self.assertEqual(code, 0)
+        self.assertEqual(out, {"first": 335, "last": 340, "delta": 5, "readings": 2,
+                               "rejected": 0, "max_step": 5})
+
     def test_bad_arguments_exit_2(self):
         for argv in ([], ["nope"], ["stats", "--days"], ["stats", "--days", "x"], ["stats", "0"], ["stats", "--days", "999999999"], ["stats", "1000000000000000000"], ["record", "x"]):
             self.assertEqual(self.run_tool(*argv)[0], 2, argv)
@@ -231,6 +267,21 @@ class FollowersTrueTest(unittest.TestCase):
                                  "verdict": "accepted"}) + "\n")
         self.assertEqual(self.record(1)["verdict"], "accepted", "only four good readings, so still warming up")
 
+    def test_a_stored_line_whose_accepted_value_disagrees_with_its_verdict_is_skipped(self):
+        # An accepted line accepts its own reading and a rejected line
+        # keeps the series' last accepted value, so a stored line whose
+        # accepted value is neither is corrupt: trusting it would move
+        # the series to a number no reading ever gave (and the pending
+        # rejected line would confirm the next low reading outright).
+        self.series(333, 334, 333, 333, 335)
+        with self.state.open("a") as fh:
+            fh.write(json.dumps({"at": "2026-12-06T00:00:00Z", "raw": 19, "accepted": 888888,
+                                 "verdict": "rejected", "pending": True}) + "\n")
+            fh.write(json.dumps({"at": "2026-12-07T00:00:00Z", "raw": 336, "accepted": 999999,
+                                 "verdict": "accepted"}) + "\n")
+        out = self.record(19)
+        self.assertEqual((out["verdict"], out["accepted"]), ("rejected", 335))
+
     def lines_kept(self):
         out = []
         for line in self.state.read_bytes().splitlines():
@@ -283,6 +334,86 @@ class FollowersTrueTest(unittest.TestCase):
         finally:
             sys.path.pop(0)
         self.assertEqual(mod.LOCK_WAIT_SECS, 10)
+
+    def test_deeply_nested_pulse_json_exits_3_instead_of_crashing(self):
+        self.record(333)
+        self.pulse("[" * 20000 + "]" * 20000)
+        code, out = self.run_tool("record")
+        self.assertEqual(code, 3)
+        self.assertEqual(out["verdict"], "read_failed")
+        self.assertEqual(out["accepted"], 333)
+        self.assertEqual(len(self.lines()), 1)
+
+    def test_a_pulse_answer_that_is_not_utf8_exits_3_instead_of_crashing(self):
+        self.record(333)
+        (self.dir / "pulse.json").write_bytes(b"\xff\xfebad")
+        code, out = self.run_tool("record")
+        self.assertEqual(code, 3)
+        self.assertEqual(out["verdict"], "read_failed")
+        self.assertEqual(out["accepted"], 333)
+        self.assertEqual(len(self.lines()), 1)
+
+    def test_bad_timeout_or_lock_wait_env_falls_back_cleanly(self):
+        self.reading(333)
+        for bad in ("not-a-number", "nan", "inf", "-5", "", "1e308", "1_0", " 5 "):
+            code, out = self.run_tool(
+                "record",
+                FOLLOWERS_TRUE_READ_TIMEOUT=bad,
+                FOLLOWERS_TRUE_LOCK_WAIT=bad,
+            )
+            self.assertEqual(code, 0, (bad, out))
+        self.reading(334)
+        code, out = self.run_tool("record", FOLLOWERS_TRUE_READ_TIMEOUT="0")
+        self.assertEqual(code, 0, out)
+        # Non-finite, huge-finite, underscored, or padded env values must fall back rather than hang.
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("followers_true_env", TOOL)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        old = os.environ.get("FOLLOWERS_TRUE_LOCK_WAIT")
+        try:
+            for bad in ("nan", "inf", "-1", "bogus", "1e308", "61", "1_0", " 5 "):
+                os.environ["FOLLOWERS_TRUE_LOCK_WAIT"] = bad
+                self.assertEqual(
+                    mod._env_seconds("FOLLOWERS_TRUE_LOCK_WAIT", 0.25, max_value=mod.MAX_LOCK_WAIT_SECS, allow_zero=True),
+                    0.25,
+                    bad,
+                )
+            os.environ["FOLLOWERS_TRUE_LOCK_WAIT"] = "0"
+            self.assertEqual(
+                mod._env_seconds("FOLLOWERS_TRUE_LOCK_WAIT", 0.25, max_value=mod.MAX_LOCK_WAIT_SECS, allow_zero=True),
+                0.0,
+            )
+            os.environ["FOLLOWERS_TRUE_LOCK_WAIT"] = "60"
+            self.assertEqual(
+                mod._env_seconds("FOLLOWERS_TRUE_LOCK_WAIT", 0.25, max_value=mod.MAX_LOCK_WAIT_SECS, allow_zero=True),
+                60.0,
+            )
+        finally:
+            if old is None:
+                os.environ.pop("FOLLOWERS_TRUE_LOCK_WAIT", None)
+            else:
+                os.environ["FOLLOWERS_TRUE_LOCK_WAIT"] = old
+
+    def test_huge_integer_counts_do_not_overflow_median_or_thresholds(self):
+        big = 10**400
+        out = self.series(big, big, big, big, big, 10, 10)
+        self.assertEqual(out[5]["verdict"], "rejected")
+        self.assertEqual(out[6]["verdict"], "confirmed")
+        self.assertEqual(out[6]["accepted"], 10)
+        # Also test odd-sum even-count huge median (exact half-integer string, no 0.5 truncation)
+        # and exact agree() on 10**400 on a fresh series.
+        self.state.unlink()
+        big_out = self.series(big, big + 1, big, big, big, big * 2, big * 2)
+        self.assertEqual(big_out[2]["median5"], f"{big}.5")
+        self.assertEqual(big_out[5]["verdict"], "rejected")
+        self.assertEqual(big_out[6]["verdict"], "confirmed")
+
+    def test_stats_refuses_non_ascii_digits_and_underscores(self):
+        self.record(333)
+        for bad in ("٧", "1_0", "+7"):
+            code, _ = self.run_tool("stats", "--days", bad)
+            self.assertEqual(code, 2, bad)
 
 
 if __name__ == "__main__":

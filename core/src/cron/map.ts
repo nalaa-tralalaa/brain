@@ -9,12 +9,30 @@ export const SHELL_TIMEOUT_SECS = 1800;
 /** The scheduler's own limit sits past the wrapper's, so `timeout` ends the run with a clean 124. */
 export const SCHEDULER_GRACE_SECS = 30;
 
+/**
+ * An RFC 3339 timestamp as epoch milliseconds, or NaN. Date.parse alone is not
+ * enough: it also takes "Dec 11 2026" and a bare date, and it rolls a day that
+ * does not exist over to the next month (2026-02-30 becomes 2026-03-02), so a
+ * wake meant for a mistyped day would silently land on a different one.
+ */
+function parseAt(at: string): number {
+  const m = /^(\d{4})-(\d{2})-(\d{2})[Tt](\d{2}):(\d{2}):(\d{2})(\.\d+)?([Zz]|[+-]\d{2}:\d{2})$/.exec(at);
+  if (!m) return Number.NaN;
+  const [year, month, day, hour, minute, second] = m.slice(1, 7).map(Number) as [number, number, number, number, number, number];
+  const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+  const days = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][month - 1];
+  if (days === undefined || day < 1 || day > days || hour > 23 || minute > 59 || second > 59) return Number.NaN;
+  if (m[8] !== "Z" && m[8] !== "z" && (Number(m[8]!.slice(1, 3)) > 23 || Number(m[8]!.slice(4, 6)) > 59)) return Number.NaN;
+  return Date.parse(at.toUpperCase());
+}
+
 export function parseSchedule(raw: unknown): Schedule {
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) throw new RpcError("schedule must be an object", -32602);
   const s = raw as Record<string, unknown>;
   if (s.kind === "at") {
-    if (typeof s.at !== "string" || Number.isNaN(Date.parse(s.at))) throw new RpcError("schedule.at must be an RFC 3339 timestamp", -32602);
-    return { kind: "at", at: new Date(Date.parse(s.at)).toISOString() };
+    const at = typeof s.at === "string" ? parseAt(s.at) : Number.NaN;
+    if (Number.isNaN(at)) throw new RpcError("schedule.at must be an RFC 3339 timestamp", -32602);
+    return { kind: "at", at: new Date(at).toISOString() };
   }
   if (s.kind === "cron") {
     if (typeof s.expr !== "string" || !/^\S+(\s+\S+){4,5}$/.test(s.expr.trim())) throw new RpcError("schedule.expr must be a 5 or 6 field cron expression", -32602);

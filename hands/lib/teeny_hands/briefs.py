@@ -165,6 +165,11 @@ def listing(limit: int) -> Json:
 
 
 def cancel(brief_id: int) -> Json:
+    if not -(2**63) <= brief_id <= 2**63 - 1:
+        # Past SQLite's INTEGER range it names no brief; binding it would
+        # crash instead of refusing. The id itself is not interpolated: an
+        # id past Python's int-to-string digit limit would crash formatting.
+        raise hand.Refused("that brief is not open")
     conn = _db()
     try:
         with hand.transaction(conn):
@@ -190,6 +195,11 @@ def post(body: Any) -> Json:
     brief_id, text = body.get("id"), body.get("text")
     if not isinstance(brief_id, int) or isinstance(brief_id, bool):
         raise hand.Refused("post needs the brief's id")
+    if not -(2**63) <= brief_id <= 2**63 - 1:
+        # Past SQLite's INTEGER range it names no brief; binding it would
+        # crash instead of refusing. The id itself is not interpolated: an
+        # id past Python's int-to-string digit limit would crash formatting.
+        raise hand.Refused("that brief is not open")
     if not isinstance(text, str) or not text.strip():
         raise hand.Refused("post needs the text to post")
     media_ids = body.get("media_ids") or []
@@ -201,9 +211,13 @@ def post(body: Any) -> Json:
     with hand.lock("brief"):
         conn = _db()
         try:
-            row = conn.execute("SELECT status FROM briefs WHERE id = ?", (brief_id,)).fetchone()
+            row = conn.execute("SELECT status, surface FROM briefs WHERE id = ?", (brief_id,)).fetchone()
             if row is None or row["status"] != "open":
                 raise hand.Refused(f"brief {brief_id} is not open")
+            if row["surface"] != "x":
+                # A lead is never an X brief and never marked used (above):
+                # posting it here would put it on X and mark it posted.
+                raise hand.Refused(f"brief {brief_id} is a {row['surface']} lead, not an X brief")
             done = subprocess.run(
                 [str(_x_hand()), "post"],
                 input=json.dumps(x_body),
@@ -216,12 +230,18 @@ def post(body: Any) -> Json:
                 result = json.loads(done.stdout.strip().splitlines()[-1]) if done.stdout.strip() else {}
             except json.JSONDecodeError:
                 result = {"raw": done.stdout[-500:]}
+            if not isinstance(result, dict):
+                result = {"raw": done.stdout[-500:]}
             if done.returncode == 2:
                 raise hand.Refused(result.get("refused") or "hands/x refused the post", brief=brief_id, x=result)
             if done.returncode != 0:
                 raise hand.HandError(f"hands/x post failed: {result.get('error') or done.stderr[-300:]}")
             if result.get("dry_run"):
                 return {"brief": brief_id, "x": result, "marked": False}
+            if not result.get("id"):
+                # hands/x answers a taken post with its id; a success with no
+                # id is no evidence X took it, so the brief stays open.
+                raise hand.HandError("hands/x post answered without a post id, so the brief is left open")
             with hand.transaction(conn):
                 conn.execute(
                     "UPDATE briefs SET status = 'posted', post_id = ?, post_text = ?, done_at = ? WHERE id = ?",

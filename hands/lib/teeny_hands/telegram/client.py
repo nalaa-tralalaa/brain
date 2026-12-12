@@ -85,4 +85,8 @@ def name_of(user: Mapping[str, Any] | None) -> str:
         return "someone"
     if user.get("username"):
         return "@" + str(user["username"])
-    return " ".join(str(user.get(k)) for k in ("first_name", "last_name") if user.get(k)) or f"user {user.get('id')}"
+    name = " ".join(str(user.get(k)) for k in ("first_name", "last_name") if user.get(k))
+    if name:
+        return name
+    uid = user.get("id")
+    return f"user {uid}" if isinstance(uid, int) and not isinstance(uid, bool) else "someone"

@@ -54,7 +54,7 @@ from .client import (
 STATUSES = ("offered", "held", "skipped")
 #: The most of one notification's words that reach the mind.
 TEXT_CHARS = 4000
-#: Notifications read per run (one page).
+#: Notifications per page; a run reads every page since its cursor.
 PAGE = 50
 #: Repositories whose stars are read per run.
 MAX_REPOS = 100
@@ -264,8 +264,28 @@ def ingest(gh: GitHubApi | None = None) -> Json:
         conn = db()
         try:
             since = _cursor(conn, "notifications") or _iso(hand.now() - FIRST_LOOKBACK_SECS)
-            got = gh.call("GET", "/notifications", [("all", "true"), ("since", since), ("per_page", str(PAGE))])
-            notes = [n for n in (got if isinstance(got, list) else []) if isinstance(n, Mapping)]
+            # GitHub answers newest first, so one page is the newest PAGE
+            # notifications and the rest sit behind the cursor that page
+            # would set. Read every page before the cursor moves at all.
+            notes: list[Mapping[str, Any]] = []
+            page = 1
+            while True:
+                got = gh.call("GET", "/notifications",
+                              [("all", "true"), ("since", since), ("per_page", str(PAGE)), ("page", str(page))])
+                if not isinstance(got, list):
+                    # Not the end of the burst: an empty body reads as {}
+                    # in the client, and stopping here would move the
+                    # cursor past the older pages nobody read. Fail the
+                    # read instead, so the next run starts from the
+                    # same cursor.
+                    raise GitHubError("GitHub did not answer notifications with a list",
+                                      None, "GET", "/notifications")
+                if not got:
+                    break
+                notes.extend(n for n in got if isinstance(n, Mapping))
+                if len(got) < PAGE:
+                    break
+                page += 1
             counts = {s: 0 for s in STATUSES}
             # Oldest first, so the cursor only moves past what was read.
             notes.sort(key=lambda n: str(n.get("updated_at") or ""))

@@ -174,6 +174,32 @@ class AdapterTest(StoreCase):
         self.assertEqual([j["id"] for j in cron_store.jobs()], ["live"])
         self.assertEqual(sorted(j["id"] for j in cron_store.jobs(include_deleted=True)), ["gone", "live"])
 
+    def test_a_lease_body_nested_too_deeply_reads_as_no_lease_instead_of_crashing(self):
+        # one lease body nested past the interpreter's limit used to kill
+        # claim() with RecursionError (json.loads only caught ValueError);
+        # the readers treat a lease they cannot read as no lease, like a
+        # missing or corrupt one. The nesting sits inside an object and is
+        # a million deep: on newer Pythons a shallow bare list parses
+        # cleanly and _sq_lease already answers None for a non-dict, so
+        # that shape would pass with or without the fix. A dict this deep
+        # still raises on every version, and if it ever parsed, claim()
+        # would return its holder instead of (None, False).
+        deep = '{"holder": ' + "[" * 1_000_000 + "]" * 1_000_000 + "}"
+        with self.assertRaises(RecursionError):
+            json.loads(deep)
+        import sqlite3
+        db = self.root / "storage.db"
+        conn = sqlite3.connect(db)
+        conn.execute("create table docs (scope text default '', coll text, id text, created_ms integer default 0,"
+                     " updated_ms integer default 0, deleted integer default 0, body text)")
+        conn.execute("insert into docs (coll, id, updated_ms, deleted, body) values ('tsd.leases', 'cron/j1%2F1000', 1, 0, ?)",
+                     (deep,))
+        conn.commit()
+        conn.close()
+        os.environ.update(TEENY_CRON_BACKEND="sqlite", TEENY_STORAGE=str(db))
+        self.assertEqual(cron_store.claim({"id": "j1"}, 1000, 2000), (None, False))
+        self.assertEqual(cron_store.claim_now("j1", 1000, 2000), (None, False))
+
     def test_bin_crons_prints_the_table_and_a_jobs_runs(self):
         self.jobs = [shell_job("j1", "teeny.heartbeat", "bin/heartbeat", "*/5 * * * *", "UTC", next_run="2026-11-27T10:05"),
                      shell_job("j2", "teeny.off", "true", enabled=False)]

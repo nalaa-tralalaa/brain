@@ -35,9 +35,10 @@ export async function raw(repo: string, path: string, revalidate: number): Promi
 }
 
 /**
- * The paths under `dir` on the branch (relative to it), through the git trees
- * API: `missing` when the directory does not exist, `unavailable` when GitHub
- * did not answer.
+ * The file paths under `dir` on the branch (relative to it), through the git
+ * trees API: `missing` when the directory does not exist, `unavailable` when
+ * GitHub did not answer. Only regular-file blobs are files: a directory,
+ * submodule, or symlink that happens to be named like one is not a file to read.
  */
 export async function listTree(
   repo: string,
@@ -53,12 +54,38 @@ export async function listTree(
     })
     if (response.status === 404) return { status: 'missing' }
     if (!response.ok) return { status: 'unavailable' }
-    const body = (await response.json()) as { tree?: Array<{ path: string }>; truncated?: boolean }
+    const body = (await response.json()) as { tree?: unknown; truncated?: unknown } | null
     // A truncated tree is only part of the listing: call it unavailable rather
     // than let the caller read the part it got as the whole directory.
-    return body.tree && !body.truncated
-      ? { status: 'ok', paths: body.tree.map((entry) => entry.path) }
-      : { status: 'unavailable' }
+    if (
+      !body ||
+      typeof body !== 'object' ||
+      !Array.isArray(body.tree) ||
+      (body.truncated !== undefined && body.truncated !== false)
+    ) {
+      return { status: 'unavailable' }
+    }
+    const paths: string[] = []
+    for (const entry of body.tree) {
+      if (
+        !entry ||
+        typeof entry !== 'object' ||
+        typeof (entry as { path?: unknown }).path !== 'string' ||
+        typeof (entry as { type?: unknown }).type !== 'string' ||
+        typeof (entry as { mode?: unknown }).mode !== 'string'
+      ) {
+        return { status: 'unavailable' }
+      }
+      // A tree or commit entry named like a file (a receipts day file, say)
+      // would be read as one, 404, and stop the tally at that gap. A symlink
+      // is a blob too (mode 120000), so the mode is what tells a regular
+      // file (100644, or 100755 when executable) from a link to one.
+      const { type, mode } = entry as { type: string; mode: string }
+      if (type === 'blob' && (mode === '100644' || mode === '100755')) {
+        paths.push((entry as { path: string }).path)
+      }
+    }
+    return { status: 'ok', paths }
   } catch {
     return { status: 'unavailable' }
   }

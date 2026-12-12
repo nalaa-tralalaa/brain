@@ -168,6 +168,46 @@ class PromptTest(Scratch):
         self.assertIn("send the notes", text)
         self.assertNotIn("ann", text)
 
+    def test_a_promise_ref_that_is_not_a_plain_number_names_nobody(self):
+        # A superscript ref passes str.isdigit but int() refuses it, and a
+        # ref past Python's conversion limit or SQLite's integer range
+        # raises the same way: each used to take the whole prompt block
+        # down. A ref shaped that way names no promise, and the real one
+        # beside it still brings its person.
+        self.regulars()
+        made = records.promise({"surface": "mail", "who": "cleo@example.org", "what": "send the notes", "due_in_hours": 1})
+        batch = [{"surface": "self", "kind": "follow_up", "ref": "1", "text": "...",
+                  "payload": {"ref": ref}}
+                 for ref in ("promise:\u00b2", "promise:" + "9" * 5000, "promise:99999999999999999999")]
+        batch.append({"surface": "self", "kind": "follow_up", "ref": "2", "text": "...",
+                      "payload": {"ref": f"promise:{made['promise']}"}})
+        text = "\n".join(records.prompt_block(batch))
+        self.assertIn("cleo@example.org on mail", text)
+
+    def test_first_timers_do_not_use_up_the_prompt_slots(self):
+        # MAX_IN_PROMPT caps the records shown, not the people looked at: eight
+        # first-timers ahead of a regular must not push her record out.
+        self.regulars()
+        batch = [{"surface": "x", "kind": "mention", "who": f"new{i}", "ref": str(100 + i), "text": "hi"}
+                 for i in range(records.MAX_IN_PROMPT)]
+        for i in range(records.MAX_IN_PROMPT):
+            self.said("x", f"new{i}", str(100 + i), "hi", T0 - DAY)
+        batch.append({"surface": "x", "kind": "mention", "who": "Ann", "ref": "2", "text": "any news?"})
+        text = "\n".join(records.prompt_block(batch))
+        self.assertIn("ann on x", text)
+        self.assertNotIn("new0 on x", text)
+
+    def test_a_malformed_sender_does_not_empty_the_people_block(self):
+        # prompt_block now looks past the first MAX_IN_PROMPT candidates, so a
+        # sender record() rejects (who over 200 chars) can be reached: skip
+        # them instead of losing every regular's record in the beat.
+        self.regulars()
+        batch = [{"surface": "x", "kind": "mention", "who": f"new{i}", "ref": str(100 + i), "text": "hi"}
+                 for i in range(records.MAX_IN_PROMPT)]
+        batch.append({"surface": "x", "kind": "mention", "who": "x" * 201, "ref": "200", "text": "hi"})
+        batch.append({"surface": "x", "kind": "mention", "who": "Ann", "ref": "2", "text": "any news?"})
+        text = "\n".join(records.prompt_block(batch))
+        self.assertIn("ann on x", text)
 
     def test_people_the_beat_already_shows_are_left_out(self):
         # An X mention is a turn addressed to its person, with their asks and

@@ -2709,6 +2709,12 @@ class TickTest(unittest.TestCase):
         self.assertEqual(self.tick()["results"][0]["result"]["dropped"], [1])
         self.assertIn('"do": "drop_follow_up"', self.chats()[0]["message"])
 
+    def test_a_superscript_follow_up_id_falls_back_to_the_ref(self):
+        stimuli.follow_up(T0 + 3600, "answer maeongi", ref="moltbook:c9")
+        self.answer({"thought": "", "intents": [
+            {"do": "drop_follow_up", "id": "#\u00b2", "ref": "c9"}]})
+        self.assertEqual(self.tick()["results"][0]["result"]["dropped"], [1])
+
     # --- refusals reach the mind (live, 2026-11-19) -------------------------
 
     CAPPED = {"refused": "50 Moltbook comment(s) in the last 24 hours; the cap is 50", "rule": "daily_cap"}
@@ -3559,6 +3565,16 @@ class TickTest(unittest.TestCase):
         self.assertEqual(self.sent("upload"), [])
         self.assertEqual(self.sent("post")[0]["body"], {"text": "t", "anchor": "pr:12"})
         self.assertIn("task id", self.runs()[-1]["results"][0]["media"]["shots"]["skipped"])
+
+    def test_a_superscript_shots_value_is_not_a_task_id_and_never_blocks_the_post(self):
+        stimuli.add("x", "mention", "1", "gm")
+        self.answer({"thought": "", "intents": [
+            {"do": "post_x", "text": "t", "anchor": "pr:12", "shots": "\u00b2"}]})
+        self.tick()
+        self.assertEqual(self.sent("post")[0]["body"], {"text": "t", "anchor": "pr:12"})
+        entry = self.runs()[-1]["results"][0]
+        self.assertEqual(entry["status"], "done")
+        self.assertIn("task id", entry["media"]["shots"]["skipped"])
 
     def test_a_failed_screenshot_upload_leaves_the_post_going(self):
         self.shots(9, ("a.png",))

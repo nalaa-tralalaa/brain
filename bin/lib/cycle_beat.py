@@ -78,6 +78,13 @@ def alarm(at: float, live: bool = True) -> tuple[str, str]:
         seen = read_at(daily)
         if seen is None:
             never.append(name)
+        elif seen > at + 60:
+            # A heartbeat from the future (a clock set back, a torn state file) is
+            # not fresh: it would read as on time until its date arrives, however
+            # far away that is, and a stopped cron would never alarm. A minute
+            # of grace covers a heartbeat written after the caller sampled
+            # `at` but before this read.
+            stale.append(f"{name} heartbeat is in the future")
         elif at - seen > hours * HOUR:
             stale.append(f"{name} {round((at - seen) / HOUR, 1)} h old (over {hours} h)")
     if (cycles_dir() / "STOP").exists():
