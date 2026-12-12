@@ -118,6 +118,48 @@ class SignInTest(Scratch):
             {"set-cookie": "[the key]"},
         )
 
+    def test_scrub_keeps_the_tail_after_a_credential_word(self):
+        # Only the credential value token goes, up to the first
+        # semicolon, comma, quote or whitespace (a Bearer/Basic scheme
+        # word goes with its token): the rest of the line is the
+        # message and stays. A credential word in a plain message is
+        # not a header echo, so the message stays whole.
+        from teeny_hands import rest
+
+        self.assertEqual(
+            rest._scrub("Missing cookie: sign in again", ()),
+            "Missing cookie: sign in again",
+        )
+        self.assertEqual(
+            rest._scrub("cookie: session=abc123secret; Path=/, retry later", ()),
+            "cookie: [the key]; Path=/, retry later",
+        )
+        self.assertEqual(
+            rest._scrub("bad authorization: Basic dXNlcjpzZWNyZXQ=, try again", ()),
+            "bad authorization: [the key], try again",
+        )
+
+    def test_scrub_keeps_fields_after_a_credential_in_one_line_json(self):
+        # A one-line JSON body keeps every field after the credential:
+        # the quoted value goes whole to its closing quote (a semicolon
+        # inside the quotes is part of the value), and the fields after
+        # it stay.
+        from teeny_hands import rest
+
+        body = ('{"error": "unauthorized", "cookie": "session=abc123secret", '
+                '"detail": "try again", "code": 401}')
+        scrubbed = rest._scrub(body, ())
+        self.assertNotIn("abc123secret", scrubbed)
+        self.assertEqual(
+            scrubbed,
+            '{"error": "unauthorized", "cookie": "[the key]", '
+            '"detail": "try again", "code": 401}',
+        )
+        self.assertEqual(
+            rest._scrub('{"cookie": "a=1; b=2secret", "detail": "try again"}', ()),
+            '{"cookie": "[the key]", "detail": "try again"}',
+        )
+
     def test_polls_no_faster_than_asked(self):
         self.signin(pending=2, poll_after=0.25)
         waits = []
