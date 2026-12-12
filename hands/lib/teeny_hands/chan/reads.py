@@ -51,8 +51,40 @@ _REPLY_LINK = re.compile(r">>>?/?[a-z0-9]*/?\d+")
 #: An email address: scrub takes URLs, IP addresses and key-like strings,
 #: but an email is an address too and must not leave the hand. The local
 #: part may be a quoted string ("jane doe"@example.com), spaces, an @
-#: and escaped quotes inside it included.
-_EMAIL = re.compile(r"(?:\b[\w.%+-]+|(?<!\\)\"(?:[^\"\\]|\\.)*\")@[\w.-]+\.[^\W\d_]{2,}\b")
+#: and escaped quotes inside it included. A quote after an even run of
+#: backslashes (\\"..." ) opens the local part; after an odd run it is
+#: itself escaped and opens nothing (_email_repl counts the run). The
+#: local-part runs are bounded at the longest real address (254
+#: characters), so a long dotted string (a URL scrub has not taken yet)
+#: cannot make the scan quadratic: each start position gives up after a
+#: bounded run instead of backtracking to the end of the line looking
+#: for the @. The domain run stays unbounded: it is reached only past
+#: an @, and its greedy pass plus dot-by-dot backtrack is linear.
+_EMAIL = re.compile(r"(?:\b[\w.%+-]{1,254}|(?P<slashes>\\*)"(?:[^"\\]|\\.){0,254}")"
+                    r"@[\w.-]+\.[^\W\d_]{2,}\b")
+
+
+def _email_repl(match: re.Match[str]) -> str:
+    """[address] for one _EMAIL match, keeping any backslashes in front
+    of a quoted local part. An odd run leaves the match standing: its
+    quote is escaped, so the text is not a quoted address."""
+    slashes = match.group("slashes")
+    if slashes is None:
+        return "[address]"
+    if len(slashes) % 2:
+        return match.group(0)
+    return slashes + "[address]"
+
+
+def _redact_emails(line: str) -> str:
+    """LINE with every email address taken out. A line with no @ holds
+    no address, so it skips the scan outright (a bare URL is the long
+    case); the bounded pattern keeps the scan near-linear when an @ is
+    present but far away."""
+    if "@" not in line:
+        return line
+    return _EMAIL.sub(_email_repl, line)
+
 #: An IPv6 literal: scrub takes out a dotted-quad host, but a coloned
 #: address sailed through verbatim. Full form is eight hex groups; the
 #: compressed form must hold "::" with hex on at least one side, so a clock
@@ -109,7 +141,7 @@ def plain(value: Any) -> str:
     parser.feed(value)
     parser.close()
     text = _REPLY_LINK.sub("", "".join(parser.parts))
-    lines = [_IPV6.sub("[host]", scrub(_EMAIL.sub("[address]", _EMBEDDED.sub("[host]", line)), 10_000)) for line in text.split("\n")]
+    lines = [_IPV6.sub("[host]", scrub(_redact_emails(_EMBEDDED.sub("[host]", line)), 10_000)) for line in text.split("\n")]
     out: list[str] = []
     for line in lines:
         if line or (out and out[-1]):
