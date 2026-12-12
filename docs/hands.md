@@ -3794,7 +3794,7 @@ same call. Teeny's own wallet is never touched.
 | `resolve ID --as paid\|submitted` | O | Settles a job `in_doubt` (or stuck `paying`) after the operator checked it on rentahuman.ai. Nothing else moves such a row. |
 | `cancel ID [--reason R]` | O | Ends an unhired bounty (`cancel_bounty`, confirmed with its token). Under `DRY_RUN`, the quote only. |
 
-Every write of a job's row is made under the one `rent` lock with the row read afresh inside it, so `poll` never undoes what `post`, `accept` or `pay` just did. A pay is sent once. The row is `paying` before the call; a clear yes makes
+A `job` identifier (in `accept`, `review` and `message`) is a plain number: an integer, or a string of ASCII digits (`"1"`, `"001"` — leading zeros are read as the number they pad, up to 4300 digits in all). Anything else is refused, never truncated to a job: a bool, a float, a signed, spaced, underscored or non-ASCII-digit string, more than 19 significant digits, a value past SQLite's INTEGER range, or a padded string over 4300 digits. Every write of a job's row is made under the one `rent` lock with the row read afresh inside it, so `poll` never undoes what `post`, `accept` or `pay` just did. A pay is sent once. The row is `paying` before the call; a clear yes makes
 it `paid`; a refusal RentAHuman marks `isRetrySafe` puts it back; anything
 else (no answer, a 5xx, a refusal that may have moved money) makes it
 `in_doubt`, a `rent · in_doubt` stimulus for the operator, and it is never
