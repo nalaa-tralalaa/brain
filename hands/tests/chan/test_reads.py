@@ -312,3 +312,13 @@ class SparksTest(Scratch):
 
     def test_there_are_never_more_sparks_than_threads(self):
         self.assertEqual(len(reads.sparks("lit", 20, seed="s")["sparks"]), 10)
+
+class QuotedEmailOrderTest(Scratch):
+    def test_a_quoted_email_holding_a_url_is_taken_out_whole(self):
+        # The address goes before URL scrubbing, or the URL inside the
+        # quotes is eaten first and the rest of the address leaks.
+        self.assertEqual(
+            reads.plain('write "https://jane doe"@example.com now'),
+            "write [address] now")
+        # A run of escaped quotes with no address is left standing.
+        self.assertEqual(reads.plain(r'\"' * 20), r'\"' * 20)
