@@ -64,6 +64,19 @@ class DripsplanTest(unittest.TestCase):
         self.assertEqual(got["recipient"], "teeny")
         self.assertEqual(got["note"], "funding my own repos")
 
+    def test_a_yaml_list_item_at_a_second_indent_is_refused_not_flattened(self):
+        for text in (
+                "entries:\n  - a/b\n      - c/d\nweights: [50, 50]\n",
+                "entries:\n    - a/b\n  - c/d\nweights: [50, 50]\n",
+                "entries: [a/b, c/d]\nweights:\n  - 50\n      - 50\n"):
+            with self.assertRaises(config.ConfigError, msg=text) as ctx:
+                config.read_text(text)
+            self.assertIn("share one indent", ctx.exception.issues[0])
+        got = config.validate(config.read_text(
+            "entries:\n  - a/b\n  - c/d\nweights:\n    - 50\n    - 50\n"))
+        self.assertEqual(got["entries"], ["a/b", "c/d"])
+        self.assertEqual(got["weights"], [50, 50])
+
     def test_a_yaml_comment_needs_whitespace_and_an_apostrophe_is_text(self):
         # "issue#1" is text, not a comment; the apostrophe in "don't" does
         # not open a quote and swallow the comment after it; a quoted '#'
