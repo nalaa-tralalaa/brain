@@ -27,7 +27,7 @@ from typing import Any, Mapping
 
 from .. import hand, stimuli
 from ..rest import RestApi
-from . import reads, watch
+from . import client, reads, watch
 
 #: Items one run reads, at most.
 MAX_FETCH = 100
@@ -101,8 +101,12 @@ class _Run:
         for _ in range(_ROOT_STEPS):
             if not isinstance(node, Mapping) or node.get("type") != "comment":
                 break
-            parent = node.get("parent")
-            if not isinstance(parent, int) or self.budget.left <= 0:
+            try:
+                parent = client.item_id(node.get("parent"))
+            except hand.HandError:
+                node = None  # a parent that is not an id (a bool is an int) tells no story
+                break
+            if self.budget.left <= 0:
                 node = None
                 break
             self.budget.left -= 1
