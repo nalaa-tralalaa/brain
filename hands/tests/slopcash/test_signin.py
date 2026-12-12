@@ -94,6 +94,30 @@ class SignInTest(Scratch):
             self.assertNotIn(leaked, str(caught.exception.body))
         self.assertIn("ok=1", str(caught.exception.body))
 
+    def test_scrub_caps_depth_and_redacts_set_cookie(self):
+        # A body nested deeper than _scrub recurses must not raise
+        # RecursionError out of request(): past the cap the subtree is
+        # cut to a placeholder. A set-cookie key is a credential header
+        # like cookie, so its value goes even if it was never sent.
+        from teeny_hands import rest
+
+        nested: dict = {}
+        cursor = nested
+        for _ in range(500):
+            cursor["a"] = {}
+            cursor = cursor["a"]
+        scrubbed = rest._scrub(nested, ())
+        depth = 0
+        while isinstance(scrubbed, dict):
+            depth += 1
+            scrubbed = scrubbed["a"]
+        self.assertEqual(scrubbed, "[nested]")
+        self.assertLessEqual(depth, rest._SCRUB_DEPTH + 1)
+        self.assertEqual(
+            rest._scrub({"set-cookie": "session=abc"}, ()),
+            {"set-cookie": "[the key]"},
+        )
+
     def test_polls_no_faster_than_asked(self):
         self.signin(pending=2, poll_after=0.25)
         waits = []
