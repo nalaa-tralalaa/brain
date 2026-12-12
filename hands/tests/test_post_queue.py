@@ -432,6 +432,34 @@ class PostQueueTest(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(data["entry"]["id"], entry["id"])
 
+    def test_stored_overflow_times_keep_their_direction(self):
+        # A stored ready/next_try past the end of the calendar must not
+        # read as no gate (due at once), and a stored expires before its
+        # start must not read as never expiring: _stored_time clamps each
+        # to the bound in its direction.
+        self.add("notes/far-future.md", "0", now=T0)
+        entries = post_queue.load_queue(self.queue)
+        entries[0]["ready"] = "9999-12-31T23:59:59-14:00"
+        post_queue.save_queue(self.queue, entries)
+        code, data = self.run_tool("next", "--now", T1)
+        self.assertEqual(code, 0)
+        self.assertIsNone(data["entry"])
+        self.assertEqual(data["look_again_at"], "9999-12-31T23:59:59Z")
+        entries[0]["ready"] = None
+        entries[0]["next_try"] = "9999-12-31T23:59:59-14:00"
+        post_queue.save_queue(self.queue, entries)
+        code, data = self.run_tool("next", "--now", T1)
+        self.assertEqual(code, 0)
+        self.assertIsNone(data["entry"])
+        entries[0]["next_try"] = None
+        entries[0]["expires"] = "0001-01-01T00:00:00+14:00"
+        post_queue.save_queue(self.queue, entries)
+        code, data = self.run_tool("next", "--now", T1)
+        self.assertEqual(code, 0)
+        self.assertIsNone(data["entry"])
+        _, stats = self.run_tool("stats", "--now", T1)
+        self.assertEqual(stats["expired"], 1)
+
     def test_fmt_time_writes_a_year_parse_time_can_read_back(self):
         # strftime %Y left years under 1000 unpadded ("500-01-01..."),
         # which parse_time rejected, so a row the tool wrote itself
