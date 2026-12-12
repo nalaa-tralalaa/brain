@@ -137,19 +137,42 @@ def _visible_lines(page):
         base_col = list_stack[-1][0] if list_stack else 0
         if lead < base_col:
             base_col = 0
+        # List eligibility for this scan follows the list handling
+        # below: a marker that cannot start (an ordered marker other
+        # than 1 inside a paragraph) is paragraph text, and a
+        # separator wider than four columns makes the rest indented
+        # code, so "-     <!--" opens no comment state.
+        keep_scan = len(list_stack)
+        while keep_scan > 0 and lead < list_stack[keep_scan - 1][0]:
+            keep_scan -= 1
+        popped_scan = keep_scan < len(list_stack)
         content = line[first_idx:]
-        while True:
-            marker = _LIST_MARKER.match(content)
-            if marker is None:
+        list_cols = []  # content columns of markers leading to `content`
+        list_code = False
+        cur_col = lead
+        scan = _list_marker_can_start(content, in_paragraph, popped_scan)
+        while scan is not None:
+            marker, sep, rest = scan
+            sep_width = _expanded_width(cur_col + len(marker), sep)
+            is_empty = not rest.strip()
+            col = cur_col + len(marker) + (
+                1 if (is_empty or sep_width > 4) else sep_width
+            )
+            list_cols.append(col)
+            if sep_width > 4:
+                list_code = True
+                content = rest
                 break
-            rest = content[marker.end() :]
             if _opening_fence(rest) is not None or rest.startswith("<!--"):
                 content = rest
                 break
-            if _LIST_MARKER.match(rest) is None:
+            nested = _list_marker_can_start(rest, False, False)
+            if nested is None:
                 break
             content = rest
-        indented_code = not in_paragraph and lead >= base_col + 4
+            cur_col = col
+            scan = nested
+        indented_code = list_code or (not in_paragraph and lead >= base_col + 4)
         if not blank and not indented_code and _opening_fence(content) is not None:
             pass  # fence handling below; never scan the info string
         elif (
