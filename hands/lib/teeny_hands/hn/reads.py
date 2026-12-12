@@ -102,20 +102,27 @@ def alive(item: Any) -> bool:
 
 
 def kids(item: Mapping[str, Any]) -> list[int]:
-    """An item's reply ids; [] when the answer's kids is not a list, so a
-    shape-corrupt kids neither crashes the walk nor, as a string, is read
-    character by character as reply ids. Entries that are not usable ids
-    ([2, None], ["x"]) are dropped the same way, so one bad entry neither
-    fails the whole thread nor stops the inbox sweep."""
+    """An item's reply ids, once each; [] when the answer's kids is not a
+    list, so a shape-corrupt kids neither crashes the walk nor, as a string,
+    is read character by character as reply ids. Entries that are not usable
+    ids ([2, None], ["x"]) and repeats ([2, 2]) are dropped the same way, so
+    one bad entry neither fails the whole thread nor stops the inbox sweep,
+    and a reply named twice is read and listed once, as `submitted_ids`
+    already reads a user's list."""
     got = item.get("kids")
     if not isinstance(got, list):
         return []
-    out = []
+    out: list[int] = []
+    seen: set[int] = set()
     for kid in got:
         try:
-            out.append(client.item_id(kid))
+            kid = client.item_id(kid)
         except hand.HandError:
             continue
+        if kid in seen:
+            continue
+        seen.add(kid)
+        out.append(kid)
     return out
 
 
@@ -181,10 +188,15 @@ def walk(root: Mapping[str, Any], max_depth: int, budget: Budget,
     with comments still unread."""
     out: list[tuple[Json, int]] = []
     stack = [(kid, 1) for kid in reversed(kids(root))]
+    root_id = root.get("id")
+    seen: set[int] = {root_id} if type(root_id) is int else set()
     while stack:
+        kid, depth = stack.pop()
+        if kid in seen:
+            continue  # already read in this walk: a repeat or a cycle is not a read
         if budget.left <= 0:
             return out, True
-        kid, depth = stack.pop()
+        seen.add(kid)
         budget.left -= 1
         got = fetch(client.item_id(kid))
         if not isinstance(got, Mapping):
