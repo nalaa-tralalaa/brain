@@ -58,6 +58,48 @@ def _expanded_width(start_col, text):
     return col - start_col
 
 
+def _closing_hash_start(body):
+    """Index where a closing hash run starts in a heading body, or None.
+
+    A closing run is a run of '#' at the end of the (right-stripped) body
+    preceded by a space or tab. A glued hash ('Price#') is heading text.
+    """
+    body = body.rstrip(" \t")
+    start = len(body)
+    while start and body[start - 1] == "#":
+        start -= 1
+    if start < len(body) and start and body[start - 1] in " \t":
+        return start
+    return None
+
+
+def _canonical_heading(text, original=None):
+    """Return an ATX heading in canonical '## Text' form.
+
+    Whether a trailing hash run is a closing sequence is decided from
+    the original line, before inline comments are removed: in
+    '## Price # <!-- c -->' the '#' is title text (the original line
+    ends with the comment, not with hashes), while in
+    '## Price <!-- c --> ##' the trailing run closes the heading.
+    Non-headings are returned unchanged.
+    """
+    hashes = len(text) - len(text.lstrip("#"))
+    if not 1 <= hashes <= 6:
+        return text
+    rest = text[hashes:]
+    if rest and rest[0] not in " \t":
+        return text
+    body = rest.strip(" \t")
+    orig = text if original is None else original
+    orig_hashes = len(orig) - len(orig.lstrip("#"))
+    orig_body = orig[orig_hashes:].strip(" \t") if 1 <= orig_hashes <= 6 else body
+    if _closing_hash_start(orig_body) is not None:
+        start = _closing_hash_start(body)
+        if start is not None:
+            body = body[:start].rstrip(" \t")
+    return text[:hashes] + (" " + body if body else "")
+
+
 def _opening_fence(text):
     if text and text[0] in "`~":
         run = len(text) - len(text.lstrip(text[0]))
@@ -105,6 +147,7 @@ def _visible_lines(page):
     fence_base = 0
     in_paragraph = False
     in_html_comment = False
+    html_comment_base = 0
     for line in page.splitlines():
         blank = not line.strip()
         lead, first_idx = _indent(line)
@@ -126,10 +169,18 @@ def _visible_lines(page):
         # "-->", including anything after the closing marker on that
         # line: the suffix is part of the HTML block, not a heading.
         if in_html_comment:
-            if "-->" in line:
+            if not blank and html_comment_base > 0 and lead < html_comment_base:
+                # The list item containing the comment ended, so the
+                # comment ends with it; process this line normally.
                 in_html_comment = False
+                html_comment_base = 0
                 in_paragraph = False
-            continue
+            else:
+                if "-->" in line:
+                    in_html_comment = False
+                    html_comment_base = 0
+                    in_paragraph = False
+                continue
         # A fence opening is recognised before any comment scan, so a
         # "<!--" in its info string cannot open comment state and a
         # heading-like info string is never a heading. The same goes
@@ -173,6 +224,8 @@ def _visible_lines(page):
             cur_col = col
             scan = nested
         indented_code = list_code or (not in_paragraph and lead >= base_col + 4)
+        orig_content = None
+        orig_rest = None
         if not blank and not indented_code and _opening_fence(content) is not None:
             pass  # fence handling below; never scan the info string
         elif (
@@ -193,6 +246,14 @@ def _visible_lines(page):
                     list_stack.append([col, False])
             if "-->" not in content[4:]:
                 in_html_comment = True
+                # A comment inside a list item ends when the item does:
+                # remember the item's content column, mirroring fences.
+                if list_cols:
+                    html_comment_base = list_cols[-1]
+                elif keep_scan > 0:
+                    html_comment_base = list_stack[keep_scan - 1][0]
+                else:
+                    html_comment_base = 0
             in_paragraph = False
             continue
         elif "<!--" in line and not indented_code:
@@ -217,7 +278,10 @@ def _visible_lines(page):
                         return "".join(out)
                     end = text.find("-->", start + 4)
                     if end == -1:
-                        out.append(text[pos:start])
+                        # An unmatched opener is literal text, not a
+                        # comment: only complete <!-- ... --> comments
+                        # are removed, so keep the suffix as written.
+                        out.append(text[pos:])
                         return "".join(out)
                     out.append(text[pos:start])
                     out.append(placeholder)
@@ -260,6 +324,8 @@ def _visible_lines(page):
                 and _block_kind(_rest_after_markers(stripped[s_idx:], s_lead), False)
                 != "paragraph"
             )
+            orig_content = line[first_idx:]
+            orig_rest = _rest_after_markers(orig_content, lead)
             line = _strip_comments(line, "<!---->") if forged else stripped
             blank = not line.strip()
             lead, first_idx = _indent(line)
@@ -313,7 +379,9 @@ def _visible_lines(page):
             continue
         if _ATX_HEADING.match(after):
             in_paragraph = False
-            lines.append((" " * (lead - base)) + after)
+            lines.append(
+                (" " * (lead - base)) + _canonical_heading(after, orig_content)
+            )
             continue
         first_marker = _list_marker_can_start(after, in_paragraph, popped)
         if first_marker is not None:
@@ -343,6 +411,8 @@ def _visible_lines(page):
                     break
                 if _THEMATIC_BREAK.match(rest) or _ATX_HEADING.match(rest):
                     in_paragraph = False
+                    if _ATX_HEADING.match(rest):
+                        rest = _canonical_heading(rest, orig_rest)
                     lines.append(rest)
                     break
                 nested = _list_marker_can_start(rest, False, False)
@@ -364,20 +434,20 @@ def _normalized_heading(line):
 
     CommonMark allows any run of spaces or tabs after the opening hashes
     and an optional closing run of hashes, so '## Price ##' and '##  Price'
-    are the same heading as '## Price'. A glued hash ('## Price#') is part
-    of the heading text, not a closing sequence. Lines that are not
-    level-2 headings are returned stripped, unchanged.
+    are the same heading as '## Price'. Headings reach this function
+    already canonicalized by _canonical_heading (which resolves the
+    closing run against the original line, before inline comments are
+    removed), so only the spacing is normalized here. Lines that are
+    not level-2 headings are returned stripped, unchanged.
     """
     text = line.strip(" \t")
     if len(text) < 4 or not text.startswith("##") or text[2] not in " \t":
         return text
+    # Closing hashes were already resolved against the original line
+    # by _canonical_heading when the heading was emitted; stripping
+    # them again here would turn a title like 'Price #' (from
+    # '## Price # <!-- c -->') into 'Price'.
     heading = text[2:].lstrip(" \t")
-    if heading.endswith("#"):
-        start = len(heading)
-        while start and heading[start - 1] == "#":
-            start -= 1
-        if start and heading[start - 1] in " \t":
-            heading = heading[:start].rstrip(" \t")
     return "## " + heading.strip(" \t")
 
 
