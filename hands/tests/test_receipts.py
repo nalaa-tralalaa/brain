@@ -1242,6 +1242,17 @@ class DiaryDaysTest(ReceiptsCase):
         (broken / "days" / "2026-09-13.md").write_bytes(b"# a day \xff\n")
         with self.assertRaises(hand.Refused):
             receipts.diary_days.verify(broken)
+        # A null sha256 must not match the None digest of a missing page.
+        (broken / "days" / "2026-09-13.md").unlink()
+        entry["sha256"] = None
+        line = receipts.diary_days.canonical(entry)
+        (broken / "days" / "chain.jsonl").write_text(line + "\n", encoding="ascii")
+        (broken / "days" / "head.json").write_text(
+            receipts.diary_days.canonical(
+                {"seq": 1, "hash": receipts.diary_days.line_hash(line)}) + "\n",
+            encoding="ascii")
+        with self.assertRaises(hand.Refused):
+            receipts.diary_days.verify(broken)
 
     def test_a_page_the_guard_holds_is_withheld_and_never_retried(self):
         bare = self.remote()

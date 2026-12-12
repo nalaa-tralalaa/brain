@@ -112,7 +112,7 @@ def verify(root: Path) -> tuple[int, str, set[str]]:
             digest = page_hash(page.read_text(encoding="utf-8")) if page.is_file() else None
         except (OSError, UnicodeDecodeError):
             digest = None
-        if digest != entry.get("sha256"):
+        if digest is None or digest != entry.get("sha256"):
             raise hand.Refused("the days chain does not verify", at=f"{entry['date']}.md")
         seq, prev = entry["seq"], line_hash(line)
         dates.add(entry["date"])
