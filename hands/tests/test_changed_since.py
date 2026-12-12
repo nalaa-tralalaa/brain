@@ -190,6 +190,21 @@ class ChangedSinceTest(unittest.TestCase):
                 self.assertEqual((code, payload), (2, None))
                 self.assertIn("hours must be between 1 and 8784", error)
 
+    def test_a_read_that_cannot_be_logged_does_not_advance_the_backoff(self):
+        # If the log append fails, the read delivers no result, so it must
+        # record nothing either: saving first would make the retry report
+        # the same answer unchanged and double the gap for it.
+        os.makedirs(Path(self.directory, "log.jsonl"))
+        code, result, error = self.call("queue", "--min-gap", "2h", "--now", T0)
+        self.assertEqual((code, result), (2, None))
+        self.assertIn("changed-since:", error)
+        self.assertFalse(Path(self.directory, "queue.json").exists())
+        Path(self.directory, "log.jsonl").rmdir()
+        result = self.read("2026-12-03T06:05:00Z")
+        self.assertTrue(result["changed"])
+        self.assertEqual(result["gap_seconds"], 7200)
+        self.assertEqual(result["next_at"], "2026-12-03T08:05:00Z")
+
     def test_stats_calls_are_logged(self):
         self.read(T0)
         self.call("stats", "--hours", "48", "--now", T1)
