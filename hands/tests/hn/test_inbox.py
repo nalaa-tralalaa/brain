@@ -58,6 +58,24 @@ class SaidToTeenyTest(Inbox):
             self.assertEqual(out["added"], added, bad)
             self.batch()
 
+    def test_a_reply_that_answers_for_another_item_is_not_filed(self):
+        # Item 21's answer names item 999: a comment said to someone else
+        # must not reach the inbox as a reply to Teeny's story.
+        self.hn.route("GET", "/v0/item/21.json", comment(999, 20, "said to someone else", by="bo"))
+        out = inbox.scan(days=7, max_items=10)
+        self.assertEqual(out["added"], 1)
+        self.assertEqual(sorted(self.batch()), ["31"])
+
+    def test_a_parent_that_is_not_an_id_does_not_stop_the_sweep(self):
+        # Teeny's comment 30 names a bool parent: its story cannot be told,
+        # but the reply to it still files and the sweep goes on.
+        own = comment(30, 2, "teeny's comment", by=ME, at=T0 - 2 * HOUR, kids=[31, 32, 33])
+        own["parent"] = True
+        self.items(own)
+        out = inbox.scan(days=7, max_items=10)
+        self.assertEqual(out["added"], 2)
+        self.assertIsNone(self.batch()["31"]["payload"]["story_id"])
+
     def test_direct_replies_to_teeny_reach_the_inbox_once(self):
         out = inbox.scan(days=7, max_items=10)
         self.assertEqual((out["own"], out["seen"], out["added"], out["held"]), (2, 3, 2, 1))
