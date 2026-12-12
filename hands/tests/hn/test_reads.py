@@ -88,6 +88,20 @@ class ItemTest(Scratch):
         with self.assertRaises(hand.HandError):
             reads.item("abc")
 
+    def test_an_answer_for_another_item_is_no_answer(self):
+        # The item read is keyed by the id asked for: an answer naming a
+        # different id (or no usable id) is not that item, however alive it
+        # looks, so it is never read, listed or filed as the one asked for.
+        self.hn.route("GET", "/v0/item/2.json", comment(999, 1, "someone else's comment"))
+        self.hn.route("GET", "/v0/item/4.json",
+                      {"type": "comment", "by": "ana", "text": "no id at all", "time": int(T0)})
+        self.hn.route("GET", "/v0/item/1.json",
+                      {"id": True, "type": "story", "title": "a bool id", "time": int(T0)})
+        for missing in ("2", "4", "1"):
+            with self.assertRaises(hand.HandError) as caught:
+                reads.item(missing)
+            self.assertIn(f"no Hacker News item {missing}", str(caught.exception))
+
 
 class ThreadTest(Scratch):
     def setUp(self):
@@ -135,6 +149,16 @@ class ThreadTest(Scratch):
         got = reads.thread("1", depth=3, max_items=30)
         self.assertEqual(got["comments"], [])
         self.assertNotIn("kids", got["item"])
+
+    def test_a_reply_that_answers_for_another_item_is_not_read_as_this_thread(self):
+        # Item 2's answer names item 999 and carries its own replies: neither
+        # 999 nor anything under it belongs to this thread, and the rest of
+        # the thread still reads.
+        self.hn.route("GET", "/v0/item/2.json", comment(999, 1, "someone else's", kids=[8]))
+        self.items(comment(8, 999, "under someone else's"))
+        got = reads.thread("1", depth=3, max_items=30)
+        self.assertEqual([(c["id"], c["depth"]) for c in got["comments"]], [(7, 2)])
+        self.assertEqual(self.fetched(8), 0)
 
     def test_depth_and_max_bound_the_walk(self):
         self.assertEqual([c["id"] for c in reads.thread("1", depth=2, max_items=30)["comments"]], [2, 6, 7])
