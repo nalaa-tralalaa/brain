@@ -164,9 +164,12 @@ def command_read(directory, name, flags, at):
             raise ValueError("next_at time out of range") from None
         state = {"hash": digest, "gap_seconds": int(gap.total_seconds()),
                  "last_at": fmt_time(at), "next_at": fmt_time(next_at)}
-        save_state(directory, name, state)
+        # Log before saving: if the log append fails, nothing is recorded, so
+        # a retry still sees the read as changed instead of doubling the
+        # backoff for an answer that was never delivered.
         append_log(directory, {"at": fmt_time(at), "name": name, "kind": "read",
-                               "changed": changed, "next_at": state["next_at"]})
+                        "changed": changed, "next_at": state["next_at"]})
+        save_state(directory, name, state)
         emit(name=name, changed=changed, result="changed" if changed else "unchanged",
              next_at=state["next_at"], gap_seconds=state["gap_seconds"])
     return 0
