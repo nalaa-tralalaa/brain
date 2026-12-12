@@ -136,6 +136,35 @@ class ThreadTest(Scratch):
         self.assertEqual(got["comments"], [])
         self.assertNotIn("kids", got["item"])
 
+    def test_a_reply_named_twice_is_read_and_listed_once(self):
+        # A kids list that names a reply twice ([2, 2, 3]) read and listed
+        # it twice, spending the walk's budget on the repeat: with room for
+        # three reads the thread reported truncated and never reached 3.
+        self.configure(HN_CACHE_ENABLED="0")
+        self.items(
+            story(1, "the root", kids=[2, 2, 3]),
+            comment(2, 1, "first", kids=[6]),
+            comment(6, 2, "under the first"),
+            comment(3, 1, "second"),
+        )
+        got = reads.thread("1", depth=3, max_items=3)
+        self.assertEqual([(c["id"], c["depth"]) for c in got["comments"]], [(2, 1), (6, 2), (3, 1)])
+        self.assertFalse(got["truncated"])
+        self.assertEqual(got["item"]["kids"], [2, 3])
+        self.assertEqual(self.fetched(2), 1)
+
+    def test_a_reply_that_names_its_own_story_is_not_read_as_a_reply(self):
+        # A cycle in the answers (2's replies name the story itself) listed
+        # the story as its own reply, then the reply again under it.
+        self.configure(HN_CACHE_ENABLED="0")
+        self.items(
+            story(1, "the root", kids=[2]),
+            comment(2, 1, "first", kids=[1]),
+        )
+        got = reads.thread("1", depth=3, max_items=30)
+        self.assertEqual([(c["id"], c["depth"]) for c in got["comments"]], [(2, 1)])
+        self.assertEqual(self.fetched(1), 1)  # the root read, not a reply read
+
     def test_depth_and_max_bound_the_walk(self):
         self.assertEqual([c["id"] for c in reads.thread("1", depth=2, max_items=30)["comments"]], [2, 6, 7])
         self.assertEqual(self.fetched(5), 0)
