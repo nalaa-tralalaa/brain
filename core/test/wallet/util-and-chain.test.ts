@@ -7,7 +7,7 @@ import { privateKeyToAccount } from "viem/accounts";
 import { signAndBroadcast } from "../../src/wallet/evm-chain.js";
 import { SpendLedger } from "../../src/wallet/ledger.js";
 import type { EvmRpc } from "../../src/wallet/rpc.js";
-import { readJsonFile, withFileLock, writeFileAtomic } from "../../src/wallet/util.js";
+import { isSameLockFile, readJsonFile, withFileLock, writeFileAtomic } from "../../src/wallet/util.js";
 
 const tmp = (): string => mkdtempSync(join(tmpdir(), "wallet-util-"));
 
@@ -96,6 +96,14 @@ describe("withFileLock", () => {
     });
     clearTimeout(t);
     expect(order).toBe("body");
+  });
+
+  it("tells a fresh lock on a reused inode from the stale lock it replaced", () => {
+    const stale = { ino: 42, dev: 7, mtimeMs: 1_000 };
+    expect(isSameLockFile(stale, { ino: 42, dev: 7, mtimeMs: 1_000 })).toBe(true);
+    // Same inode and device, written 61s later: a fresh holder's lock.
+    expect(isSameLockFile(stale, { ino: 42, dev: 7, mtimeMs: 62_000 })).toBe(false);
+    expect(isSameLockFile(stale, { ino: 43, dev: 7, mtimeMs: 1_000 })).toBe(false);
   });
 });
 
