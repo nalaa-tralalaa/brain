@@ -184,24 +184,44 @@ def walk(root: Mapping[str, Any], max_depth: int, budget: Budget,
     """The comments under `root` in the order HN's page shows them, each
     with its depth (a reply to `root` is 1), down to `max_depth`, reading at
     most `budget` items. A dead or deleted comment is not listed; the replies
-    under it are judged on their own. True as well when the budget ran out
-    with comments still unread."""
+    under it are judged on their own. A reply named from two places is read
+    once, at the shallowest depth it is reached from, and its replies are
+    read from that depth. True as well when the budget ran out with
+    comments still unread."""
     out: list[tuple[Json, int]] = []
     stack = [(kid, 1) for kid in reversed(kids(root))]
     root_id = root.get("id")
-    seen: set[int] = {root_id} if type(root_id) is int else set()
+    # The shallowest depth each reply was read at, and the answer read
+    # there. A reply named from two places is read once; reached again
+    # from a shallower place, it is listed at that depth and its replies
+    # are read from there too, so a deeper first visit cannot hide them
+    # past max_depth without `truncated` saying so.
+    depths: dict[int, int] = {root_id: 0} if type(root_id) is int else {}
+    held: dict[int, Mapping[str, Any] | None] = {}
+    listed: dict[int, int] = {}
     while stack:
         kid, depth = stack.pop()
-        if kid in seen:
-            continue  # already read in this walk: a repeat or a cycle is not a read
+        if kid in depths and depth >= depths[kid]:
+            continue  # already read in this walk at this depth or shallower
+        if kid in depths:
+            depths[kid] = depth
+            if kid in listed:
+                out[listed[kid]] = (out[listed[kid]][0], depth)
+            got = held.get(kid)
+            if got is not None and depth < max_depth:
+                stack.extend((k, depth + 1) for k in reversed(kids(got)))
+            continue
         if budget.left <= 0:
             return out, True
-        seen.add(kid)
+        depths[kid] = depth
         budget.left -= 1
         got = fetch(client.item_id(kid))
         if not isinstance(got, Mapping):
+            held[kid] = None
             continue
+        held[kid] = got
         if alive(got):
+            listed[kid] = len(out)
             out.append((dict(got), depth))
         if depth < max_depth:
             stack.extend((k, depth + 1) for k in reversed(kids(got)))

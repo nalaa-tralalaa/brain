@@ -165,6 +165,27 @@ class ThreadTest(Scratch):
         self.assertEqual([(c["id"], c["depth"]) for c in got["comments"]], [(2, 1)])
         self.assertEqual(self.fetched(1), 1)  # the root read, not a reply read
 
+    def test_a_reply_reached_deeper_first_is_expanded_from_its_shallower_place(self):
+        # 5 is named by 4 (depth 3) and by 3 (depth 2), and the walk
+        # reaches the deeper naming first: read once there, 5 was listed
+        # at depth 3 and never expanded, so 6 was missed at max_depth=3
+        # with truncated still False. The shallower naming wins: 5 is
+        # listed at depth 2 and 6 is read under it, still one read of 5.
+        self.configure(HN_CACHE_ENABLED="0")
+        self.items(
+            story(1, "the root", kids=[2, 3]),
+            comment(2, 1, "first", kids=[4]),
+            comment(4, 2, "deeper", kids=[5]),
+            comment(3, 1, "shallower", kids=[5]),
+            comment(5, 4, "named twice", kids=[6]),
+            comment(6, 5, "under the shallower 5"),
+        )
+        got = reads.thread("1", depth=3, max_items=30)
+        self.assertEqual([(c["id"], c["depth"]) for c in got["comments"]],
+                         [(2, 1), (4, 2), (5, 2), (3, 1), (6, 3)])
+        self.assertFalse(got["truncated"])
+        self.assertEqual(self.fetched(5), 1)
+
     def test_depth_and_max_bound_the_walk(self):
         self.assertEqual([c["id"] for c in reads.thread("1", depth=2, max_items=30)["comments"]], [2, 6, 7])
         self.assertEqual(self.fetched(5), 0)
