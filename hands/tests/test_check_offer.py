@@ -91,6 +91,62 @@ class CheckOfferTest(unittest.TestCase):
             self.assertFalse(ok)
             self.assertTrue(any("Price" in m for m in missing), missing)
 
+    def test_a_type1_html_block_ends_at_any_of_its_closing_tags(self):
+        # CommonMark section 4.6, type 1: a pre/script/style/textarea
+        # block ends at a line containing any complete closing tag for
+        # one of those four names, not only the opener's own.
+        with tempfile.TemporaryDirectory() as tmp:
+            page, readme = self._copy_page(tmp, "## Price")
+            page.write_text(page.read_text(encoding="utf-8").replace(
+                "REMOVED", "<pre>\n## Price\n</style>\n## Price\n"), encoding="utf-8")
+            ok, missing = check_offer.check_offer(page, readme)
+            self.assertTrue(ok, missing)
+
+    def test_a_type1_html_block_does_not_end_at_a_longer_tag_name(self):
+        # "</prefix>" is not the complete closing tag "</pre>", so the
+        # heading after it is still inside the <pre> block.
+        with tempfile.TemporaryDirectory() as tmp:
+            page, readme = self._copy_page(tmp, "## Price")
+            page.write_text(page.read_text(encoding="utf-8").replace(
+                "REMOVED", "<pre>\n</prefix>\n## Price\n</pre>\n"), encoding="utf-8")
+            ok, missing = check_offer.check_offer(page, readme)
+            self.assertFalse(ok)
+            self.assertTrue(any("Price" in m for m in missing), missing)
+
+    def test_a_complete_tag_with_a_quoted_greater_than_opens_an_html_block(self):
+        # A ">" inside a quoted attribute value does not end the tag,
+        # so the line is a complete tag and opens a type 7 HTML block.
+        for tag in ('<span title="a > b">', "<span title='a > b'>"):
+            with tempfile.TemporaryDirectory() as tmp:
+                page, readme = self._copy_page(tmp, "## Price")
+                page.write_text(page.read_text(encoding="utf-8").replace(
+                    "REMOVED", f"{tag}\n## Price\n"), encoding="utf-8")
+                ok, missing = check_offer.check_offer(page, readme)
+                self.assertFalse(ok, tag)
+                self.assertTrue(any("Price" in m for m in missing), missing)
+
+    def test_a_malformed_tag_does_not_open_an_html_block(self):
+        # "<span bad=>" is not a complete tag (the attribute has no
+        # value), so it opens no HTML block and the heading counts.
+        with tempfile.TemporaryDirectory() as tmp:
+            page, readme = self._copy_page(tmp, "## Price")
+            page.write_text(page.read_text(encoding="utf-8").replace(
+                "REMOVED", "<span bad=>\n## Price\n"), encoding="utf-8")
+            ok, missing = check_offer.check_offer(page, readme)
+            self.assertTrue(ok, missing)
+
+    def test_a_lowercase_declaration_opens_an_html_block(self):
+        # CommonMark section 4.6, type 4: a declaration begins with
+        # "<!" followed by a letter, upper or lower case, and ends at
+        # ">"; the heading before that ">" is inside the block.
+        with tempfile.TemporaryDirectory() as tmp:
+            page, readme = self._copy_page(tmp, "## Price")
+            page.write_text(page.read_text(encoding="utf-8").replace(
+                "REMOVED", "<!doctype\n## Price\n>\n"), encoding="utf-8")
+            ok, missing = check_offer.check_offer(page, readme)
+            self.assertFalse(ok)
+            self.assertTrue(any("Price" in m for m in missing), missing)
+
     def test_an_html_comment_before_a_section_does_not_hide_it(self):
         with tempfile.TemporaryDirectory() as tmp:
             page, readme = self._copy_page(tmp, "## Price")
