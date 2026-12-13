@@ -60,7 +60,7 @@ _REPLY_LINK = re.compile(r">>>?/?[a-z0-9]*/?\d+")
 #: bounded run instead of backtracking to the end of the line looking
 #: for the @. The domain run stays unbounded: it is reached only past
 #: an @, and its greedy pass plus dot-by-dot backtrack is linear.
-_EMAIL = re.compile(r'(?:\b[\w.%+-]{1,254}|(?P<slashes>\\*)"(?:[^"\\]|\\.){0,254}")'
+_EMAIL = re.compile(r'(?:\b[\w.%+-]{1,254}|(?<!\\\)(?P<slashes>\\*)"(?:[^"\\]|\\.){0,254}")'
                     r'@[\w.-]+\.[^\W\d_]{2,}\b')
 
 
@@ -91,7 +91,7 @@ def _redact_emails(line: str) -> str:
 #: time (12:34:56) or a scope separator (std::vector) never matches.
 _IPV6 = re.compile(r"\b(?:[0-9A-Fa-f]{1,4}:){7}[0-9A-Fa-f]{1,4}\b"
                    r"|\b(?:[0-9A-Fa-f]{1,4}:)*[0-9A-Fa-f]{1,4}::(?:[0-9A-Fa-f]{1,4}:)*[0-9A-Fa-f]{0,4}(?![0-9A-Za-z])"
-                   r"|(?<![0-9A-Za-z_])::[0-9A-Fa-f]{1,4}(?::[0-9A-Fa-f]{1,4})*\b")
+                   r"|(?<!\\[0-9A-Za-z_])::[0-9A-Fa-f]{1,4}(?::[0-9A-Fa-f]{1,4})*\b")
 #: An IPv6 literal with an embedded dotted quad (RFC 4291 section 2.2):
 #: six hex groups then a dotted quad. scrub eats the quad first, so _IPV6
 #: never sees the whole address and the six groups leak; take it out
