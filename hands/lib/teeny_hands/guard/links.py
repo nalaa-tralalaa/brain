@@ -355,17 +355,58 @@ def _ends_with_dot_segment(raw: str) -> bool:
     return lowered in _SINGLE_DOT or lowered in _DOUBLE_DOT
 
 
+def _written_dot_segment(raw: str) -> bool:
+    """Whether `raw` was written ending in a dot segment, allowing only
+    sentence punctuation that is not a dot after it: "/coin/..," was;
+    "/coin/..." and "/coin/..,." were not — their last segment is
+    "..." or "..,.", which a browser opens as written."""
+    if "?" in raw or "#" in raw:
+        return False
+    segment = raw.replace("\\", "/").rsplit("/", 1)[-1].rstrip(",;:!?")
+    lowered = segment.lower()
+    return lowered in _SINGLE_DOT or lowered in _DOUBLE_DOT
+
+
 def _trim_trailing_punctuation(raw: str) -> str:
-    """A link as written, without the sentence punctuation after it:
-    "read tinyhumans.ai." is the link "tinyhumans.ai". A terminal dot
-    segment is not punctuation, though: "/tiny-terminal/.." opens "/"
-    in a browser, so its dots stay, or the guard would judge
-    "/tiny-terminal/" while the text that goes out still opens "/"."""
+    """A bare link as written, without the sentence punctuation after
+    it: "read tinyhumans.ai." is the link "tinyhumans.ai". A terminal
+    dot segment is not punctuation, though: "/tiny-terminal/.." opens
+    "/" in a browser, so its dots stay, or the guard would judge
+    "/tiny-terminal/" while the text that goes out still opens "/".
+    Trimming never creates a dot segment either: "/coin/..." opens
+    "/coin/...", not the "/" its first two dots would open alone, so
+    the dots of "..." stay, and the comma in "/coin/..,." stays
+    because removing it would leave a ".." nobody wrote. Only a dot
+    segment that was written, with at most non-dot punctuation after
+    it, is judged as one."""
+    written = _written_dot_segment(raw)
     while raw and raw[-1] in ".,;:!?":
         if raw[-1] == "." and _ends_with_dot_segment(raw):
             break
-        raw = raw[:-1]
+        trimmed = raw[:-1]
+        if not written and _ends_with_dot_segment(trimmed):
+            break
+        raw = trimmed
     return raw
+
+
+_REFERENCE_DESTINATION = re.compile(r"^ {0,3}\[[^\]\n]+\]:[ \t]*<?$")
+
+
+def _is_explicit_destination(text: str, start: int, end: int) -> bool:
+    """Whether the match at (start, end) is a destination markdown
+    states outright: a link's or image's `](...)` (angle-bracketed
+    `](<...>)` too), a reference definition's `[ref]: ...`, or an
+    autolink's `<...>`. A stated destination is judged exactly as
+    written, path characters and all: the `)` or `>` that closes it
+    already says where it ends, so no sentence punctuation is trimmed
+    from inside it. Only a bare link in prose gets that trimming."""
+    if text[max(0, start - 2):start] == "](" or text[max(0, start - 3):start] == "](<":
+        return True
+    if start and text[start - 1] == "<" and text[end:end + 1] == ">":
+        return True
+    line_start = text.rfind("\n", 0, start) + 1
+    return bool(_REFERENCE_DESTINATION.match(text[line_start:start]))
 
 
 def find_links(text: str, code_is_code: bool = False) -> list[FoundLink]:
@@ -387,7 +428,10 @@ def find_links(text: str, code_is_code: bool = False) -> list[FoundLink]:
     plain = deobfuscate(text)
     code = code_spans(plain) if code_is_code else []
     for match in _URL_PATTERN.finditer(plain):
-        raw = _trim_trailing_punctuation(match.group(0))
+        matched = match.group(0)
+        # A stated markdown destination is judged exactly as written;
+        # only a bare link in prose sheds sentence punctuation.
+        raw = matched if _is_explicit_destination(plain, match.start(), match.end()) else _trim_trailing_punctuation(matched)
         if not raw:
             continue
         explicit = _has_scheme(raw) or raw[:4].lower() == "www."
