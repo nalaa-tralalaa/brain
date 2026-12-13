@@ -73,20 +73,29 @@ _HTML_BLOCK_TAGS = frozenset(
     "noframes ol optgroup option p param search section summary table tbody td tfoot th "
     "thead title tr track ul".split()
 )
-_HTML_TAG = re.compile(r"</?([A-Za-z][A-Za-z0-9-]*)")
-_HTML_COMPLETE_TAG = re.compile(r"</?[A-Za-z][A-Za-z0-9-]*(\s[^>]*)?/?>[ \t]*$")
+_HTML_TAG = re.compile(r"</?([A-Za-z][A-Za-z0-9-]*)"
+_HTML_ATTRIBUTE = (
+    r"[A-Za-z_:][A-Za-z0-9_.:-]*"
+    r"(?:[ \t]*=[ \t]*(?:[^ \t\r\n\"'=<>`]+|'[^']*'|\"[^\"]*\"))?"
+)
+_HTML_COMPLETE_TAG = re.compile(
+    r"(?:<[A-Za-z][A-Za-z0-9-]*(?:[ \t]+" + _HTML_ATTRIBUTE + r")*[ \t]*/?>"
+    r"|</[A-Za-z][A-Za-z0-9-]*[ \t]*>)[ \t]*$"
+)
+_HTML_TYPE1_END = re.compile(r"</(?:pre|script|style|textarea)[ \t]*>", re.IGNORECASE)
 
 
 def _html_block_start(text, in_paragraph):
-    \"\"\"Return ("until", marker) or ("blank", None) if text opens an HTML block.
+    """Return ("until", marker) or ("blank", None) if text opens an HTML block.
 
     CommonMark 0.31.2 section 4.6: a comment, processing instruction,
     declaration or CDATA section ends at its marker; a pre/script/style/
-    textarea block ends at its closing tag; a block-level tag (type 6) or
+    textarea block (type 1) ends at any complete closing tag for one of
+    those four names, not only its own; a block-level tag (type 6) or
     any other complete tag (type 7, which cannot interrupt a paragraph)
     ends at a blank line. Inside an HTML block the Markdown is not parsed,
     so a heading written there is not a section of the page.
-    \"\"\"
+    """
     if text.startswith("<!--"):
         return ("until", "-->")
     lowered = text.lower()
@@ -94,12 +103,12 @@ def _html_block_start(text, in_paragraph):
         if lowered.startswith("<" + tag) and (
             len(text) == len(tag) + 1 or text[len(tag) + 1] in " \t>"
         ):
-            return ("until", "</" + tag)
+            return ("until_re", _HTML_TYPE1_END)
     if text.startswith("<?"):
         return ("until", "?>")
     if text.startswith("<![CDATA["):
         return ("until", "]]>")
-    if text.startswith("<!") and len(text) > 2 and "A" <= text[2] <= "Z":
+    if text.startswith("<!") and len(text) > 2 and ("A" <= text[2] <= "Z" or "a" <= text[2] <= "z"):
         return ("until", ">")
     match = _HTML_TAG.match(text)
     if match:
@@ -110,6 +119,12 @@ def _html_block_start(text, in_paragraph):
             if not in_paragraph and _HTML_COMPLETE_TAG.match(text):
                 return ("blank", None)
     return None
+
+
+def _html_end_found(kind, marker, text):
+    if kind == "until_re":
+        return marker.search(text) is not None
+    return marker.lower() in text.lower()
 
 
 def _list_marker_can_start(text, in_paragraph, popped):
@@ -150,6 +165,7 @@ def _visible_lines(page):
     fence_len = 0
     fence_base = 0
     html_until = None
+    html_until_kind = None
     html_blank = False
     html_base = 0
     in_paragraph = False
@@ -174,14 +190,16 @@ def _visible_lines(page):
             if not blank and html_base > 0 and lead < html_base:
                 # Enclosing list item ended; close its HTML block and process this line.
                 html_until = None
+                html_until_kind = None
                 html_blank = False
                 html_base = 0
             elif html_blank and blank:
                 html_blank = False
                 html_base = 0
             else:
-                if html_until is not None and html_until.lower() in line.lower():
+                if html_until is not None and _html_end_found(html_until_kind, html_until, line):
                     html_until = None
+                    html_until_kind = None
                     html_base = 0
                 continue
         if blank:
@@ -230,8 +248,9 @@ def _visible_lines(page):
         html = _html_block_start(after, in_paragraph)
         if html is not None:
             kind, marker = html
-            if not (kind == "until" and marker.lower() in after.lower()[2:]):
-                html_until = marker if kind == "until" else None
+            if not (kind != "blank" and _html_end_found(kind, marker, after[2:])):
+                html_until = marker if kind != "blank" else None
+                html_until_kind = kind if kind != "blank" else None
                 html_blank = kind == "blank"
                 html_base = base
             in_paragraph = False
@@ -275,8 +294,9 @@ def _visible_lines(page):
                 html = _html_block_start(rest, False)
                 if html is not None:
                     kind, marker = html
-                    if not (kind == "until" and marker.lower() in rest.lower()[2:]):
-                        html_until = marker if kind == "until" else None
+                    if not (kind != "blank" and _html_end_found(kind, marker, rest[2:])):
+                        html_until = marker if kind != "blank" else None
+                        html_until_kind = kind if kind != "blank" else None
                         html_blank = kind == "blank"
                         html_base = col
                     in_paragraph = False
