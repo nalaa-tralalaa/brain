@@ -66,11 +66,17 @@ def db() -> sqlite3.Connection:
 
 
 _EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
+_BRACKETED = re.compile(r"<([A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,})>")
 
 
 def key(who: str) -> str:
     """A handle as the ledgers compare it: trimmed, no leading @, lowercase;
-    for a "Name <address>" sender, the address."""
+    for a "Name <address>" sender, the bracketed address: a display name
+    that itself spells an address is a name the sender chose, never the
+    address they wrote from (mail's client.address reads it the same)."""
+    bracketed = _BRACKETED.search(who)
+    if bracketed:
+        return bracketed.group(1).lower()
     found = _EMAIL.search(who)
     if found:
         return found.group(0).lower()
