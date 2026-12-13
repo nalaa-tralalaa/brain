@@ -159,7 +159,8 @@ class WebhookTest(Scratch):
         self.assertEqual(webhook._declared_length(None), 0)
         self.assertEqual(webhook._declared_length(""), 0)
         self.assertEqual(webhook._declared_length(" 42 "), 42)
-        for bad in ("-5", "-1", "+5", "5.0", "abc", "\u00b2", "1_000"):
+        self.assertEqual(webhook._declared_length("00042"), 42)
+        for bad in ("-5", "-1", "+5", "5.0", "abc", "\u00b2", "1_000", "9" * 5000):
             self.assertIsNone(webhook._declared_length(bad), bad)
 
     def test_answers_its_health_check(self):
