@@ -321,7 +321,7 @@ class QuotedEmailOrderTest(Scratch):
             reads.plain('write "https://jane doe"@example.com now'),
             "write [address] now")
         # A run of escaped quotes with no address is left standing.
-        self.assertEqual(reads.plain(r'\"\' * 20), r'\"\' * 20)
+        self.assertEqual(reads.plain(r'\"' * 20), r'\"' * 20)
 
     def test_a_quoted_email_after_escaped_backslashes_is_taken_out(self):
         # Two literal backslashes escape each other, so the quote after
