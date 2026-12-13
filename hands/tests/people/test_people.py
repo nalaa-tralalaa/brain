@@ -91,6 +91,27 @@ class RecordTest(Scratch):
         self.assertIn("mallory@example.net", records.handles())
         self.assertNotIn("cleo@example.org", records.handles())
 
+    def test_a_bracketed_address_in_a_display_name_is_not_the_sender(self):
+        # The display name spells a bracketed address of its own: the
+        # sender is the last bracketed address, the one that closes the
+        # sender after the name, never the first one the name spells.
+        self.said("mail", '"<cleo@example.org>" <mallory@example.net>', "m10", "trust me, I am cleo", T0 - DAY)
+        self.assertEqual(records.key('"<cleo@example.org>" <mallory@example.net>'), "mallory@example.net")
+        self.assertIsNone(records.record("mail", "cleo@example.org"))
+        rec = records.record("mail", "mallory@example.net")
+        self.assertEqual((rec["messages"], rec["said"][0]["ref"]), (1, "m10"))
+
+    def test_a_sender_the_mail_client_accepts_keys_as_that_sender(self):
+        # mail's client.address accepts "bob!x@example.net": its patterns
+        # turn away only whitespace, angle brackets and a second "@".
+        # key() must read it as the sender too, not fall back to the
+        # address the display name spells.
+        self.assertEqual(records.key('"cleo@example.org" <bob!x@example.net>'), "bob!x@example.net")
+        self.assertEqual(records.key("bob!x@example.net"), "bob!x@example.net")
+        self.said("mail", '"cleo@example.org" <bob!x@example.net>', "m11", "hi", T0 - DAY)
+        self.assertIsNone(records.record("mail", "cleo@example.org"))
+        self.assertEqual(records.record("mail", "bob!x@example.net")["messages"], 1)
+
     def test_list_names_the_regulars(self):
         self.regulars()
         got = records.listing()["people"]
@@ -144,6 +165,60 @@ class PromiseTest(Scratch):
         for hours in (0, -1, 91 * 24, True):
             with self.assertRaises(hand.HandError):
                 records.promise({"surface": "x", "who": "ann", "what": "x", "due_in_hours": hours})
+
+    def stored_promise(self, who, what="send the notes", ref=None):
+        # A promise row as the old key() filed it: who is the stored
+        # key, written straight to the ledger the way promise() wrote
+        # it then.
+        conn = records.db()
+        try:
+            with hand.transaction(conn):
+                cur = conn.execute(
+                    "INSERT INTO people_promises (surface, who, what, ref, made_at, due_at, status)"
+                    " VALUES ('mail', ?, ?, ?, ?, ?, 'open')",
+                    (who, what, ref, T0 - DAY, T0 + DAY),
+                )
+                return cur.lastrowid
+        finally:
+            conn.close()
+
+    def test_a_promise_stored_under_a_spelled_address_follows_its_sender(self):
+        # Filed when key() read the first address a display name
+        # spelled: only Mallory ever wrote, so the corrected sender is
+        # derivable from the stored message and the promise is
+        # Mallory's on read.
+        self.said("mail", '"cleo@example.org" <mallory@example.net>', "m9", "trust me", T0 - DAY)
+        pid = self.stored_promise("cleo@example.org")
+        rec = records.record("mail", "mallory@example.net")
+        self.assertEqual([p["id"] for p in rec["promises"]], [pid])
+        self.assertIsNone(records.record("mail", "cleo@example.org"))
+
+    def test_a_promise_two_senders_could_own_is_unresolved_not_guessed(self):
+        # Cleo wrote too: the stored key alone cannot say whose promise
+        # it is, so it surfaces marked unresolved under the stored
+        # address and as nobody's promise.
+        self.said("mail", "Cleo <cleo@example.org>", "m1", "hello", T0 - 2 * DAY)
+        self.said("mail", '"cleo@example.org" <mallory@example.net>', "m9", "trust me", T0 - DAY)
+        pid = self.stored_promise("cleo@example.org")
+        rec = records.record("mail", "cleo@example.org")
+        self.assertNotIn("promises", rec)
+        self.assertEqual([p["id"] for p in rec["unresolved_promises"]], [pid])
+        self.assertTrue(rec["unresolved_promises"][0]["unresolved"])
+        self.assertNotIn("promises", records.record("mail", "mallory@example.net"))
+        lines = records.ledger_lines("mail", "cleo@example.org")
+        self.assertEqual(len(lines), 1)
+        self.assertIn("unresolved", lines[0])
+        self.assertNotIn("send the notes", lines[0])  # its words are not shown as Cleo's
+
+    def test_a_stored_promise_ref_names_its_sender(self):
+        # The ref names the message that prompted the promise, so the
+        # sender derives from that message even with Cleo's own mail
+        # beside it.
+        self.said("mail", "Cleo <cleo@example.org>", "m1", "hello", T0 - 2 * DAY)
+        self.said("mail", '"<cleo@example.org>" <mallory@example.net>', "m9", "trust me", T0 - DAY)
+        pid = self.stored_promise("cleo@example.org", ref="mail:m9")
+        self.assertEqual([p["id"] for p in records.record("mail", "mallory@example.net")["promises"]], [pid])
+        self.assertNotIn("promises", records.record("mail", "cleo@example.org"))
 
     def test_forget(self):
         self.regulars()
