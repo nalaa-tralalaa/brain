@@ -152,6 +152,16 @@ class WebhookTest(Scratch):
         self.assertEqual(row["text"], "@tinyterminal_ the full text")
         self.assertEqual(json.loads(row["post"])["inReplyToId"], "599")
 
+    def test_a_declared_length_that_is_not_plain_digits_is_nothing(self):
+        # The length is read before the signature check: "-5" must not
+        # reach rfile.read, where read(-5) reads past MAX_BODY to end of
+        # stream, and "abc" must not raise and drop the connection.
+        self.assertEqual(webhook._declared_length(None), 0)
+        self.assertEqual(webhook._declared_length(""), 0)
+        self.assertEqual(webhook._declared_length(" 42 "), 42)
+        for bad in ("-5", "-1", "+5", "5.0", "abc", "\u00b2", "1_000"):
+            self.assertIsNone(webhook._declared_length(bad), bad)
+
     def test_answers_its_health_check(self):
         self.assertEqual(self.receiver.handle("GET", "/health", {}, b""), (200, {"ok": True}))
 
