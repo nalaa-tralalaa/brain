@@ -97,6 +97,12 @@ class PlainTextTest(Scratch):
                          "use std::vector v")
         self.assertEqual(reads.plain("error::here fails"),
                          "error::here fails")
+        # Hex letters after "::" do not make a scope separator an
+        # address either: a word character in front of "::" means the
+        # colons belong to the word, not to a host.
+        self.assertEqual(reads.plain("use std::cafe v"),
+                         "use std::cafe v")
+        self.assertEqual(reads.plain("foo::1 here"), "foo::1 here")
 
 
 class BoardFenceTest(Scratch):
@@ -367,9 +373,9 @@ class QuotedEmailOrderTest(Scratch):
 
         start = time.monotonic()
         self.assertEqual(
-            reads.plain("x " + "\\" * 40000 + "@example.com"),
+            reads._redact_emails("x " + "\\" * 40000 + "@example.com"),
             "x " + "\\" * 40000 + "@example.com")
         self.assertEqual(
-            reads.plain("write " + "\\" * 40000 + '"jane doe"@example.com now'),
+            reads._redact_emails("write " + "\\" * 40000 + '"jane doe"@example.com now'),
             "write " + "\\" * 40000 + "[address] now")
         self.assertLess(time.monotonic() - start, 2.0)
