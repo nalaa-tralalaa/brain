@@ -253,11 +253,11 @@ class SignInTest(Scratch):
         from teeny_hands import rest
 
         self.assertEqual(
-            rest._scrub("x-api-key: [theft]serverSECRET"),
+            rest._scrub("x-api-key: [theft]serverSECRET", ()),
             "x-api-key: [the key]",
         )
         self.assertEqual(
-            rest._scrub("x-api-key: [the key]"),
+            rest._scrub("x-api-key: [the key]", ()),
             "x-api-key: [the key]",
         )
 
