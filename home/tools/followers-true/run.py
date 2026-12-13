@@ -158,6 +158,26 @@ def load(path):
                 continue
         elif row["accepted"] != row["raw"]:
             continue
+        # The pending state is the writer's too: only a rejected line
+        # waits for confirmation, and only a confirmed line answers one
+        # -- the pending rejected line before it, agreeing with it and
+        # named in pending_raw. A line carrying the pending state its
+        # verdict never carries, or a confirmed line with no such line
+        # before it, is corrupt the same way: trusting it would let one
+        # torn line move the series past the two-reading confirmation,
+        # or seed the restarted window with a number no reading gave.
+        if row["verdict"] == "rejected":
+            if row.get("pending") is not True or "pending_raw" in row:
+                continue
+        elif row["verdict"] == "accepted":
+            if "pending" in row or "pending_raw" in row:
+                continue
+        else:  # confirmed
+            prev = rows[-1] if rows else None
+            if ("pending" in row or prev is None or prev["verdict"] != "rejected"
+                    or row.get("pending_raw") != prev["raw"]
+                    or not agree(row["raw"], prev["raw"])):
+                continue
         rows.append(row)
     return rows
 
