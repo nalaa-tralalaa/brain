@@ -252,6 +252,11 @@ def _normalize_path(path: str) -> str:
     judge that path, not the spelling that hides it."""
     if not path:
         return "/"
+    # For http/https a browser also treats a backslash as a path
+    # separator, so "..\\evil" walks up exactly like "../evil".
+    # parse_url already folds backslashes before the tail reaches
+    # here; fold again so this guard stays correct on its own.
+    path = path.replace("\\", "/")
     out: list[str] = []
     segments = path.split("/")[1:]
     for i, segment in enumerate(segments):
