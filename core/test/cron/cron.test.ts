@@ -236,6 +236,33 @@ describe("cron_runs", () => {
     expect(await call("cron_runs", { limit: 10 })).toHaveLength(10);
   });
 
+  it("with no limit, answers exactly the window: no run older than fifteen days", async () => {
+    const day = 24 * 3600 * 1000;
+    const now = 100 * day;
+    cron = createCron({ exec: fake.exec, bin: "openclaw", gatewayEnv: GATEWAY_ENV, now: () => now });
+    // 250 runs inside the window, then older ones in the same page as the edge.
+    for (let n = 0; n < 250; n++) fake.runs.push({ jobId: "j", runAtMs: now - n * 1000, ts: now - n * 1000 + 5, status: "ok" });
+    for (let n = 0; n < 250; n++) fake.runs.push({ jobId: "j", runAtMs: now - 20 * day - n, ts: now - 20 * day - n + 5, status: "ok" });
+    const all = (await call("cron_runs")) as { started_ms: number }[];
+    expect(all).toHaveLength(250);
+    expect(Math.min(...all.map((r) => r.started_ms))).toBeGreaterThanOrEqual(now - 15 * day);
+  });
+
+  it("pages by the rows returned, so a short page near the limit skips nothing", async () => {
+    // 450 runs, newest first. The runs at positions 200-204 carry no job id
+    // of their own and no job_id is given, so they are read but not counted
+    // towards the limit; the page that ends at the limit is short, and the
+    // next page must start where it ended, not a full page later.
+    for (let pos = 0; pos < 450; pos++) {
+      const run: Record<string, unknown> = { runAtMs: 10_000 - pos, ts: 10_005 - pos, status: "ok" };
+      if (pos < 200 || pos > 204) run.jobId = "j";
+      fake.runs.push(run);
+    }
+    const rows = (await call("cron_runs", { limit: 210 })) as { started_ms: number }[];
+    const expected = Array.from({ length: 215 }, (_, pos) => 10_000 - pos).filter((_, pos) => pos < 200 || pos > 204);
+    expect(rows.map((r) => r.started_ms)).toEqual(expected);
+  });
+
   it("a job's runs carry its id even when the entry omits it", async () => {
     fake.runs.push({ jobId: "j", runAtMs: 1, ts: 2, status: "ok" });
     const rows = (await call("cron_runs", { job_id: "j" })) as { job_id: string }[];
