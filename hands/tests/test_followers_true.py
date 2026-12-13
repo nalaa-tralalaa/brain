@@ -282,6 +282,49 @@ class FollowersTrueTest(unittest.TestCase):
         out = self.record(19)
         self.assertEqual((out["verdict"], out["accepted"]), ("rejected", 335))
 
+    def test_a_stored_confirmed_line_without_a_pending_reading_before_it_is_skipped(self):
+        # A confirmed line answers a pending rejected reading; one with
+        # no such line before it is a shape the writer never writes.
+        # Trusting it would move the series on a single reading, past
+        # the two-reading confirmation the filter exists for.
+        self.series(333, 334, 333, 333, 335)
+        with self.state.open("a") as fh:
+            fh.write(json.dumps({"at": "2026-12-06T00:00:00Z", "raw": 19, "accepted": 19,
+                                 "verdict": "confirmed", "pending_raw": 19}) + "\n")
+        out = self.record(19)
+        self.assertEqual((out["verdict"], out["accepted"]), ("rejected", 335))
+        # The real two-reading path still confirms the drop.
+        out = self.record(19)
+        self.assertEqual((out["verdict"], out["accepted"]), ("confirmed", 19))
+
+    def test_a_stored_confirmed_line_that_does_not_answer_the_pending_reading_is_skipped(self):
+        # The confirmed line must agree with the pending reading and
+        # name it in pending_raw: one that answers a different number,
+        # or seeds the restarted window with a number no reading gave,
+        # is corrupt, and the pending reading is still the one waiting.
+        self.series(333, 334, 333, 333, 335)
+        with self.state.open("a") as fh:
+            fh.write(json.dumps({"at": "2026-12-06T00:00:00Z", "raw": 240, "accepted": 335,
+                                 "verdict": "rejected", "pending": True}) + "\n")
+            fh.write(json.dumps({"at": "2026-12-07T00:00:00Z", "raw": 100, "accepted": 100,
+                                 "verdict": "confirmed", "pending_raw": 240}) + "\n")
+            fh.write(json.dumps({"at": "2026-12-08T00:00:00Z", "raw": 241, "accepted": 241,
+                                 "verdict": "confirmed", "pending_raw": 888888}) + "\n")
+        out = self.record(241)
+        self.assertEqual((out["verdict"], out["accepted"], out["pending_raw"]),
+                         ("confirmed", 241, 240))
+
+    def test_a_stored_accepted_line_carrying_a_pending_flag_is_skipped(self):
+        # Only a rejected line waits for confirmation. An accepted line
+        # carrying the pending flag would confirm the next low reading
+        # outright, though no reading was ever rejected for it to answer.
+        self.series(333, 334, 333, 333, 335)
+        with self.state.open("a") as fh:
+            fh.write(json.dumps({"at": "2026-12-06T00:00:00Z", "raw": 19, "accepted": 19,
+                                 "verdict": "accepted", "pending": True}) + "\n")
+        out = self.record(19)
+        self.assertEqual((out["verdict"], out["accepted"]), ("rejected", 335))
+
     def lines_kept(self):
         out = []
         for line in self.state.read_bytes().splitlines():
