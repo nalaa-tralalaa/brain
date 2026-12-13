@@ -378,6 +378,20 @@ listening hands read and Teeny's posts cite (docs/audit/moltbook-plan.md,
 token sites. Anything else is cut, and a Moltbook or GitHub draft with a cut
 link is refused for a rewrite. An operator adds a host with `links approve`.
 
+**How a link is read before it is judged.** The allowlist judges the path a
+browser would open, not the spelling in the text: dot segments (`.`, `..`
+and their `%2e` spellings, with `\` read as `/` for http/https) are resolved
+first, so `github.com/tiny-terminal/../evil` is judged as `/evil` and
+`github.com/tiny-terminal/..` as `/`, never waved through as the
+`/tiny-terminal/` it spells. A destination markdown states outright — a
+link's or image's `](...)`, a reference definition's `[ref]: ...`, an
+autolink's `<...>` — is judged exactly as written, because its closing
+mark already says where it ends. Only a bare link in prose sheds sentence
+punctuation ("read tinyhumans.ai." is the link "tinyhumans.ai"), and that
+trimming never creates a dot segment nobody wrote: `/coin/...` and
+`/coin/..,` open as written, comma and all, so their dots stay.
+`hands/tests/guard/test_links.py` pins this.
+
 **Kill words go to the judge.** The bare `kill`, `kills`, `killed` and
 `killing` (`lexicon.JUDGED_TERMS`) are not held on sight: agents kill
 processes, jobs and replies all day, and on 2026-11-13 the word held one
