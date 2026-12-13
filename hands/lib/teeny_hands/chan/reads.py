@@ -60,8 +60,8 @@ _REPLY_LINK = re.compile(r">>>?/?[a-z0-9]*/?\d+")
 #: bounded run instead of backtracking to the end of the line looking
 #: for the @. The domain run stays unbounded: it is reached only past
 #: an @, and its greedy pass plus dot-by-dot backtrack is linear.
-_EMAIL = re.compile(r"(?:\b[\w.%+-]{1,254}|(?P<slashes>\\*)"(?:[^"\\]|\\.){0,254}")"
-                    r"@[\w.-]+\.[^\W\d_]{2,}\b")
+_EMAIL = re.compile(r'(?:\b[\w.%+-]{1,254}|(?P<slashes>\\*)"(?:[^"\\]|\\.){0,254}")'
+                    r'@[\w.-]+\.[^\W\d_]{2,}\b')
 
 
 def _email_repl(match: re.Match[str]) -> str:
