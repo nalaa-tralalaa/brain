@@ -147,6 +147,58 @@ class CheckOfferTest(unittest.TestCase):
             self.assertFalse(ok)
             self.assertTrue(any("Price" in m for m in missing), missing)
 
+    def test_a_type1_html_block_does_not_end_at_a_spaced_closing_tag(self):
+        # CommonMark section 4.6, type 1 ends at a complete closing tag
+        # such as "</pre>"; "</pre >" is not that string, so the heading
+        # after it is still inside the <pre> block.
+        with tempfile.TemporaryDirectory() as tmp:
+            page, readme = self._copy_page(tmp, "## Price")
+            page.write_text(page.read_text(encoding="utf-8").replace(
+                "REMOVED", "<pre>\n</pre >\n## Price\n</pre>\n"), encoding="utf-8")
+            ok, missing = check_offer.check_offer(page, readme)
+            self.assertFalse(ok)
+            self.assertTrue(any("Price" in m for m in missing), missing)
+
+    def test_a_processing_instruction_that_ends_on_its_opening_line_hides_nothing(self):
+        # "<?>" ends on its opening line: the "?>" terminator starts at
+        # index 1, so checking only the text from index 2 would leave
+        # the block open and hide the following section.
+        for snippet in ("<?>\n## Price\n", "- <?>\n  ## Price\n"):
+            with tempfile.TemporaryDirectory() as tmp:
+                page, readme = self._copy_page(tmp, "## Price")
+                page.write_text(page.read_text(encoding="utf-8").replace(
+                    "REMOVED", snippet), encoding="utf-8")
+                ok, missing = check_offer.check_offer(page, readme)
+                self.assertTrue(ok, (snippet, missing))
+
+    def test_a_readme_link_inside_an_html_block_still_counts(self):
+        # A type 6 HTML block is rendered HTML: an <a> link inside a
+        # <div> is a real link in the output even though Markdown
+        # headings inside the same block do not count as sections.
+        with tempfile.TemporaryDirectory() as tmp:
+            page, readme = self._copy_page(tmp, "## Price")
+            page.write_text(page.read_text(encoding="utf-8").replace(
+                "REMOVED", "## Price\n"), encoding="utf-8")
+            readme.write_text(
+                '# README\n\n<div><a href="docs/offer.md">Offer</a></div>\n',
+                encoding="utf-8")
+            ok, missing = check_offer.check_offer(page, readme)
+            self.assertTrue(ok, missing)
+
+    def test_a_readme_link_inside_an_html_comment_does_not_count(self):
+        # A comment renders nothing, so a link written inside one is
+        # not a link in the output.
+        with tempfile.TemporaryDirectory() as tmp:
+            page, readme = self._copy_page(tmp, "## Price")
+            page.write_text(page.read_text(encoding="utf-8").replace(
+                "REMOVED", "## Price\n"), encoding="utf-8")
+            readme.write_text(
+                '# README\n\n<!-- <a href="docs/offer.md">Offer</a> -->\n',
+                encoding="utf-8")
+            ok, missing = check_offer.check_offer(page, readme)
+            self.assertFalse(ok)
+            self.assertTrue(any("docs/offer.md" in m for m in missing), missing)
+
     def test_an_html_comment_before_a_section_does_not_hide_it(self):
         with tempfile.TemporaryDirectory() as tmp:
             page, readme = self._copy_page(tmp, "## Price")
