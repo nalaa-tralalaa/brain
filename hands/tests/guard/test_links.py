@@ -139,6 +139,27 @@ class JudgeLinkTest(unittest.TestCase):
             "/tiny-terminal/brain",
         )
 
+    def test_backslash_dot_segments_cannot_walk_out_of_an_allowed_path(self):
+        # For http/https a browser treats a backslash as a path
+        # separator too, so "..\\evilcorp" opens /evilcorp exactly
+        # like "../evilcorp": the allowlist judges that path.
+        for url in [
+            "https://github.com/tiny-terminal/..\\evilcorp",
+            "https://github.com/tiny-terminal\\..\\evilcorp",
+            "https://github.com/tiny-terminal/%2e%2e\\evilcorp",
+            "https://github.com/tiny-terminal/.%2e\\evilcorp",
+            "https://huggingface.co/teenydroid/..\\evilmodel",
+            "https://t.me/TinyHumanAi/..\\other_channel",
+        ]:
+            self.assertIsNot(verdict(url), ALLOWED, url)
+        # A backslash inside an allowed path stays allowed, and a
+        # percent-encoded backslash is not a separator to a browser.
+        self.assertIs(verdict("https://github.com/tiny-terminal\\brain"), ALLOWED)
+        self.assertEqual(
+            find_links("https://github.com/tiny-terminal/a\\..\\brain")[0].url.path,
+            "/tiny-terminal/brain",
+        )
+
     def test_says_which_trick_it_saw(self):
         self.assertEqual(verdict("https://tinyhumans.ai@evil.example/"), "credentials in the URL")
         self.assertEqual(verdict("https://tinyhumаns.ai/"), "punycode host")
