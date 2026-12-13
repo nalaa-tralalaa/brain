@@ -234,6 +234,85 @@ class PromiseTest(Scratch):
         self.assertNotIn("unresolved_promises", rec)
         self.assertNotIn("promises", records.record("x", "bob"))
 
+    def test_a_new_promise_to_cleo_carrying_mallorys_ref_stays_cleos(self):
+        # promise() files under the current key(), so the person it
+        # names is the owner: a ref naming Mallory's spoofed message
+        # (m9, filed as cleo@example.org only under the old key())
+        # does not hand Cleo's promise to Mallory, its due follow-up
+        # brings Cleo's record, and forgetting Mallory cannot
+        # delete it.
+        self.said("mail", "Cleo <cleo@example.org>", "m1", "hello", T0 - 2 * DAY)
+        self.said("mail", '"cleo@example.org" <mallory@example.net>', "m9", "trust me", T0 - DAY)
+        made = records.promise({"surface": "mail", "who": "cleo@example.org", "what": "send the notes",
+                                "due_in_hours": 24, "ref": "mail:m9"})
+        conn = records.db()
+        try:
+            self.assertEqual(
+                conn.execute("SELECT needs_legacy FROM people_promises WHERE id = ?",
+                             (made["promise"],)).fetchone()[0], 0)
+        finally:
+            conn.close()
+        self.assertEqual([p["id"] for p in records.record("mail", "cleo@example.org")["promises"]],
+                         [made["promise"]])
+        self.assertNotIn("promises", records.record("mail", "mallory@example.net"))
+        self.assertEqual(records.people_in([{"surface": "self", "kind": "follow_up",
+                                             "payload": {"ref": f"promise:{made['promise']}"}}]),
+                         [("mail", "cleo@example.org")])
+        self.assertEqual(records.forget("mail", "mallory@example.net")["promises"], 0)
+        self.assertEqual([p["id"] for p in records.record("mail", "cleo@example.org")["promises"]],
+                         [made["promise"]])
+        self.assertEqual(records.forget("mail", "cleo@example.org")["promises"], 1)
+
+    def test_a_new_promise_to_cleo_without_a_ref_stays_cleos(self):
+        # With no ref to derive from, the legacy reading saw two
+        # senders behind cleo@example.org (Cleo, and Mallory whose
+        # display name spells it) and left a new promise unresolved.
+        # A promise promise() filed needs no derivation: it is
+        # Cleo's, settled, and Mallory's record holds none of it.
+        self.said("mail", "Cleo <cleo@example.org>", "m1", "hello", T0 - 2 * DAY)
+        self.said("mail", '"cleo@example.org" <mallory@example.net>', "m9", "trust me", T0 - DAY)
+        made = records.promise({"surface": "mail", "who": "cleo@example.org", "what": "send the notes",
+                                "due_in_hours": 24})
+        rec = records.record("mail", "cleo@example.org")
+        self.assertEqual([p["id"] for p in rec["promises"]], [made["promise"]])
+        self.assertNotIn("unresolved_promises", rec)
+        mallory = records.record("mail", "mallory@example.net")
+        self.assertNotIn("promises", mallory)
+        self.assertNotIn("unresolved_promises", mallory)
+        self.assertEqual(records.people_in([{"surface": "self", "kind": "follow_up",
+                                             "payload": {"ref": f"promise:{made['promise']}"}}]),
+                         [("mail", "cleo@example.org")])
+
+    def test_a_promise_table_from_before_the_flag_reads_its_rows_as_legacy(self):
+        # A table created before needs_legacy existed: the next read
+        # adds the column with its legacy default, and the row filed
+        # under the old key() still follows its ref to Mallory.
+        self.said("mail", "Cleo <cleo@example.org>", "m1", "hello", T0 - 2 * DAY)
+        self.said("mail", '"cleo@example.org" <mallory@example.net>', "m9", "trust me", T0 - DAY)
+        conn = records.db()
+        try:
+            with hand.transaction(conn):
+                conn.execute("DROP TABLE people_promises")
+                conn.execute(
+                    "CREATE TABLE people_promises (id INTEGER PRIMARY KEY AUTOINCREMENT,"
+                    " surface TEXT NOT NULL, who TEXT NOT NULL, what TEXT NOT NULL, ref TEXT,"
+                    " made_at REAL NOT NULL, due_at REAL NOT NULL, status TEXT NOT NULL,"
+                    " follow_up_id INTEGER, closed_at REAL, note TEXT)")
+                cur = conn.execute(
+                    "INSERT INTO people_promises (surface, who, what, ref, made_at, due_at, status)"
+                    " VALUES ('mail', 'cleo@example.org', 'send the notes', 'mail:m9', ?, ?, 'open')",
+                    (T0 - DAY, T0 + DAY))
+                pid = cur.lastrowid
+        finally:
+            conn.close()
+        self.assertEqual([p["id"] for p in records.record("mail", "mallory@example.net")["promises"]], [pid])
+        conn = records.db()
+        try:
+            self.assertEqual(
+                conn.execute("SELECT needs_legacy FROM people_promises WHERE id = ?", (pid,)).fetchone()[0], 1)
+        finally:
+            conn.close()
+
     def test_forget(self):
         self.regulars()
         records.promise({"surface": "x", "who": "ann", "what": "ship it", "due_in_hours": 24})
