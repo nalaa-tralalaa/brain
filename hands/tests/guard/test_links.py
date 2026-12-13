@@ -275,6 +275,47 @@ class FilterLinksTest(unittest.TestCase):
         self.assertEqual(kept.kept, ["https://github.com/tiny-terminal/brain"])
         self.assertEqual(kept.removed, [])
 
+    def test_trimming_never_creates_a_dot_segment(self):
+        # "..." is a path segment a browser opens as written, not ".."
+        # with a sentence period after it: trimming one dot would walk
+        # "/coin/..." back to the root-only "/" and wave a coin page
+        # through. No trimming step may leave a dot segment nobody
+        # wrote, so "https://pump.fun/coin/..,." is judged as "/coin/..,": the comma
+        # stays, because removing it would leave a ".." nobody wrote.
+        for url in ["https://pump.fun/coin/...", "https://pump.fun/coin/..,"]:
+            self.assertIsNot(verdict(url), ALLOWED, url)
+        self.assertEqual(find_links("https://pump.fun/coin/...")[0].url.path, "/coin/...")
+        self.assertEqual(find_links("https://pump.fun/coin/..,")[0].url.path, "/coin/..,")
+        # And "..." inside an allowed prefix is that prefix's page:
+        # trimming it to ".." used to walk the link out of the prefix
+        # and refuse a link that opens inside it.
+        self.assertIs(verdict("https://github.com/tiny-terminal/..."), ALLOWED)
+        self.assertEqual(find_links("https://github.com/tiny-terminal/...")[0].url.path, "/tiny-terminal/...")
+        self.assertIs(verdict("https://github.com/tiny-terminal/..,"), ALLOWED)
+        self.assertEqual(find_links("https://github.com/tiny-terminal/..,")[0].url.path, "/tiny-terminal/..,")
+
+    def test_a_markdown_destination_is_judged_exactly_as_written(self):
+        # Inside ]( ... ) the destination ends where the bracket ends:
+        # no path character is sentence punctuation there, so the coin
+        # page is cut with its "..." intact, and the repository link
+        # keeps the "..." that opens inside its prefix.
+        result = filter_links("[coin](https://pump.fun/coin/...)", allowlist())
+        self.assertEqual(result.kept, [])
+        self.assertEqual([r["link"] for r in result.removed], ["https://pump.fun/coin/..."])
+        self.assertNotIn("pump.fun", result.text)
+        result = filter_links("[coin](https://pump.fun/coin/..,.)", allowlist())
+        self.assertEqual([r["link"] for r in result.removed], ["https://pump.fun/coin/..,"])
+        kept = filter_links("[repo](https://github.com/tiny-terminal/...)", allowlist())
+        self.assertEqual(kept.kept, ["https://github.com/tiny-terminal/..."])
+        self.assertEqual(kept.removed, [])
+        self.assertEqual(kept.text, "[repo](https://github.com/tiny-terminal/...)")
+        # An autolink and a reference definition state their
+        # destination the same way, and are judged the same way.
+        self.assertEqual(filter_links("<https://pump.fun/coin/...>", allowlist()).kept, [])
+        self.assertEqual(filter_links("[coin]: https://pump.fun/coin/...", allowlist()).kept, [])
+        # A bare link in prose still sheds its sentence period.
+        self.assertEqual(raws("read https://github.com/tiny-terminal/brain."), ["https://github.com/tiny-terminal/brain"])
+
 
 class LinkAllowlistSettingTest(support.Scratch):
     def test_splits_on_commas_and_whitespace(self):
