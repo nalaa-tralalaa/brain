@@ -319,6 +319,67 @@ class FilterLinksTest(unittest.TestCase):
         self.assertEqual(raws("read https://github.com/tiny-terminal/brain."), ["https://github.com/tiny-terminal/brain"])
 
 
+    def test_a_reference_destination_on_the_next_line_is_judged_as_written(self):
+        # Markdown allows the one line ending after the colon, so
+        # "[c]:\nhttps://pump.fun/:" states the same destination as
+        # the same-line form: judged as written, its "/:" is a path
+        # the root-only entry refuses, never a bare link whose colon
+        # sentence punctuation trims back to "/".
+        for text in [
+            "[c]: https://pump.fun/:",
+            "[c]\n\n[c]:\nhttps://pump.fun/:",
+            "[c]:\n  https://pump.fun/:",
+            "[c]:\n<https://pump.fun/:>",
+            "[x]( https://pump.fun/: )",
+            "[x](\nhttps://pump.fun/:)",
+        ]:
+            with self.subTest(text=text):
+                self.assertEqual(raws(text), ["https://pump.fun/:"])
+                self.assertIsNot(verdict(text), ALLOWED)
+                self.assertEqual(filter_links(text, allowlist()).kept, [])
+        # The plain root stated the same ways still goes out.
+        for text in ["[c]: https://pump.fun/", "[c]:\nhttps://pump.fun/", "[x](https://pump.fun/)"]:
+            with self.subTest(text=text):
+                self.assertIs(verdict(text), ALLOWED)
+        # A blank line after the header ends the definition: the URL
+        # after it is prose, and keeps the bare-link reading.
+        self.assertEqual(raws("[c]:\n\nhttps://pump.fun/:"), ["https://pump.fun/"])
+
+
+    def test_balanced_parentheses_in_a_markdown_destination_are_judged_whole(self):
+        # The destination is "/coin/..(x)/..": "..(x)" is an ordinary
+        # segment and the last ".." pops it, so a browser opens
+        # "/coin/". Judging only up to the "(" would normalise
+        # "/coin/.." to "/" and wave a coin page through the
+        # root-only entry.
+        for text in [
+            "[x](https://pump.fun/coin/..(x)/..)",
+            "[x](https://pump.fun/coin/..\\(x\\)/..)",
+            "[x](<https://pump.fun/coin/..(x)/..>)",
+            "<https://pump.fun/coin/..(x)/..>",
+            "[c]: https://pump.fun/coin/..(x)/..",
+            "[c]:\nhttps://pump.fun/coin/..(x)/..",
+        ]:
+            with self.subTest(text=text):
+                self.assertIsNot(verdict(text), ALLOWED)
+                self.assertEqual(find_links(text)[0].url.path, "/coin/")
+                self.assertEqual(filter_links(text, allowlist()).kept, [])
+        self.assertEqual(raws("[x](https://pump.fun/coin/..(x)/..)"),
+                         ["https://pump.fun/coin/..(x)/.."])
+        # An angle destination may hold a space; the space is part of
+        # the segment a browser opens, not the end of the link.
+        result = filter_links("[x](<https://pump.fun/coin/.. (x)>)", allowlist())
+        self.assertEqual(result.kept, [])
+        self.assertEqual([r["link"] for r in result.removed], ["https://pump.fun/coin/.. (x)"])
+        # Balanced parentheses inside an allowed prefix stay allowed,
+        # and a title after the destination is not part of it.
+        self.assertIs(verdict("[x](https://github.com/tiny-terminal/brain_(v2))"), ALLOWED)
+        self.assertEqual(find_links("[x](https://github.com/tiny-terminal/brain_(v2))")[0].url.path,
+                         "/tiny-terminal/brain_(v2)")
+        self.assertIs(verdict('[x](https://pump.fun/ "home")'), ALLOWED)
+        self.assertEqual(raws('[x](https://pump.fun/ "home")'), ["https://pump.fun/"])
+
+
 class LinkAllowlistSettingTest(support.Scratch):
     def test_splits_on_commas_and_whitespace(self):
         self.assertEqual(
