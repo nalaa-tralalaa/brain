@@ -68,6 +68,17 @@ class FeedsTest(Scratch):
         with self.assertRaises(hand.HandError):
             reads.stories("jobs", 3)
 
+    def test_a_feed_id_that_is_not_an_id_is_skipped_not_an_error(self):
+        # A feed answer carrying a bool or a word where an id belongs:
+        # that entry reads as no item (raw_item absorbs the unusable id),
+        # the rest of the feed still hydrates, and nothing is fetched as
+        # item True.
+        self.feed("top", [True, "x", 3])
+        self.items(story(3, "Still here"))
+        got = reads.stories("top", 2)
+        self.assertEqual([s["id"] for s in got["stories"]], [3])
+        self.assertEqual(len(self.hn.requests("GET", "/v0/item/True.json")), 0)
+
 
 class ItemTest(Scratch):
     def test_an_item_is_plain_text(self):
@@ -101,6 +112,20 @@ class ItemTest(Scratch):
             with self.assertRaises(hand.HandError) as caught:
                 reads.item(missing)
             self.assertIn(f"no Hacker News item {missing}", str(caught.exception))
+
+    def test_an_answer_that_is_not_an_item_is_no_answer(self):
+        # An answer that is not a mapping at all (a JSON list or string)
+        # is no item either: returned as-is, it would crash a caller
+        # reading item["id"] on exactly the malformed answer raw_item
+        # hardens against.
+        self.hn.route("GET", "/v0/item/2.json", [2, "a list, not an item"])
+        self.hn.route("GET", "/v0/item/4.json", "a string, not an item")
+        for missing in ("2", "4"):
+            with self.assertRaises(hand.HandError) as caught:
+                reads.item(missing)
+            self.assertIn(f"no Hacker News item {missing}", str(caught.exception))
+        self.assertIsNone(reads.raw_item(2))
+        self.assertIsNone(reads.raw_item(4))
 
 
 class ThreadTest(Scratch):

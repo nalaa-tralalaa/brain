@@ -1309,7 +1309,12 @@ differ), every other tag dropped. A dead (flagged or killed) or deleted
 item is never listed, and `item` answers it as missing. An item whose
 `kids` is not a list is read as having no replies, in both `thread` and
 `inbox`, instead of crashing or walking it character by character, and
-unusable ids inside a `kids` list are skipped the same way.
+unusable ids inside a `kids` list are skipped the same way. An answer
+that does not name the item asked for (a different, missing or bool id),
+an answer that is not an item at all (a JSON list or string), and an id
+that is not usable (in a feed list, or as a comment's parent) all read as
+no item: the entry is skipped, a reply whose parent is not an id files
+with no story, and nothing is fetched as `/item/True.json`.
 
 | Verb | | Does |
 |---|---|---|
