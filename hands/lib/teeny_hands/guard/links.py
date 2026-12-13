@@ -238,7 +238,36 @@ def parse_url(absolute: str) -> Url | None:
         tail, _, fragment = tail.partition("#")
     if "?" in tail:
         tail, _, query = tail.partition("?")
-    return Url(scheme, username, password, host, port, tail or "/", query, fragment)
+    return Url(scheme, username, password, host, port, _normalize_path(tail), query, fragment)
+
+
+_SINGLE_DOT = {".", "%2e"}
+_DOUBLE_DOT = {"..", ".%2e", "%2e.", "%2e%2e"}
+
+
+def _normalize_path(path: str) -> str:
+    """The path a browser opens: WHATWG dot segments (`.`, `%2e`, `..`,
+    `.%2e`, `%2e.`, `%2e%2e`) are resolved before the request, so
+    "/tiny-terminal/../evil" is "/evil" when tapped. The allowlist must
+    judge that path, not the spelling that hides it."""
+    if not path:
+        return "/"
+    out: list[str] = []
+    segments = path.split("/")[1:]
+    for i, segment in enumerate(segments):
+        last = i == len(segments) - 1
+        lowered = segment.lower()
+        if lowered in _DOUBLE_DOT:
+            if out:
+                out.pop()
+            if last:
+                out.append("")
+        elif lowered in _SINGLE_DOT:
+            if last:
+                out.append("")
+        else:
+            out.append(segment)
+    return "/" + "/".join(out)
 
 
 @dataclass(frozen=True)
