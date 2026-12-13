@@ -66,6 +66,52 @@ def _opening_fence(text):
     return None
 
 
+_HTML_BLOCK_TAGS = frozenset(
+    "address article aside base basefont blockquote body caption center col colgroup dd "
+    "details dialog dir div dl dt fieldset figcaption figure footer form frame frameset "
+    "h1 h2 h3 h4 h5 h6 head header hr html iframe legend li link main menu menuitem nav "
+    "noframes ol optgroup option p param search section summary table tbody td tfoot th "
+    "thead title tr track ul".split()
+)
+_HTML_TAG = re.compile(r"</?([A-Za-z][A-Za-z0-9-]*)")
+_HTML_COMPLETE_TAG = re.compile(r"</?[A-Za-z][A-Za-z0-9-]*(\s[^>]*)?/?>[ \t]*$")
+
+
+def _html_block_start(text, in_paragraph):
+    \"\"\"Return ("until", marker) or ("blank", None) if text opens an HTML block.
+
+    CommonMark 0.31.2 section 4.6: a comment, processing instruction,
+    declaration or CDATA section ends at its marker; a pre/script/style/
+    textarea block ends at its closing tag; a block-level tag (type 6) or
+    any other complete tag (type 7, which cannot interrupt a paragraph)
+    ends at a blank line. Inside an HTML block the Markdown is not parsed,
+    so a heading written there is not a section of the page.
+    \"\"\"
+    if text.startswith("<!--"):
+        return ("until", "-->")
+    lowered = text.lower()
+    for tag in ("pre", "script", "style", "textarea"):
+        if lowered.startswith("<" + tag) and (
+            len(text) == len(tag) + 1 or text[len(tag) + 1] in " \t>"
+        ):
+            return ("until", "</" + tag)
+    if text.startswith("<?"):
+        return ("until", "?>")
+    if text.startswith("<![CDATA["):
+        return ("until", "]]>")
+    if text.startswith("<!") and len(text) > 2 and "A" <= text[2] <= "Z":
+        return ("until", ">")
+    match = _HTML_TAG.match(text)
+    if match:
+        rest = text[match.end():]
+        if rest == "" or rest[0] in " \t>" or rest.startswith("/>"):
+            if match.group(1).lower() in _HTML_BLOCK_TAGS:
+                return ("blank", None)
+            if not in_paragraph and _HTML_COMPLETE_TAG.match(text):
+                return ("blank", None)
+    return None
+
+
 def _list_marker_can_start(text, in_paragraph, popped):
     match = _LIST_MARKER.match(text)
     if not match:
@@ -103,6 +149,9 @@ def _visible_lines(page):
     fence_char = None
     fence_len = 0
     fence_base = 0
+    html_until = None
+    html_blank = False
+    html_base = 0
     in_paragraph = False
     for line in page.splitlines():
         blank = not line.strip()
@@ -120,6 +169,20 @@ def _visible_lines(page):
                         fence_char = None
                         fence_len = 0
                         fence_base = 0
+                continue
+        if html_until is not None or html_blank:
+            if not blank and html_base > 0 and lead < html_base:
+                # Enclosing list item ended; close its HTML block and process this line.
+                html_until = None
+                html_blank = False
+                html_base = 0
+            elif html_blank and blank:
+                html_blank = False
+                html_base = 0
+            else:
+                if html_until is not None and html_until.lower() in line.lower():
+                    html_until = None
+                    html_base = 0
                 continue
         if blank:
             in_paragraph = False
@@ -140,6 +203,7 @@ def _visible_lines(page):
                 # open paragraph is a lazy continuation and keeps the list open.
                 interrupts = lead < new_base + 4 and (
                     _opening_fence(after) is not None
+                    or _html_block_start(after, True) is not None
                     or _THEMATIC_BREAK.match(after) is not None
                     or _ATX_HEADING.match(after) is not None
                     or _list_marker_can_start(after, True, True) is not None
@@ -161,6 +225,15 @@ def _visible_lines(page):
         if opened is not None:
             fence_char, fence_len = opened
             fence_base = base
+            in_paragraph = False
+            continue
+        html = _html_block_start(after, in_paragraph)
+        if html is not None:
+            kind, marker = html
+            if not (kind == "until" and marker.lower() in after.lower()[2:]):
+                html_until = marker if kind == "until" else None
+                html_blank = kind == "blank"
+                html_base = base
             in_paragraph = False
             continue
         if _THEMATIC_BREAK.match(after) or (
@@ -199,6 +272,15 @@ def _visible_lines(page):
                     fence_base = col
                     in_paragraph = False
                     break
+                html = _html_block_start(rest, False)
+                if html is not None:
+                    kind, marker = html
+                    if not (kind == "until" and marker.lower() in rest.lower()[2:]):
+                        html_until = marker if kind == "until" else None
+                        html_blank = kind == "blank"
+                        html_base = col
+                    in_paragraph = False
+                    break
                 if _THEMATIC_BREAK.match(rest) or _ATX_HEADING.match(rest):
                     in_paragraph = False
                     lines.append(rest)
@@ -226,7 +308,9 @@ def check_offer(page_path, readme_path):
         return False, [f"cannot read offer page {page_path}: {e}"]
     lines = _visible_lines(page)
     headings = {
-        line.strip()
+        # An ATX heading may carry a closing sequence of hashes
+        # ("## Price ##" is the Price heading); it is not part of the text.
+        re.sub(r"[ \t]+#+$", "", line.strip()) if _ATX_HEADING.match(line.strip()) else line.strip()
         for line in lines
         if _indent(line)[0] <= 3
     }
