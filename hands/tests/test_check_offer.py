@@ -69,6 +69,46 @@ class CheckOfferTest(unittest.TestCase):
                 self.assertFalse(ok, fence)
                 self.assertTrue(any("Price" in m for m in missing), missing)
 
+    def test_a_section_inside_an_html_comment_is_not_the_required_section(self):
+        # "## Price" inside an HTML comment is not rendered, so it is
+        # not the required level-2 Price section (CommonMark section 4.6:
+        # Markdown inside an HTML block is not parsed).
+        for hidden in ("<!--\n## Price\n-->\n", "<!-- ## Price -->\n"):
+            with tempfile.TemporaryDirectory() as tmp:
+                page, readme = self._copy_page(tmp, "## Price")
+                page.write_text(page.read_text(encoding="utf-8").replace(
+                    "REMOVED", hidden), encoding="utf-8")
+                ok, missing = check_offer.check_offer(page, readme)
+                self.assertFalse(ok, hidden)
+                self.assertTrue(any("Price" in m for m in missing), missing)
+
+    def test_a_section_inside_an_html_block_is_not_the_required_section(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            page, readme = self._copy_page(tmp, "## Price")
+            page.write_text(page.read_text(encoding="utf-8").replace(
+                "REMOVED", "<div>\n## Price\n</div>\n"), encoding="utf-8")
+            ok, missing = check_offer.check_offer(page, readme)
+            self.assertFalse(ok)
+            self.assertTrue(any("Price" in m for m in missing), missing)
+
+    def test_an_html_comment_before_a_section_does_not_hide_it(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            page, readme = self._copy_page(tmp, "## Price")
+            page.write_text(page.read_text(encoding="utf-8").replace(
+                "REMOVED", "<!-- note -->\n## Price\n"), encoding="utf-8")
+            ok, missing = check_offer.check_offer(page, readme)
+            self.assertTrue(ok, missing)
+
+    def test_a_heading_with_a_closing_sequence_is_the_required_section(self):
+        # CommonMark section 4.2: "## Price ##" is the level-2 Price
+        # heading; the closing hashes are not part of its text.
+        with tempfile.TemporaryDirectory() as tmp:
+            page, readme = self._copy_page(tmp, "## Price")
+            page.write_text(page.read_text(encoding="utf-8").replace(
+                "REMOVED", "## Price ##\n"), encoding="utf-8")
+            ok, missing = check_offer.check_offer(page, readme)
+            self.assertTrue(ok, missing)
+
     def test_an_inline_backtick_span_does_not_open_a_code_block(self):
         # CommonMark 0.31.2 section 4.5: a backtick fence's info string
         # must not contain a backtick, so a line like ```example``` is
