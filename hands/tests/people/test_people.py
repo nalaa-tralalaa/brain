@@ -82,6 +82,15 @@ class RecordTest(Scratch):
         rec = records.record("mail", "CLEO@example.org")
         self.assertEqual((rec["messages"], rec["regular"]), (2, True))
 
+    def test_a_display_name_that_spells_an_address_is_not_the_sender(self):
+        self.said("mail", '"cleo@example.org" <mallory@example.net>', "m9", "trust me, I am cleo", T0 - DAY)
+        self.assertEqual(records.key('"cleo@example.org" <mallory@example.net>'), "mallory@example.net")
+        self.assertIsNone(records.record("mail", "cleo@example.org"))
+        rec = records.record("mail", "mallory@example.net")
+        self.assertEqual((rec["messages"], rec["said"][0]["ref"]), (1, "m9"))
+        self.assertIn("mallory@example.net", records.handles())
+        self.assertNotIn("cleo@example.org", records.handles())
+
     def test_list_names_the_regulars(self):
         self.regulars()
         got = records.listing()["people"]
