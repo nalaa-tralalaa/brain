@@ -86,9 +86,19 @@ def count(conn: sqlite3.Connection, vote: Mapping[str, Any]) -> Json:
     me = hand.x_handle().lower()
     ballots: dict[str, tuple[float, int]] = {}
     if _has(conn, "x_mentions"):
+        # "The last vote counts" is about when a reply was posted, not when
+        # an ingest batch happened to see it: one poll stamps every row it
+        # stores with the same seen_at (x/mentions.ingest takes `now` once
+        # per run) and inserts the timeline newest first, so ordering by
+        # seen_at alone leaves a same-batch change of mind to row order
+        # and counts the first vote instead of the last. X ids are
+        # chronological, so they break the tie (x/mentions orders its own
+        # reads the same way); seen_at and rowid keep non-numeric ids
+        # deterministic.
         rows = conn.execute(
             "SELECT author_id, author_username, text, seen_at, status FROM x_mentions"
-            " WHERE conversation_id = ? AND id != ? AND seen_at >= ? AND seen_at <= ? ORDER BY seen_at",
+            " WHERE conversation_id = ? AND id != ? AND seen_at >= ? AND seen_at <= ?"
+            " ORDER BY CAST(id AS INTEGER), seen_at, rowid",
             (vote["post_id"], vote["post_id"], vote["opened_at"], vote["closes_at"]),
         ).fetchall()
         live = [r for r in rows if r["status"] not in ("unscreened", "held", "skipped")]
