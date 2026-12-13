@@ -393,23 +393,158 @@ def _trim_trailing_punctuation(raw: str) -> str:
     return raw
 
 
-_REFERENCE_DESTINATION = re.compile(r"^ {0,3}\[[^\]\n]+\]:[ \t]*<?$")
+_REFERENCE_DESTINATION = re.compile(r"^ {0,3}\[[^\]
+]+\]:[ 	]*<?$")
+# A reference definition's header line on its own: the destination may
+# stand on the next line, after the one line ending markdown allows
+# between the colon and the destination it states.
+_REFERENCE_HEADER = re.compile(r"^ {0,3}\[[^\]\n]+\]:[ \t]*<?\r?$")
+
+
+def _is_reference_destination(text: str, start: int) -> bool:
+    """Whether the match at `start` is a reference definition's
+    destination: `[ref]: ...` on its own line, or the destination on
+    the line after the header (`[ref]:` then the destination, which
+    markdown reads as the same definition). A blank line between the
+    header and the text is not a definition: only the one line ending
+    after the colon belongs to it, so prose after a blank line keeps
+    the bare-link reading."""
+    # An angle opener belongs to the definition, not to the match.
+    end = start - 1 if start and text[start - 1] == "<" else start
+    at = end
+    while at and text[at - 1] in " \t":
+        at -= 1
+    if at and text[at - 1] == "\n":
+        header_start = text.rfind("\n", 0, at - 1) + 1
+        return bool(_REFERENCE_HEADER.match(text[header_start:at - 1]))
+    line_start = text.rfind("\n", 0, end) + 1
+    return bool(_REFERENCE_DESTINATION.match(text[line_start:end]))
+
+
+def _inline_destination_open(text: str, start: int) -> str | None:
+    """How the match at `start` opens as an inline destination:
+    "angle" for `](<...>)`, "plain" for `](...)`, else None. Spaces,
+    tabs and the one line ending markdown allows may stand between
+    `](` and the destination (and before an angle opener)."""
+    angle = bool(start and text[start - 1] == "<")
+    at = start - 1 if angle else start
+    while at and text[at - 1] in " \t":
+        at -= 1
+    if at and text[at - 1] == "\n":
+        at -= 1
+        if at and text[at - 1] == "\r":
+            at -= 1
+        while at and text[at - 1] in " \t":
+            at -= 1
+    if text[max(0, at - 2):at] == "](":
+        return "angle" if angle else "plain"
+    return None
+
+
+# The ASCII punctuation a backslash escapes in markdown: `\(` is a
+# parenthesis that opens nothing, `\>` closes no angle destination.
+_ASCII_PUNCTUATION = frozenset("!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~")
+_MARKDOWN_ESCAPE = re.compile(r"\\([!\"#$%&'()*+,\-./:;<=>?@\[\\\]\^_`{|}~])")
+
+
+def _unescape_destination(raw: str) -> str:
+    """A stated destination with its backslash escapes read: the URL
+    a renderer hands the browser, where `\(` is the parenthesis in
+    the path and `\\` is the backslash the URL parser then reads
+    as a separator. A backslash before anything else stays, as
+    markdown leaves it."""
+    return _MARKDOWN_ESCAPE.sub(r"\1", raw)
+
+
+def _scan_plain_destination(text: str, start: int, opening: int) -> int | None:
+    """Where a non-angle destination starting at `start` ends, or
+    None when its parentheses do not balance before a terminator.
+    Parentheses belong to the destination in balanced pairs (escaped
+    ones never count): at the opening depth a `)` ends it (closing
+    an inline link at depth 1, unmatched before a reference
+    destination at depth 0). Whitespace, a title's quote, and the
+    characters the bare-link pattern also stops at end it at the
+    opening depth; ending deeper is no destination markdown states,
+    so the caller falls back to the bare reading."""
+    depth = opening
+    at = start
+    while at < len(text):
+        char = text[at]
+        if char == "\\" and at + 1 < len(text) and text[at + 1] in _ASCII_PUNCTUATION:
+            at += 2
+            continue
+        if char == "(":
+            depth += 1
+        elif char == ")":
+            if depth == opening:
+                return at
+            depth -= 1
+        elif char in " \t\n\r" or ord(char) < 0x20 or char in "<>\"\'[]{}":
+            return at if depth == opening else None
+        at += 1
+    return at if depth == opening else None
+
+
+def _scan_angle_destination(text: str, start: int, allow_space: bool) -> int | None:
+    """Where an angle destination starting at `start` (just after
+    `<`) ends: its first unescaped `>`, or None when a line ending,
+    an unescaped `<`, or the end of the text comes first. A link's
+    or definition's angle destination may hold spaces and any
+    parentheses; an autolink's may hold neither spaces nor line
+    endings, so a space there is no autolink and the caller falls
+    back to the bare reading."""
+    at = start
+    while at < len(text):
+        char = text[at]
+        if char == "\\" and at + 1 < len(text) and text[at + 1] in _ASCII_PUNCTUATION:
+            at += 2
+            continue
+        if char == ">":
+            return at
+        if char == "<" or char in "\n\r" or ord(char) < 0x20:
+            return None
+        if char in " \t" and not allow_space:
+            return None
+        at += 1
+    return None
+
+
+def _explicit_destination_end(text: str, start: int) -> int | None:
+    """Where the stated destination at `start` ends, whole: an
+    inline destination's balanced parentheses and an angle
+    destination's spaces belong to it, so the bare-link pattern,
+    which stops at the first parenthesis, does not say where it
+    ends. None when no destination is stated there, or the stated
+    one does not balance: the caller then reads the match as
+    before."""
+    inline = _inline_destination_open(text, start)
+    if inline == "angle":
+        return _scan_angle_destination(text, start, allow_space=True)
+    if inline == "plain":
+        return _scan_plain_destination(text, start, opening=1)
+    if _is_reference_destination(text, start):
+        if start and text[start - 1] == "<":
+            return _scan_angle_destination(text, start, allow_space=True)
+        return _scan_plain_destination(text, start, opening=0)
+    if start and text[start - 1] == "<":
+        return _scan_angle_destination(text, start, allow_space=False)
+    return None
 
 
 def _is_explicit_destination(text: str, start: int, end: int) -> bool:
     """Whether the match at (start, end) is a destination markdown
     states outright: a link's or image's `](...)` (angle-bracketed
-    `](<...>)` too), a reference definition's `[ref]: ...`, or an
-    autolink's `<...>`. A stated destination is judged exactly as
-    written, path characters and all: the `)` or `>` that closes it
-    already says where it ends, so no sentence punctuation is trimmed
-    from inside it. Only a bare link in prose gets that trimming."""
-    if text[max(0, start - 2):start] == "](" or text[max(0, start - 3):start] == "](<":
+    `](<...>)` too), a reference definition's `[ref]: ...` (its
+    destination on the next line too), or an autolink's `<...>`. A
+    stated destination is judged exactly as written, path
+    characters and all: the `)` or `>` that closes it already says
+    where it ends, so no sentence punctuation is trimmed from
+    inside it. Only a bare link in prose gets that trimming."""
+    if _inline_destination_open(text, start) is not None:
         return True
     if start and text[start - 1] == "<" and text[end:end + 1] == ">":
         return True
-    line_start = text.rfind("\n", 0, start) + 1
-    return bool(_REFERENCE_DESTINATION.match(text[line_start:start]))
+    return _is_reference_destination(text, start)
 
 
 def find_links(text: str, code_is_code: bool = False) -> list[FoundLink]:
@@ -432,27 +567,37 @@ def find_links(text: str, code_is_code: bool = False) -> list[FoundLink]:
     code = code_spans(plain) if code_is_code else []
     for match in _URL_PATTERN.finditer(plain):
         matched = match.group(0)
-        # A stated markdown destination is judged exactly as written;
-        # only a bare link in prose sheds sentence punctuation.
-        raw = matched if _is_explicit_destination(plain, match.start(), match.end()) else _trim_trailing_punctuation(matched)
+        start = match.start()
+        # A stated markdown destination is judged exactly as written
+        # and whole, escapes read: its balanced parentheses belong to
+        # it, so "/coin/..(x)/.." is judged by the "/coin/" a browser
+        # opens, not by the "/coin/.." the bare-link pattern stops
+        # at. Only a bare link in prose sheds sentence punctuation.
+        scan_end = _explicit_destination_end(plain, start)
+        if scan_end is not None and scan_end > start:
+            raw = plain[start:scan_end]
+            judged = _unescape_destination(raw)
+        else:
+            raw = matched if _is_explicit_destination(plain, start, match.end()) else _trim_trailing_punctuation(matched)
+            judged = raw
         if not raw:
             continue
-        explicit = _has_scheme(raw) or raw[:4].lower() == "www."
+        explicit = _has_scheme(judged) or judged[:4].lower() == "www."
         if not explicit:
             if any(start <= match.start() and match.start() + len(raw) <= end for start, end in code):
                 continue
             if code_is_code and raw == match.group(0) and "/" not in raw and ":" not in raw:
                 if plain[match.end():match.end() + 1] in _IDENTIFIER_GOES_ON:
                     continue
-            host = re.split(r"[/:?#]", raw)[0]
+            host = re.split(r"[/:?#]", judged)[0]
             tld = host.rsplit(".", 1)[-1].lower()
             # With a path, a made-up tld is still worth stripping: it costs a
             # word and it cannot be tapped anyway. Not on GitHub, where a cut
             # refuses the whole draft and a path after a made-up tld is a file:
             # `.github/workflows`, `.keep/snap`, `outer.rows/outer.status`.
-            if tld not in LINKABLE_TLDS and ("/" not in raw or code_is_code):
+            if tld not in LINKABLE_TLDS and ("/" not in judged or code_is_code):
                 continue
-        absolute = raw if _has_scheme(raw) else f"https://{raw}"
+        absolute = judged if _has_scheme(judged) else f"https://{judged}"
         found.append(FoundLink(raw, parse_url(absolute), (match.start(), match.start() + len(raw))))
     return found
 
