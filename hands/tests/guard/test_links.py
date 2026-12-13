@@ -263,8 +263,7 @@ class FilterLinksTest(unittest.TestCase):
         for url in [
             "https://github.com/tiny-terminal/..",
             "https://github.com/tiny-terminal/%2e.",
-            "https://github.com/tiny-terminal/..,",
-            "https://huggingface.co/teenydroid/..",
+            "https://huggingface.co/teenydroid/..","
         ]:
             self.assertIsNot(verdict(url), ALLOWED, url)
         # A URL that really ends inside the prefix still goes out, and a
@@ -286,6 +285,9 @@ class FilterLinksTest(unittest.TestCase):
             self.assertIsNot(verdict(url), ALLOWED, url)
         self.assertEqual(find_links("https://pump.fun/coin/...")[0].url.path, "/coin/...")
         self.assertEqual(find_links("https://pump.fun/coin/..,")[0].url.path, "/coin/..,")
+        # The comma is part of the segment a browser opens, so the
+        # bare link is preserved exactly as written, comma and all.
+        self.assertEqual(raws("see https://pump.fun/coin/.., now"), ["https://pump.fun/coin/..,"])
         # And "..." inside an allowed prefix is that prefix's page:
         # trimming it to ".." used to walk the link out of the prefix
         # and refuse a link that opens inside it.
@@ -304,7 +306,7 @@ class FilterLinksTest(unittest.TestCase):
         self.assertEqual([r["link"] for r in result.removed], ["https://pump.fun/coin/..."])
         self.assertNotIn("pump.fun", result.text)
         result = filter_links("[coin](https://pump.fun/coin/..,.)", allowlist())
-        self.assertEqual([r["link"] for r in result.removed], ["https://pump.fun/coin/..,"])
+        self.assertEqual([r["link"] for r in result.removed], ["https://pump.fun/coin/..,."])
         kept = filter_links("[repo](https://github.com/tiny-terminal/...)", allowlist())
         self.assertEqual(kept.kept, ["https://github.com/tiny-terminal/..."])
         self.assertEqual(kept.removed, [])
