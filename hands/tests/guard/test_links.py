@@ -251,6 +251,30 @@ class FilterLinksTest(unittest.TestCase):
         self.assertEqual(result.text, "and")
         self.assertEqual(len(result.removed), 2)
 
+    def test_a_terminal_dot_segment_is_judged_by_the_path_it_opens(self):
+        # The trailing ".." is part of the link, not sentence punctuation:
+        # a browser opens "/" for it, so the guard must not trim it to
+        # "/tiny-terminal/" and wave the original text through.
+        result = filter_links("[repo](https://github.com/evilcorp/../tiny-terminal/..)", allowlist())
+        self.assertEqual(result.kept, [])
+        self.assertEqual(len(result.removed), 1)
+        self.assertEqual(result.removed[0]["link"], "https://github.com/evilcorp/../tiny-terminal/..")
+        self.assertEqual(find_links("https://github.com/evilcorp/../tiny-terminal/..")[0].url.path, "/")
+        for url in [
+            "https://github.com/tiny-terminal/..",
+            "https://github.com/tiny-terminal/%2e.",
+            "https://github.com/tiny-terminal/..,",
+            "https://huggingface.co/teenydroid/..",
+        ]:
+            self.assertIsNot(verdict(url), ALLOWED, url)
+        # A URL that really ends inside the prefix still goes out, and a
+        # sentence period after it is still punctuation, not path.
+        self.assertIs(verdict("https://github.com/tiny-terminal/brain"), ALLOWED)
+        self.assertEqual(raws("read https://github.com/tiny-terminal/brain."), ["https://github.com/tiny-terminal/brain"])
+        kept = filter_links("the code is at https://github.com/tiny-terminal/brain", allowlist())
+        self.assertEqual(kept.kept, ["https://github.com/tiny-terminal/brain"])
+        self.assertEqual(kept.removed, [])
+
 
 class LinkAllowlistSettingTest(support.Scratch):
     def test_splits_on_commas_and_whitespace(self):
