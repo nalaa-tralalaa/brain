@@ -362,6 +362,21 @@ class QuotedEmailOrderTest(Scratch):
             "see [url] mail [address] ok")
         self.assertLess(time.monotonic() - start, 2.0)
 
+    def test_a_local_part_past_the_bound_is_taken_out_whole(self):
+        # The bounded scan matches only the tail of a local part
+        # longer than 254 characters. The match is widened over the
+        # rest of the run, or the prefix leaks with its @ already
+        # gone and scrub can no longer see an address there.
+        self.assertEqual(reads.plain("ab." * 100 + "@example.com"),
+                         "[address]")
+        self.assertEqual(
+            reads.plain("mail " + "a" * 300 + "@example.com ok"),
+            "mail [address] ok")
+        # A dot that is not part of the address stays, as it did
+        # under the unbounded pattern.
+        self.assertEqual(reads.plain("mail .jane@example.com ok"),
+                         "mail .[address] ok")
+
     def test_a_long_backslash_run_does_not_slow_the_email_scan(self):
         # A long run of backslashes before an @ used to make the quoted
         # branch quadratic: every start position inside the run scanned
