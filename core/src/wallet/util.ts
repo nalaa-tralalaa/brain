@@ -153,15 +153,31 @@ export async function withFileLock<T>(file: string, body: () => Promise<T> | T):
   }
 }
 
+/**
+ * Whether MOVED is the lock SEEN judged stale. Inode numbers are reused:
+ * a stale holder can release and a fresh holder can create its lock on the
+ * same inode between the stat and the rename, so inode and device alone
+ * cannot tell the stale lock from a fresh one. The modification time can:
+ * the stale lock is over 60s old and a fresh lock is written now, and a
+ * rename does not change it.
+ */
+export function isSameLockFile(
+  seen: { ino: number; dev: number; mtimeMs: number },
+  moved: { ino: number; dev: number; mtimeMs: number },
+): boolean {
+  return moved.ino === seen.ino && moved.dev === seen.dev && moved.mtimeMs === seen.mtimeMs;
+}
+
 function reclaimIfStale(lock: string): void {
   try {
     const seen = statSync(lock);
     if (Date.now() - seen.mtimeMs <= 60_000) return;
+    const seenToken = readFileSync(lock, "utf8");
     const aside = `${lock}.${randomBytes(6).toString("hex")}.stale`;
     renameSync(lock, aside);
     try {
       const moved = statSync(aside);
-      if (moved.ino === seen.ino && moved.dev === seen.dev) return; // the stale lock itself: drop it
+      if (isSameLockFile(seen, moved) && readFileSync(aside, "utf8") === seenToken) return; // the stale lock itself: drop it
       // We moved a different (fresh) lock: put it back unless somebody has already taken the name.
       try {
         linkSync(aside, lock);
