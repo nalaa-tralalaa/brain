@@ -233,8 +233,12 @@ def _resolve_promise(row: Mapping[str, Any], surface: str, senders: list[sqlite3
     association follows the corrected sender only where the stored
     messages derive it without guessing:
 
-    - the promise's ref names a stored message ("mail:m9" or "m9"):
-      that message's sender, read by key() now;
+- the promise's ref names a stored message ("mail:m9" or "m9")
+      whose sender reads as the stored who now, or read as it under
+      the old key: that message's sender, read by key() now. A ref
+      naming someone else's message derives nothing — promise()
+      accepts any non-empty ref, so the ref alone never reassigns a
+      promise to a sender the stored who does not support;
     - every stored message that read as the stored who under the old
       key, or reads as it now, comes from one corrected sender: that
       sender (a promise could only be made to someone who wrote, and
@@ -248,9 +252,11 @@ def _resolve_promise(row: Mapping[str, Any], surface: str, senders: list[sqlite3
     stored = row["who"]
     ref = row["ref"]
     if ref:
-        named = {key(s["who"]) for s in senders
-                 if s["ref"] == ref or f"{surface}:{s['ref']}" == ref}
-        if len(named) == 1:
+        named_rows = [s for s in senders
+                      if s["ref"] == ref or f"{surface}:{s['ref']}" == ref]
+        named = {key(s["who"]) for s in named_rows}
+        if len(named) == 1 and any(key(s["who"]) == stored or _legacy_key(s["who"]) == stored
+                                   for s in named_rows):
             return named.pop(), False
     behind = {key(s["who"]) for s in senders
               if _legacy_key(s["who"]) == stored or key(s["who"]) == stored}
