@@ -113,6 +113,32 @@ class JudgeLinkTest(unittest.TestCase):
         ]:
             self.assertIsNot(verdict(url), ALLOWED, url)
 
+    def test_dot_segments_cannot_walk_out_of_an_allowed_path(self):
+        # A browser resolves dot segments before it requests the page, so
+        # "/tiny-terminal/../evil" opens github.com/evil: the allowlist
+        # judges the path that will be opened, not the spelling.
+        for url in [
+            "https://github.com/tiny-terminal/../evilcorp",
+            "https://github.com/tiny-terminal/%2e%2e/evilcorp",
+            "https://github.com/tiny-terminal/.%2e/evilcorp",
+            "https://github.com/tiny-terminal/%2e./evilcorp",
+            "https://huggingface.co/teenydroid/../evilmodel",
+            "https://t.me/TinyHumanAi/../other_channel",
+        ]:
+            self.assertIsNot(verdict(url), ALLOWED, url)
+
+    def test_dot_segments_inside_an_allowed_path_stay_allowed(self):
+        for url in [
+            "https://github.com/tiny-terminal/./brain",
+            "https://github.com/tiny-terminal/sub/../brain",
+            "https://github.com/tiny-terminal/%2e/brain",
+        ]:
+            self.assertIs(verdict(url), ALLOWED, url)
+        self.assertEqual(
+            find_links("https://github.com/tiny-terminal/a/b/../../brain")[0].url.path,
+            "/tiny-terminal/brain",
+        )
+
     def test_says_which_trick_it_saw(self):
         self.assertEqual(verdict("https://tinyhumans.ai@evil.example/"), "credentials in the URL")
         self.assertEqual(verdict("https://tinyhumаns.ai/"), "punycode host")
