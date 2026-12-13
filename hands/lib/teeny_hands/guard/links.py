@@ -356,13 +356,13 @@ def _ends_with_dot_segment(raw: str) -> bool:
 
 
 def _written_dot_segment(raw: str) -> bool:
-    """Whether `raw` was written ending in a dot segment, allowing only
-    sentence punctuation that is not a dot after it: "/coin/..," was;
-    "/coin/..." and "/coin/..,." were not — their last segment is
-    "..." or "..,.", which a browser opens as written."""
+    """Whether `raw` was written ending in a dot segment exactly:
+    "/coin/.." was; "/coin/..,", "/coin/..." and "/coin/..,." were
+    not — their last segment is "..,", "..." or "..,.", an ordinary
+    segment a browser opens as written, comma and all."""
     if "?" in raw or "#" in raw:
         return False
-    segment = raw.replace("\\", "/").rsplit("/", 1)[-1].rstrip(",;:!?")
+    segment = raw.replace("\\", "/").rsplit("/", 1)[-1]
     lowered = segment.lower()
     return lowered in _SINGLE_DOT or lowered in _DOUBLE_DOT
 
@@ -376,9 +376,12 @@ def _trim_trailing_punctuation(raw: str) -> str:
     Trimming never creates a dot segment either: "/coin/..." opens
     "/coin/...", not the "/" its first two dots would open alone, so
     the dots of "..." stay, and the comma in "/coin/..,." stays
-    because removing it would leave a ".." nobody wrote. Only a dot
-    segment that was written, with at most non-dot punctuation after
-    it, is judged as one."""
+    because removing it would leave a ".." nobody wrote. A comma
+    right after two dots makes an ordinary segment, not a written
+    dot segment: "/coin/..," is judged as "/coin/..," exactly as
+    written, so trimming never walks it back to the root-only "/".
+    Only a segment written exactly as a dot segment is judged as
+    one."""
     written = _written_dot_segment(raw)
     while raw and raw[-1] in ".,;:!?":
         if raw[-1] == "." and _ends_with_dot_segment(raw):
