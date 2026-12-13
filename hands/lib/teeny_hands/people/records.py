@@ -39,7 +39,8 @@ CREATE TABLE IF NOT EXISTS people_promises (
     status       TEXT NOT NULL,
     follow_up_id INTEGER,
     closed_at    REAL,
-    note         TEXT
+    note         TEXT,
+    needs_legacy INTEGER NOT NULL DEFAULT 1
 );
 CREATE INDEX IF NOT EXISTS people_promises_who ON people_promises (surface, who, status);
 """
@@ -61,6 +62,11 @@ MAX_PROMISE_DAYS = 90
 
 def db() -> sqlite3.Connection:
     conn = hand.open_db(SCHEMA)
+    # Rows filed before key() read the bracketed address may sit
+    # under a key a display name spelled; the column's default (1)
+    # says a pre-existing row needs that legacy reading, and
+    # promise() writes 0 for rows it files under the current key().
+    hand.add_columns(conn, "people_promises", {"needs_legacy": "INTEGER NOT NULL DEFAULT 1"})
     stimuli.db().close()  # the stimuli tables exist, so a read never fails on a fresh box
     return conn
 
@@ -223,15 +229,32 @@ def _senders(conn: sqlite3.Connection, surface: str) -> list[sqlite3.Row]:
     ).fetchall()
 
 
+def _needs_legacy(row: Mapping[str, Any]) -> bool:
+    """Whether a stored promise was filed under the old key(), so its
+    stored who may be an address a display name spelled. A row with
+    no flag (written before the column existed) counts as legacy;
+    only promise() writes the 0 that says the current key() filed
+    the row and its stored who is its person outright."""
+    try:
+        value = row["needs_legacy"]
+    except (KeyError, IndexError):
+        return True
+    return value is None or bool(value)
+
+
 def _resolve_promise(row: Mapping[str, Any], surface: str, senders: list[sqlite3.Row]) -> tuple[str, bool]:
     """Who a stored promise belongs to now, and whether that is settled:
     (who, unresolved).
 
     A promise row stores the `key` its person read as when it was made.
-    Promises filed before key() took the last bracketed address can sit
-    under an address a display name spelled, not the sender's. The
-    association follows the corrected sender only where the stored
-    messages derive it without guessing:
+    A row promise() filed under the current key() (`needs_legacy` 0)
+    needs no derivation: its stored who is the person it was made to,
+    whatever ref it carries and whoever else's display name spells
+    their address. Only a legacy row, filed before key() took the
+    last bracketed address, can sit under an address a display name
+    spelled, not the sender's. For a legacy row the association
+    follows the corrected sender only where the stored messages
+    derive it without guessing:
 
 - the promise's ref names a stored message ("mail:m9" or "m9")
       whose sender reads as the stored who now, or read as it under
@@ -250,6 +273,8 @@ def _resolve_promise(row: Mapping[str, Any], surface: str, senders: list[sqlite3
     settles it. The stored key alone never reassigns it.
     """
     stored = row["who"]
+    if not _needs_legacy(row):
+        return stored, False
     ref = row["ref"]
     if ref:
         named_rows = [s for s in senders
@@ -384,7 +409,7 @@ def promise(body: Any) -> Json:
             raise hand.Refused(f"{who} never wrote to you on {surface}: a promise is to someone who did", rule="stranger")
         with hand.transaction(conn):
             cur = conn.execute(
-                "INSERT INTO people_promises (surface, who, what, ref, made_at, due_at, status) VALUES (?,?,?,?,?,?, 'open')",
+                "INSERT INTO people_promises (surface, who, what, ref, made_at, due_at, status, needs_legacy) VALUES (?,?,?,?,?,?, 'open', 0)",
                 (surface, who, what, ref, now, float(due_at)),
             )
             pid = cur.lastrowid
