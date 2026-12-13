@@ -355,3 +355,21 @@ class QuotedEmailOrderTest(Scratch):
                         " mail jane@example.com ok"),
             "see [url] mail [address] ok")
         self.assertLess(time.monotonic() - start, 2.0)
+
+    def test_a_long_backslash_run_does_not_slow_the_email_scan(self):
+        # A long run of backslashes before an @ used to make the quoted
+        # branch quadratic: every start position inside the run scanned
+        # to the end of the run and backtracked. The branch is now
+        # anchored to the first backslash of a run, so the run is
+        # scanned once; parity is unchanged because the run still
+        # counts all its backslashes.
+        import time
+
+        start = time.monotonic()
+        self.assertEqual(
+            reads.plain("x " + "\\" * 40000 + "@example.com"),
+            "x " + "\\" * 40000 + "@example.com")
+        self.assertEqual(
+            reads.plain("write " + "\\" * 40000 + '"jane doe"@example.com now'),
+            "write " + "\\" * 40000 + "[address] now")
+        self.assertLess(time.monotonic() - start, 2.0)
