@@ -53,7 +53,7 @@ _REPLY_LINK = re.compile(r">>>?/?[a-z0-9]*/?\d+")
 #: part may be a quoted string ("jane doe"@example.com), spaces, an @
 #: and escaped quotes inside it included. A quote after an even run of
 #: backslashes (\\"..." ) opens the local part; after an odd run it is
-#: itself escaped and opens nothing (_email_repl counts the run). The
+#: itself escaped and opens nothing (_redact_emails counts the run). The
 #: local-part runs are bounded at the longest real address (254
 #: characters), so a long dotted string (a URL scrub has not taken yet)
 #: cannot make the scan quadratic: each start position gives up after a
@@ -64,26 +64,50 @@ _EMAIL = re.compile(r'(?:\b[\w.%+-]{1,254}|(?<!\\)(?P<slashes>\\*)"(?:[^"\\]|\\.
                     r'@[\w.-]+\.[^\W\d_]{2,}\b')
 
 
-def _email_repl(match: re.Match[str]) -> str:
-    """[address] for one _EMAIL match, keeping any backslashes in front
-    of a quoted local part. An odd run leaves the match standing: its
-    quote is escaped, so the text is not a quoted address."""
-    slashes = match.group("slashes")
-    if slashes is None:
-        return "[address]"
-    if len(slashes) % 2:
-        return match.group(0)
-    return slashes + "[address]"
+#: One character of an unquoted local part (the _EMAIL class, one at a time).
+_LOCAL_CHAR = re.compile(r"[\w.%+-]")
 
 
 def _redact_emails(line: str) -> str:
     """LINE with every email address taken out. A line with no @ holds
     no address, so it skips the scan outright (a bare URL is the long
     case); the bounded pattern keeps the scan near-linear when an @ is
-    present but far away."""
+    present but far away.
+
+    A local part longer than the 254 bound matches only at its tail:
+    the pattern gives up at the run's start and matches again partway
+    through it, which would leave the prefix standing with its @ gone
+    (scrub could no longer see an address there). Each unquoted match
+    is therefore widened left over the rest of its local-part run, so
+    the whole address goes. The widening stops at the previous match
+    and at the first character that is not a local-part character, and
+    a leading run of ".%+-" is left standing, as the \b at the
+    pattern's start left it before. A quoted match after an odd run
+    of backslashes is left standing whole: its quote is escaped, so
+    the text is not a quoted address; after an even run the
+    backslashes stay and the address goes."""
     if "@" not in line:
         return line
-    return _EMAIL.sub(_email_repl, line)
+    out: list[str] = []
+    pos = 0
+    for match in _EMAIL.finditer(line):
+        slashes = match.group("slashes")
+        if slashes is not None and len(slashes) % 2:
+            continue
+        start = match.start()
+        if slashes is None:
+            while start > pos and _LOCAL_CHAR.match(line[start - 1]):
+                start -= 1
+            while start < match.start() and line[start] in ".%+-" :
+                start += 1
+            out.append(line[pos:start])
+            out.append("[address]")
+        else:
+            out.append(line[pos:start])
+            out.append(slashes + "[address]")
+        pos = match.end()
+    out.append(line[pos:])
+    return "".join(out)
 
 #: An IPv6 literal: scrub takes out a dotted-quad host, but a coloned
 #: address sailed through verbatim. Full form is eight hex groups; the
