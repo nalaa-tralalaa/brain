@@ -98,7 +98,7 @@ def _redact_emails(line: str) -> str:
         if slashes is None:
             while start > pos and _LOCAL_CHAR.match(line[start - 1]):
                 start -= 1
-            while start < match.start() and line[start] in ".%+-" :
+            while start < match.start() and line[start] in ".%+-":
                 start += 1
             out.append(line[pos:start])
             out.append("[address]")
