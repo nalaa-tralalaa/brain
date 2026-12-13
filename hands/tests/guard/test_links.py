@@ -263,7 +263,7 @@ class FilterLinksTest(unittest.TestCase):
         for url in [
             "https://github.com/tiny-terminal/..",
             "https://github.com/tiny-terminal/%2e.",
-            "https://huggingface.co/teenydroid/..","
+            "https://huggingface.co/teenydroid/..",
         ]:
             self.assertIsNot(verdict(url), ALLOWED, url)
         # A URL that really ends inside the prefix still goes out, and a
