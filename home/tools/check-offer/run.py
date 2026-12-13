@@ -73,7 +73,7 @@ _HTML_BLOCK_TAGS = frozenset(
     "noframes ol optgroup option p param search section summary table tbody td tfoot th "
     "thead title tr track ul".split()
 )
-_HTML_TAG = re.compile(r"</?([A-Za-z][A-Za-z0-9-]*)"
+_HTML_TAG = re.compile(r"</?([A-Za-z][A-Za-z0-9-]*)")
 _HTML_ATTRIBUTE = (
     r"[A-Za-z_:][A-Za-z0-9_.:-]*"
     r"(?:[ \t]*=[ \t]*(?:[^ \t\r\n\"'=<>`]+|'[^']*'|\"[^\"]*\"))?"
@@ -82,7 +82,7 @@ _HTML_COMPLETE_TAG = re.compile(
     r"(?:<[A-Za-z][A-Za-z0-9-]*(?:[ \t]+" + _HTML_ATTRIBUTE + r")*[ \t]*/?>"
     r"|</[A-Za-z][A-Za-z0-9-]*[ \t]*>)[ \t]*$"
 )
-_HTML_TYPE1_END = re.compile(r"</(?:pre|script|style|textarea)[ \t]*>", re.IGNORECASE)
+_HTML_TYPE1_END = re.compile(r"</(?:pre|script|style|textarea)>", re.IGNORECASE)
 
 
 def _html_block_start(text, in_paragraph):
@@ -145,7 +145,7 @@ def _list_marker_can_start(text, in_paragraph, popped):
     return (marker, sep, rest) if can_start else None
 
 
-def _visible_lines(page):
+def _visible_lines(page, html_lines=None):
     """Lines outside fenced and indented code blocks: a line inside a code
     block is an example, not a section of the page.
 
@@ -157,7 +157,12 @@ def _visible_lines(page):
     A backtick fence's info string must not contain a backtick, so an inline
     span like ```example``` never opens a block. A fenced block closes on a
     matching fence at least as long as the opening run (with only optional
-    trailing spaces or tabs), or when an enclosing list item ends.
+    trailing spaces or tabs), or when an enclosing list item ends. Lines of
+    a type 6/7 HTML block are rendered HTML, so when html_lines is given
+    they are collected there for the non-heading checks (a link inside a
+    <div> still renders); they never count as Markdown headings. Comment,
+    processing-instruction, declaration, CDATA and raw-text blocks render
+    no links, so their lines are not collected.
     """
     lines = []
     list_stack = []  # [content_col, is_empty]
@@ -197,6 +202,8 @@ def _visible_lines(page):
                 html_blank = False
                 html_base = 0
             else:
+                if html_blank and html_lines is not None:
+                    html_lines.append(line)
                 if html_until is not None and _html_end_found(html_until_kind, html_until, line):
                     html_until = None
                     html_until_kind = None
@@ -248,11 +255,13 @@ def _visible_lines(page):
         html = _html_block_start(after, in_paragraph)
         if html is not None:
             kind, marker = html
-            if not (kind != "blank" and _html_end_found(kind, marker, after[2:])):
+            if not (kind != "blank" and _html_end_found(kind, marker, after)):
                 html_until = marker if kind != "blank" else None
                 html_until_kind = kind if kind != "blank" else None
                 html_blank = kind == "blank"
                 html_base = base
+            if kind == "blank" and html_lines is not None:
+                html_lines.append(after)
             in_paragraph = False
             continue
         if _THEMATIC_BREAK.match(after) or (
@@ -294,11 +303,13 @@ def _visible_lines(page):
                 html = _html_block_start(rest, False)
                 if html is not None:
                     kind, marker = html
-                    if not (kind != "blank" and _html_end_found(kind, marker, rest[2:])):
+                    if not (kind != "blank" and _html_end_found(kind, marker, rest)):
                         html_until = marker if kind != "blank" else None
                         html_until_kind = kind if kind != "blank" else None
                         html_blank = kind == "blank"
                         html_base = col
+                    if kind == "blank" and html_lines is not None:
+                        html_lines.append(rest)
                     in_paragraph = False
                     break
                 if _THEMATIC_BREAK.match(rest) or _ATX_HEADING.match(rest):
@@ -326,7 +337,8 @@ def check_offer(page_path, readme_path):
         page = Path(page_path).read_text(encoding="utf-8")
     except (OSError, ValueError) as e:
         return False, [f"cannot read offer page {page_path}: {e}"]
-    lines = _visible_lines(page)
+    html_lines = []
+    lines = _visible_lines(page, html_lines)
     headings = {
         # An ATX heading may carry a closing sequence of hashes
         # ("## Price ##" is the Price heading); it is not part of the text.
@@ -334,7 +346,7 @@ def check_offer(page_path, readme_path):
         for line in lines
         if _indent(line)[0] <= 3
     }
-    text = "\n".join(lines)
+    text = "\n".join(lines + html_lines)
     for section in REQUIRED_SECTIONS:
         # A required heading must be a heading: as a substring, "## Price"
         # also matches "### Price" and "## Prices and fees". A heading (or
@@ -346,7 +358,9 @@ def check_offer(page_path, readme_path):
         readme = Path(readme_path).read_text(encoding="utf-8")
     except (OSError, ValueError) as e:
         return False, missing + [f"cannot read README {readme_path}: {e}"]
-    if "docs/offer.md" not in "\n".join(_visible_lines(readme)):
+    readme_html = []
+    readme_lines = _visible_lines(readme, readme_html)
+    if "docs/offer.md" not in "\n".join(readme_lines + readme_html):
         missing.append("README does not link to docs/offer.md")
     return not missing, missing
 
