@@ -220,6 +220,20 @@ class PromiseTest(Scratch):
         self.assertEqual([p["id"] for p in records.record("mail", "mallory@example.net")["promises"]], [pid])
         self.assertNotIn("promises", records.record("mail", "cleo@example.org"))
 
+    def test_a_ref_to_someone_elses_message_does_not_reassign_a_promise(self):
+        # promise() accepts any non-empty ref, so a promise to Ann can
+        # carry a ref naming Bob's message. The ref alone must not make
+        # it Bob's: only a referenced sender whose current or legacy key
+        # is the stored who derives the owner. Otherwise the promise
+        # stays Ann's, the one stored sender behind her address.
+        self.regulars()
+        made = records.promise({"surface": "x", "who": "ann", "what": "ship the plant timer",
+                                "due_in_hours": 24, "ref": "x:3"})  # x:3 is Bob's message
+        rec = records.record("x", "ann")
+        self.assertEqual([p["id"] for p in rec.get("promises", [])], [made["promise"]])
+        self.assertNotIn("unresolved_promises", rec)
+        self.assertNotIn("promises", records.record("x", "bob"))
+
     def test_forget(self):
         self.regulars()
         records.promise({"surface": "x", "who": "ann", "what": "ship it", "due_in_hours": 24})
