@@ -344,6 +344,30 @@ def _inline_spans(text: str, start: int, end: int) -> list[tuple[int, int]]:
 _IDENTIFIER_GOES_ON = ("_", "(", "[")
 
 
+def _ends_with_dot_segment(raw: str) -> bool:
+    """Whether `raw` ends in a path dot segment (`.`, `..`, `%2e.` and
+    their spellings), with no query or fragment after it: the segment a
+    browser resolves before it requests the page."""
+    if "?" in raw or "#" in raw:
+        return False
+    segment = raw.replace("\\", "/").rsplit("/", 1)[-1]
+    lowered = segment.lower()
+    return lowered in _SINGLE_DOT or lowered in _DOUBLE_DOT
+
+
+def _trim_trailing_punctuation(raw: str) -> str:
+    """A link as written, without the sentence punctuation after it:
+    "read tinyhumans.ai." is the link "tinyhumans.ai". A terminal dot
+    segment is not punctuation, though: "/tiny-terminal/.." opens "/"
+    in a browser, so its dots stay, or the guard would judge
+    "/tiny-terminal/" while the text that goes out still opens "/"."""
+    while raw and raw[-1] in ".,;:!?":
+        if raw[-1] == "." and _ends_with_dot_segment(raw):
+            break
+        raw = raw[:-1]
+    return raw
+
+
 def find_links(text: str, code_is_code: bool = False) -> list[FoundLink]:
     """Every link in the text, obfuscated ones included. A bare "name.tld" counts
     only when the tld is one people actually get links on, so "node.js" and
@@ -363,7 +387,7 @@ def find_links(text: str, code_is_code: bool = False) -> list[FoundLink]:
     plain = deobfuscate(text)
     code = code_spans(plain) if code_is_code else []
     for match in _URL_PATTERN.finditer(plain):
-        raw = match.group(0).rstrip(".,;:!?")
+        raw = _trim_trailing_punctuation(match.group(0))
         if not raw:
             continue
         explicit = _has_scheme(raw) or raw[:4].lower() == "www."
