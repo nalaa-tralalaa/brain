@@ -105,6 +105,26 @@ export function receiptUrl(kind: string, ref: Record<string, unknown>): string |
   }
 }
 
+const RECEIPT_AT = /^(\d{4}-\d{2}-\d{2})T(\d{2}):(\d{2}):(\d{2})(\.\d+)?(Z|[+-]\d{2}:\d{2})$/
+
+/**
+ * A receipt time naming a moment that exists, in the shape the publisher
+ * writes (`2026-11-11T13:15:25Z`). Date.parse alone is not enough: it rolls
+ * 2026-02-30 into 2026-03-02 and 24:00 into the next day, and reads a
+ * spelled-out or zone-less time in the reader's timezone, so the page would
+ * show a receipt at a moment its line never named — and date the tally
+ * window from it.
+ */
+function isReceiptTime(value: unknown): value is string {
+  if (typeof value !== 'string') return false
+  const match = RECEIPT_AT.exec(value)
+  if (!match) return false
+  const day = new Date(`${match[1]}T00:00:00Z`)
+  if (Number.isNaN(day.getTime()) || day.toISOString().slice(0, 10) !== match[1]) return false
+  if (Number(match[2]) > 23 || Number(match[3]) > 59 || Number(match[4]) > 59) return false
+  return !Number.isNaN(Date.parse(value))
+}
+
 /** One receipts file, newest receipt first; lines that are not well-formed receipts are skipped. */
 export function parseReceipts(text: string): Receipt[] {
   const out: Receipt[] = []
@@ -118,7 +138,7 @@ export function parseReceipts(text: string): Receipt[] {
     }
     if (!entry || typeof entry !== 'object') continue
     const { seq, at, kind, ref } = entry as Record<string, unknown>
-    if (typeof seq !== 'number' || !Number.isSafeInteger(seq) || seq <= 0 || typeof at !== 'string' || Number.isNaN(Date.parse(at)) || typeof kind !== 'string' || !/^[a-z.-]{1,40}$/.test(kind)) continue
+    if (typeof seq !== 'number' || !Number.isSafeInteger(seq) || seq <= 0 || !isReceiptTime(at) || typeof kind !== 'string' || !/^[a-z.-]{1,40}$/.test(kind)) continue
     const url = ref && typeof ref === 'object' && !Array.isArray(ref) ? receiptUrl(kind, ref as Record<string, unknown>) : undefined
     out.push({ seq, at, kind, url })
   }
