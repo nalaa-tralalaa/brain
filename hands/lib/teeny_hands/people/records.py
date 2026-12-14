@@ -222,9 +222,11 @@ def _promise(row: Mapping[str, Any]) -> Json:
 
 
 def _senders(conn: sqlite3.Connection, surface: str) -> list[sqlite3.Row]:
-    """Every stored message's sender on one surface, for _resolve_promise."""
+    """Every stored message's sender and time on one surface, for
+    _resolve_promise: ownership evidence is timed, so a message that
+    arrived after a promise was made cannot decide who owns it."""
     return conn.execute(
-        "SELECT ref, who FROM stimuli WHERE surface = ? AND who IS NOT NULL AND trim(who) != ''",
+        "SELECT ref, who, at FROM stimuli WHERE surface = ? AND who IS NOT NULL AND trim(who) != ''",
         (surface,),
     ).fetchall()
 
@@ -257,15 +259,21 @@ def _resolve_promise(row: Mapping[str, Any], surface: str, senders: list[sqlite3
     derive it without guessing:
 
 - the promise's ref names a stored message ("mail:m9" or "m9")
-      whose sender reads as the stored who now, or read as it under
-      the old key: that message's sender, read by key() now. A ref
-      naming someone else's message derives nothing — promise()
-      accepts any non-empty ref, so the ref alone never reassigns a
-      promise to a sender the stored who does not support;
+      whose sender reads as the stored who under the current key():
+      that sender. A legacy-key match alone does not settle it: the
+      old key reads the display-name string the stored who may spell,
+      so a ref to a speller's message cannot by itself hand the
+      promise to the speller, and promise() accepts any non-empty
+      ref. A legacy-only ref match falls through to the sender check;
     - every stored message that read as the stored who under the old
       key, or reads as it now, comes from one corrected sender: that
       sender (a promise could only be made to someone who wrote, and
       only they ever read as that who).
+
+    Only messages stored when the promise was made count as evidence
+    (at <= made_at): a later sender cannot become a candidate
+    recipient of an earlier promise, and a later message cannot make
+    an unambiguous promise ambiguous.
 
     Anything else — two corrected senders behind one stored who, or no
     stored message behind it at all — is unresolved: the promise stays
@@ -275,15 +283,20 @@ def _resolve_promise(row: Mapping[str, Any], surface: str, senders: list[sqlite3
     stored = row["who"]
     if not _needs_legacy(row):
         return stored, False
+    try:
+        made_at = row["made_at"]
+    except (KeyError, IndexError):
+        made_at = None
+    evidence = [s for s in senders
+                if made_at is None or (s["at"] is not None and s["at"] <= made_at)]
     ref = row["ref"]
     if ref:
-        named_rows = [s for s in senders
+        named_rows = [s for s in evidence
                       if s["ref"] == ref or f"{surface}:{s['ref']}" == ref]
         named = {key(s["who"]) for s in named_rows}
-        if len(named) == 1 and any(key(s["who"]) == stored or _legacy_key(s["who"]) == stored
-                                   for s in named_rows):
+        if len(named) == 1 and any(key(s["who"]) == stored for s in named_rows):
             return named.pop(), False
-    behind = {key(s["who"]) for s in senders
+    behind = {key(s["who"]) for s in evidence
               if _legacy_key(s["who"]) == stored or key(s["who"]) == stored}
     if len(behind) == 1:
         return behind.pop(), False
