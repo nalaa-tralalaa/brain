@@ -248,6 +248,20 @@ describe("cron_runs", () => {
     expect(Math.min(...all.map((r) => r.started_ms))).toBeGreaterThanOrEqual(now - 15 * day);
   });
 
+  it("with no limit, a run with no time at all is outside the window; with a limit it still answers", async () => {
+    const day = 24 * 3600 * 1000;
+    const now = 100 * day;
+    cron = createCron({ exec: fake.exec, bin: "openclaw", gatewayEnv: GATEWAY_ENV, now: () => now });
+    fake.runs.push({ jobId: "j", runAtMs: now - 1000, ts: now - 995, status: "ok" });
+    // Neither ts nor runAtMs: nothing places this run inside the window.
+    fake.runs.push({ jobId: "j", status: "ok" });
+    fake.runs.push({ jobId: "j", runAtMs: now - 20 * day, ts: now - 20 * day + 5, status: "ok" });
+    const windowed = (await call("cron_runs")) as { started_ms: number }[];
+    expect(windowed.map((r) => r.started_ms)).toEqual([now - 1000]);
+    // An explicit limit has no window, so the timeless run answers too.
+    expect(await call("cron_runs", { limit: 10 })).toHaveLength(3);
+  });
+
   it("pages by the rows returned, so a short page near the limit skips nothing", async () => {
     // 450 runs, newest first. The runs at positions 200-204 carry no job id
     // of their own and no job_id is given, so they are read but not counted
