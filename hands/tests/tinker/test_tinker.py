@@ -351,9 +351,21 @@ class SampleTest(Scratch):
         self.assertEqual(self.run_hand(["sample"], {"prompts": ["b"], "n": 2})[1]["rule"], "cap")
 
     def test_bad_bodies_are_refused(self):
-        for body in ({"prompts": []}, {"prompts": ["a"] * 21}, {"prompts": ["a"], "n": 9}, {"prompts": ["a"], "temperature": 3}):
+        for body in ({"prompts": []}, {"prompts": ["a"] * 21}, {"prompts": ["a"], "n": 9}, {"prompts": ["a"], "temperature": 3},
+                     {"prompts": ["a"], "n": True}, {"prompts": ["a"], "max_tokens": True},
+                     {"prompts": ["a"], "temperature": True}, {"prompts": ["a"], "temperature": False}):
             with self.subTest(body=body):
                 self.assertEqual(self.run_hand(["sample"], body)[1]["rule"], "body")
+
+    def test_a_true_job_is_not_run_one(self):
+        # A bool is an int in Python, so job: true used to sample run 1
+        # (id = true) instead of naming no finished run.
+        self.data()
+        self.train()
+        self.run_hand(["run"])
+        code, out = self.run_hand(["sample"], {"job": True, "prompts": ["hi"]})
+        self.assertEqual((code, out["rule"]), (2, "job"))
+        self.assertEqual(self.run_hand(["sample"], {"job": 1, "prompts": ["hi"]})[0], 0)
 
 
 class FakeTinker:
@@ -491,6 +503,7 @@ class DraftTest(Scratch):
         self.assertEqual(self.draft(["a", "b"], n=2)[0], 0)
         self.assertEqual(self.draft(["c", "d"], n=2)[1]["rule"], "cap")
         self.assertEqual(self.draft([], n=9)[1]["rule"], "body")
+        self.assertEqual(self.draft([], n=True)[1]["rule"], "body")
         self.assertEqual(self.draft([], prompt="also this")[1]["rule"], "body")
         self.assertEqual(self.draft([], pick=0)[1]["rule"], "body")
 
