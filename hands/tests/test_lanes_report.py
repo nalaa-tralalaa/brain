@@ -85,6 +85,19 @@ class LanesReportTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             lanes_report.report(self.toml, self.ledger, 0, today=TODAY)
 
+    def test_an_undecodable_lanes_toml_or_usage_line_is_skipped_not_a_crash(self):
+        # A torn write can leave bytes that are not UTF-8 at all: the broken
+        # lanes.toml reads as no caps and only that torn ledger line is skipped,
+        # while valid rows on the same day still count.
+        self.toml.write_bytes(b"\xff")
+        (self.ledger / "usage-2026-11-28.jsonl").write_bytes(
+            (row("locked", "agent:x-reply:x:1", 400) + "\n").encode()
+            + b'{"lane": "locked", "session": "caf\xc3'
+        )
+        out = lanes_report.report(self.toml, self.ledger, 1, today=TODAY)
+        self.assertEqual(out["lanes"]["locked"]["tokens"], 400)
+        self.assertIsNone(out["lanes"]["locked"]["daily_cap"])
+
     def test_a_zero_cap_is_a_cap_and_negative_numbers_do_not_move_the_report(self):
         # A cap of 0 allows no tokens, so any spend is over it; it is not
         # the same as having no cap. A negative cap is not a cap at all,
