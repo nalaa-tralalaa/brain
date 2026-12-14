@@ -77,4 +77,15 @@ describe("native lock staleness", () => {
     utimesSync(`${lockDir}.takeover`, old, old);
     expect(state.begin(POLICY, "new-run")).toBeUndefined();
   });
+
+  it("does not treat a guard with a fresh holder token as debris", () => {
+    const { state, lockDir, plant } = fixture();
+    plant("4194303 testhost 111 old-run\n");
+    mkdirSync(`${lockDir}.takeover`);
+    writeFileSync(join(`${lockDir}.takeover`, "owner"), "4242:now:token");
+    const old = new Date(NOW - 2 * 60 * 1000);
+    utimesSync(`${lockDir}.takeover`, old, old);
+    expect(state.begin(POLICY, "new-run")).toMatch(/already running/);
+    expect(readFileSync(join(lockDir, "owner"), "utf8")).toContain("old-run");
+  });
 });
