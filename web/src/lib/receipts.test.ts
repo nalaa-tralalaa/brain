@@ -78,6 +78,27 @@ describe("parseReceipts", () => {
     expect(parseReceipts(JSON.stringify({ seq: 1, at: "x", kind: "x.post", ref: {} }))).toEqual([])
     expect(parseReceipts(JSON.stringify({ seq: 1, at, kind: "x.post", ref: {} }))).toHaveLength(1)
   })
+
+  it("skips a receipt whose time is no real moment, not one Date.parse rolls into another day", () => {
+    // Date.parse reads 2026-02-30 as 2026-03-02 and 24:00 as the next day,
+    // and reads a spelled-out or zone-less time in the reader's timezone,
+    // so the page would show the receipt at a moment its line never named.
+    for (const at of [
+      "2026-02-30T00:00:00Z",
+      "2026-02-29T00:00:00Z",
+      "2026-11-11T24:00:00Z",
+      "Nov 11 2026",
+      "2026-11-11",
+      "2026-11-11T13:15:25",
+    ]) {
+      expect(parseReceipts(JSON.stringify({ seq: 1, at, kind: "x.post", ref: {} }))).toEqual([])
+    }
+    // A real moment still reads, with a fraction or an offset, and so does
+    // a leap day in a leap year.
+    for (const at of ["2026-11-11T13:15:25.500Z", "2026-11-11T18:45:25+05:30", "2024-02-29T00:00:00Z"]) {
+      expect(parseReceipts(JSON.stringify({ seq: 1, at, kind: "x.post", ref: {} }))).toHaveLength(1)
+    }
+  })
 })
 
 describe("receiptUrl", () => {
