@@ -317,10 +317,12 @@ def cmd_add(flags, pos, at):
                 save_queue(path, entries)
             print(json.dumps({"already_queued": True, "entry": entry}, sort_keys=True))
             return 0
-    if flags.get("ready") and expires is not None and expires <= ready:
+    if expires is not None and expires <= ready:
         # is_due needs ready <= at < expires, so this entry could never
         # be returned; refuse it instead of queueing a dead entry that
         # also blocks re-adding the same reference while it is active.
+        # ready defaults to now, so an expiry at or before now with no
+        # --ready is refused the same way.
         return fail("expiry must be after the ready time")
     entry = new_entry(ref, priority, expires, at, kind, ready)
     entries.append(entry)
