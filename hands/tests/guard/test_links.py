@@ -438,6 +438,86 @@ class FilterLinksTest(unittest.TestCase):
         self.assertEqual(filter_links("[x](https://x.com/(evil.com))", allowlist()).kept,
                          ["https://x.com/(evil.com)"])
 
+    def test_deobfuscation_never_creates_a_dot_segment_in_a_stated_destination(self):
+        # A renderer hands a stated destination to the browser as
+        # written, and a browser opens "(dot)(dot)" as a segment of
+        # that name: "/coin/abc/(dot)(dot)/.." opens "/coin/abc/",
+        # not the root-only "/" whole-text deobfuscation invented by
+        # folding it to "/coin/abc/../..". The host still folds, so
+        # an obfuscated host is judged as the host it names.
+        for text in [
+            "[x](https://pump.fun/coin/abc/(dot)(dot)/..)",
+            "[x](<https://pump.fun/coin/abc/(dot)(dot)/..>)",
+            "<https://pump.fun/coin/abc/(dot)(dot)/..>",
+            "[c]: https://pump.fun/coin/abc/(dot)(dot)/..",
+            "[x](https://pump.fun/coin/abc/[.][.]/..)",
+        ]:
+            with self.subTest(text=text):
+                self.assertEqual(find_links(text)[0].url.path, "/coin/abc/")
+                self.assertIsNot(verdict(text), ALLOWED)
+                self.assertEqual(filter_links(text, allowlist()).kept, [])
+        self.assertIs(verdict("[x](https://pump(dot)fun/)"), ALLOWED)
+        self.assertIsNot(verdict("[x](https://pump(dot)fun/coin)"), ALLOWED)
+        self.assertEqual(find_links("[x](https://pump(dot)fun/coin)")[0].url.host, "pump.fun")
+        # A dot segment written as one is still resolved: the
+        # literal "/coin/.." opens the root the entry allows.
+        self.assertIs(verdict("[x](https://pump.fun/coin/..)"), ALLOWED)
+
+    def test_character_references_in_a_markdown_destination_are_decoded(self):
+        # "&period;&period;" is ".." to the renderer, so the path a
+        # browser opens walks out of the allowed prefix: judging the
+        # spelling kept "/tinyhumansai/&period;&period;/evil" inside
+        # the prefix while the emitted link opened "/evil". Numeric
+        # references read the same way. A standalone autolink stays
+        # literal: GFM decodes no references inside "<...>".
+        for text in [
+            "[x](https://github.com/tinyhumansai/&period;&period;/evil)",
+            "[x](https://github.com/tinyhumansai/&#46;&#46;/evil)",
+            "[x](https://github.com/tinyhumansai/&#x2e;&#x2e;/evil)",
+            "[x](<https://github.com/tinyhumansai/&period;&period;/evil>)",
+            "[c]: https://github.com/tinyhumansai/&period;&period;/evil",
+        ]:
+            with self.subTest(text=text):
+                self.assertEqual(find_links(text)[0].url.path, "/evil")
+                self.assertIsNot(verdict(text), ALLOWED)
+                self.assertEqual(filter_links(text, allowlist()).kept, [])
+        autolink = "<https://github.com/tinyhumansai/&period;&period;/evil>"
+        self.assertEqual(find_links(autolink)[0].url.path, "/tinyhumansai/&period;&period;/evil")
+        self.assertIs(verdict(autolink), ALLOWED)
+        # An escaped "&" opens no reference: "\&period;" is the
+        # literal text a browser opens, inside the prefix.
+        escaped = "[x](https://github.com/tinyhumansai/\\&period;&period;/evil)"
+        self.assertEqual(find_links(escaped)[0].url.path, "/tinyhumansai/&period;./evil")
+        self.assertIs(verdict(escaped), ALLOWED)
+        # A reference in the host is the host it decodes to.
+        self.assertEqual(find_links("[x](https://evil&period;com/)")[0].url.host, "evil.com")
+        self.assertIsNot(verdict("[x](https://evil&period;com/)"), ALLOWED)
+
+    def test_an_unclosed_or_unopened_link_suppresses_nothing_inside_it(self):
+        # "[x](https://x.com/<https://evil.com>" never closes, so it
+        # states no destination: the text renders as written and the
+        # autolink inside it is live. Consuming the would-be
+        # destination skipped the inner link whole.
+        for text in [
+            "[x](https://x.com/<https://evil.com>",
+            "[x](https://x.com/ \\"title\\" <https://evil.com>",
+            "\\[x](https://x.com/<https://evil.com>)",
+        ]:
+            with self.subTest(text=text):
+                self.assertEqual(raws(text), ["https://x.com/", "https://evil.com"])
+                result = filter_links(text, allowlist())
+                self.assertEqual([r["link"] for r in result.removed], ["https://evil.com"])
+                self.assertNotIn("evil.com", result.text)
+        # The same destination inside a link that does close is part
+        # of that link, and its title is not scanned for links.
+        self.assertEqual(raws("[x](https://x.com/<https://evil.com>)"),
+                         ["https://x.com/<https://evil.com>"])
+        self.assertEqual(filter_links("[x](https://x.com/<https://evil.com>)", allowlist()).kept,
+                         ["https://x.com/<https://evil.com>"])
+        titled = "[x](https://x.com/ \\"<https://evil.com>\\")"
+        self.assertEqual(raws(titled), ["https://x.com/"])
+        self.assertEqual(filter_links(titled, allowlist()).kept, ["https://x.com/"])
+
     def test_backslashes_in_a_standalone_autolink_stay_literal(self):
         # GFM reads no backslash escapes inside "<...>": the
         # backslash is the URL parser's to read (a separator in an
