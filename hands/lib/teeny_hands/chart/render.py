@@ -129,6 +129,19 @@ def render(candles: list[tuple], path: Path) -> dict[str, Any]:
         if not isinstance(row, (list, tuple)) or len(row) != 5:
             raise hand.Refused("chart: bad candle range")
         ts, raw_o, raw_h, raw_l, raw_c = row
+        # The numbers I quote are read off the first and last candle, so the
+        # times have to run forwards: a repeated or out-of-order ts draws the
+        # window mirrored and quotes its change backwards, and a ts that is
+        # no plain count (a word, a bool, a fraction) cannot say which candle
+        # came first at all. The same reading fetch stores by: a positive
+        # whole timestamp, each one later than the last.
+        if isinstance(ts, bool) or not isinstance(ts, (int, float)):
+            raise hand.Refused("chart: bad candle range")
+        if isinstance(ts, float) and (not math.isfinite(ts) or not ts.is_integer()):
+            raise hand.Refused("chart: bad candle range")
+        ts_int = int(ts)
+        if ts_int <= 0 or (parsed and ts_int <= parsed[-1][0]):
+            raise hand.Refused("chart: bad candle range")
         if not all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in (raw_o, raw_h, raw_l, raw_c)):
             raise hand.Refused("chart: bad candle range")
         try:
@@ -139,7 +152,7 @@ def render(candles: list[tuple], path: Path) -> dict[str, Any]:
             l <= h and l <= min(o, c) <= max(o, c) <= h
         ):
             raise hand.Refused("chart: bad candle range")
-        parsed.append((ts, o, h, l, c))
+        parsed.append((ts_int, o, h, l, c))
     first_open = parsed[0][1]
     last_close = parsed[-1][4]
     if not first_open:
