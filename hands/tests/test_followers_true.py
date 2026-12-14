@@ -310,6 +310,19 @@ class FollowersTrueTest(unittest.TestCase):
         out = self.record(19)
         self.assertEqual((out["verdict"], out["accepted"]), ("rejected", 335))
 
+    def test_an_accepted_line_the_judge_could_never_write_is_skipped(self):
+        # 19 against a full window (median 333) is implausible, so the
+        # judge writes it rejected, never accepted. A stored accepted
+        # line for it is corrupt the same way a confirmed line with no
+        # pending reading is: trusting it would move the series to 19
+        # on one torn line, and the next real 19 would keep it there.
+        self.series(333, 334, 333, 333, 335)
+        with self.state.open("a") as fh:
+            fh.write(json.dumps({"at": "2026-12-06T00:00:00Z", "raw": 19,
+                                 "accepted": 19, "verdict": "accepted"}) + "\n")
+        out = self.record(19)
+        self.assertEqual((out["verdict"], out["accepted"]), ("rejected", 335))
+
     def lines_kept(self):
         out = []
         for line in self.state.read_bytes().splitlines():
