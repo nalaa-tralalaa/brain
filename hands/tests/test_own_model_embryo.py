@@ -360,6 +360,16 @@ class Trainer(unittest.TestCase):
         # exported as if chat had trained. The run refuses instead.
         self.assertIn("no voice holdout rows survive filtering", self.source)
 
+    def test_stage_two_evaluates_its_last_step(self):
+        # Stage 2 keeps the snapshot with the best voice loss, but it
+        # evaluated only every fiftieth step: a run whose STEPS2 is not
+        # a multiple of 50 never evaluated its last steps, and the
+        # restore after the loop put back the pre-chat snapshot,
+        # exporting stage 1 weights as if chat had trained. Stage 1
+        # already evaluates its final step; stage 2 does the same.
+        self.assertIn('if st["step"] % 50 == 0 or st["step"] == STEPS2:', self.source)
+        self.assertEqual(self.source.count('st["step"] == STEPS'), 2)
+
     def test_an_empty_filtered_training_split_is_refused_before_training(self):
         # If the content filter drops the only training row, by_task
         # is empty: stage 1 completes, stage 2 fails sampling the
