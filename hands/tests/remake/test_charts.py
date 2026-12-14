@@ -282,6 +282,13 @@ class CacheTest(Base):
         self.assertFalse(got["cached"])
         self.assertEqual(got["key"], "2026-11-18_morning")
         self.assertNotIn("chart:tt:legacy", self.ids(got))
+        # The legacy chart was moved to its own slot, not overwritten:
+        # resolve still finds its TikTok id, and the colon slot serves it.
+        self.assertTrue((cache / "2026-11-18%3Amorning.json").is_file())
+        self.assertIsNotNone(charts.resolve("chart:tt:legacy"))
+        colon = self.top("2026-11-18:morning")
+        self.assertTrue(colon["cached"])
+        self.assertIn("chart:tt:legacy", self.ids(colon))
 
     def test_with_no_slot_the_key_is_the_utc_hour_and_a_bad_slot_is_an_error(self):
         self.assertEqual(charts.top(None, 5, ingest=self.ingest, get_json=self.get_json)["key"], "2026-11-18T11")
