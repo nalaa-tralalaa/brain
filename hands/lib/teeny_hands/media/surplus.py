@@ -153,10 +153,19 @@ class Surplus:
 
 
 def _billed(header: str | None) -> int | None:
-    try:
-        return int(header) if header is not None else None
-    except ValueError:
+    """What Surplus billed for a call, in micros: plain digits inside the
+    ledger's INTEGER range, else None. The header is read after the sound
+    is already paid for, so a bill that is not a bill (a negative, a
+    figure past the ledger, a form int() would still read) is no readable
+    bill — the caller keeps its reserve as an estimate — never a crash
+    over a made sound or a negative charge handing budget back."""
+    if header is None or not header.isascii() or not header.isdigit():
         return None
+    digits = header.lstrip("0") or "0"
+    if len(digits) > 19:
+        return None
+    billed = int(digits)
+    return billed if billed <= 2**63 - 1 else None
 
 
 def _multipart(boundary: str, fields: dict[str, str], file: tuple[str, bytes, str] | None) -> bytes:

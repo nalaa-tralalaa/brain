@@ -16,7 +16,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent.parent / "lib"))
 
 from teeny_hands import hand  # noqa: E402
-from teeny_hands.media import audio  # noqa: E402
+from teeny_hands.media import audio, surplus  # noqa: E402
 from teeny_hands.media.surplus import Surplus, SurplusError  # noqa: E402
 
 MP3 = b"ID3\x04\x00\x00\x00\x00\x00\x00" + b"\xff\xfb" * 64
@@ -226,7 +226,7 @@ class SendTest(unittest.TestCase):
     its header, and a multipart upload that carries the fields and the file."""
 
     def setUp(self):
-        seen = self.seen = {}
+        seen = self.seen = {"billed": "1500"}
 
         class Handler(BaseHTTPRequestHandler):
             def do_POST(self):
@@ -242,7 +242,8 @@ class SendTest(unittest.TestCase):
                     self.wfile.write(payload)
                     return
                 self.send_response(200)
-                self.send_header("x-si-buyer-cost-micro", "1500")
+                if seen["billed"] is not None:
+                    self.send_header("x-si-buyer-cost-micro", seen["billed"])
                 self.send_header("content-length", str(len(MP3)))
                 self.end_headers()
                 self.wfile.write(MP3)
@@ -281,6 +282,30 @@ class SendTest(unittest.TestCase):
         with self.assertRaises(SurplusError) as caught:
             self.api.send("/x", {"x": 1}, limit=10)
         self.assertEqual(caught.exception.cost_micro, 1500)
+
+    def test_a_bill_that_is_not_a_bill_is_no_readable_bill(self):
+        # The header is read after the sound is paid for: a negative or
+        # past-ledger figure must come back as no readable bill (the
+        # caller keeps its reserve), with the bytes still in hand.
+        for billed in ("-500000", "-1", "9" * 400, "9223372036854775808", "1_500", "+1500", "12.5", None):
+            self.seen["billed"] = billed
+            data, cost = self.api.send("/v1/resources/elevenlabs/v1/sound-generation", {"text": "boom"})
+            self.assertEqual((data, cost), (MP3, None), repr(billed))
+
+    def test_a_plain_bill_reads_exactly(self):
+        for billed, want in (("0", 0), ("0001500", 1500), ("9223372036854775807", 2**63 - 1)):
+            self.seen["billed"] = billed
+            data, cost = self.api.send("/v1/resources/elevenlabs/v1/sound-generation", {"text": "boom"})
+            self.assertEqual((data, cost), (MP3, want), repr(billed))
+
+
+class BilledTest(unittest.TestCase):
+    def test_the_billed_header_is_plain_digits_inside_the_ledger_only(self):
+        self.assertEqual(surplus._billed("1500"), 1500)
+        self.assertEqual(surplus._billed("0"), 0)
+        for bad in (None, "", "-5", "12.5", "nan", "1_500", "+1500", " 1500", "١٥٠٠",
+                    "9" * 400, "9" * 5000, "9223372036854775808"):
+            self.assertIsNone(surplus._billed(bad), repr(bad))
 
 
 class CutShortTest(unittest.TestCase):
