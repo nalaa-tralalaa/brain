@@ -393,8 +393,7 @@ def _trim_trailing_punctuation(raw: str) -> str:
     return raw
 
 
-_REFERENCE_DESTINATION = re.compile(r"^ {0,3}\[[^\]
-]+\]:[ 	]*<?$")
+_REFERENCE_DESTINATION = re.compile(r"^ {0,3}\[[^\]\n]+\]:[  \t]*<?$")
 # A reference definition's header line on its own: the destination may
 # stand on the next line, after the one line ending markdown allows
 # between the colon and the destination it states.
