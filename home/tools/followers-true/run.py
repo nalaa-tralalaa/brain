@@ -173,6 +173,21 @@ def load(path):
                     or not is_count(row.get("pending_raw"))
                     or row["pending_raw"] != rows[-1]["raw"]):
                 continue
+        if row["verdict"] == "accepted":
+            # The judge accepts a reading outright only while the window
+            # is still filling or when it sits inside the plausible band
+            # of the window's median; an implausible reading is written
+            # rejected, and confirmed only by an agreeing second one. A
+            # stored accepted line outside that band is one the judge
+            # could never have written, so it is corrupt the same way a
+            # confirmed line with no pending reading is: trusting it
+            # would move the series to a value no reading ever earned.
+            kept = window(rows)
+            if len(kept) == WINDOW:
+                median = _median(kept)
+                gap = abs(row["raw"] - median)
+                if gap > Fraction(str(MAX_SHARE)) * median and gap > MAX_ABS:
+                    continue
         rows.append(row)
     return rows
 
