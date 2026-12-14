@@ -264,13 +264,16 @@ def thread(board: Any, no: Any, max_posts: int, api: RestApi | None = None) -> J
         if not text and not subject:
             dropped.empty += 1
             continue
-        if not clean(f"{subject}\n{text}"):
+        clipped_subject = _clip(subject, _TEXT_CHARS)
+        if not clean(f"{subject}\n{text}") or not clean(clipped_subject):
+            # The clipped subject is screened too: clipping can cut the
+            # letter that kept a word whole ("nazix" -> "nazi..."), and
+            # what leaves the hand is the clipped form.
             dropped.screened += 1
             continue
         entry: Json = {"no": post_no, "op": resto == 0}
         if subject:
-            # Screened whole above; read out clipped, like the text.
-            entry["subject"] = _clip(subject, _TEXT_CHARS)
+            entry["subject"] = clipped_subject
         entry["text"] = text
         age = _age_hours(post.get("time"))
         if age is not None:
