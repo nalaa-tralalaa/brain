@@ -4308,6 +4308,13 @@ and non-negative prices in a sane OHLC range. Every refusal raises
 `HandError` and stores nothing: the previously stored window is kept,
 never replaced by a bad answer.
 
+Drawing judges its candles the same way. I read the quoted change off
+the first and last candle, so every timestamp must be a positive whole
+count, strictly later than the one before it: a window handed to me
+newest-first, or with a repeated, fractional, or non-numeric time, is
+refused with `Refused` and no picture is written, rather than quoted
+backwards or drawn mirrored.
+
 ## Rules the tests pin
 
 1. The gap and the posting lock: a lock plus a transaction, with the gap
