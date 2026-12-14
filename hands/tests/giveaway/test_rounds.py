@@ -138,6 +138,27 @@ class JudgeTest(RoundCase):
         self.refused("tag", {"round_id": 1, "entry_id": alice, "reasons": "r", "text": "alice wins"})
         self.refused("entry", {"round_id": 1, "entry_id": 999, "reasons": "r", "text": "drop #1"})
 
+    def test_a_judge_id_that_is_not_a_whole_number_names_nobody(self):
+        # int() would quietly turn 1.9 into entry 1, True into round 1 and
+        # "1_2" into 12, and crash on an infinite or rowid-sized id: a
+        # mistyped id must be refused, not rounded onto a real entry and
+        # announced as the best reply (the bounty pick refuses the same way).
+        rounds.entries()
+        alice = self.entry_id("alice")
+        body = {"round_id": 1, "entry_id": alice, "reasons": "funniest", "text": "drop #1 best reply: @alice"}
+        posts_before = len(self.web.requests("POST", "/2/tweets"))
+        for bad in ({"entry_id": alice + 0.9}, {"entry_id": True}, {"entry_id": f" {alice} "},
+                    {"entry_id": float("inf")}, {"entry_id": 10**30},
+                    {"round_id": 1.9}, {"round_id": True}):
+            self.refused("ids", {**body, **bad})
+        self.assertIsNone(self.row()["best_entry_id"])
+        self.assertEqual(len(self.web.requests("POST", "/2/tweets")), posts_before)
+        # Plain digits as a string are still the id they spell.
+        self.at(DEADLINE + HOUR)
+        self.web.route("POST", "/2/tweets", {"data": {"id": "5100"}}, status=201)
+        rounds.judge({**body, "entry_id": str(alice)})
+        self.assertEqual(self.row()["best_entry_id"], alice)
+
     def test_the_pick_is_threaded_under_the_round_post(self):
         self.judged("alice")
         posted = self.web.requests("POST", "/2/tweets")[-1].json()

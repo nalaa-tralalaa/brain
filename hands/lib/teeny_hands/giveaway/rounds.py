@@ -387,16 +387,33 @@ def entries(round_id: int | None = None) -> Json:
 # --- judge ----------------------------------------------------------------------------------
 
 
+def _id(value: Any) -> int | None:
+    """An id from a JSON body, exactly: a whole number, or its plain digits.
+    int() alone would round 1.9 onto entry 1, read True as round 1 and
+    accept "1_2" or " 12 " — a mistyped id naming a real row; an id past
+    SQLite's rowid range would crash the lookup instead of refusing."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value if 1 <= value <= 2**63 - 1 else None
+    if isinstance(value, str) and re.fullmatch(r"[0-9]+", value):
+        try:
+            number = int(value)
+        except ValueError:
+            return None
+        return number if 1 <= number <= 2**63 - 1 else None
+    return None
+
+
 def judge(body: Any) -> Json:
     """A: the best reply, after the deadline, announced by `text` (which must
     carry the tag) threaded under the round post. Nothing is recorded unless
     the announcement went out."""
     if not isinstance(body, Mapping):
         raise hand.HandError("judge takes {round_id, entry_id, reasons, text}")
-    try:
-        round_id, entry_id = int(body.get("round_id")), int(body.get("entry_id"))
-    except (TypeError, ValueError):
-        raise hand.Refused("round_id and entry_id are numbers from the inputs", rule="ids") from None
+    round_id, entry_id = _id(body.get("round_id")), _id(body.get("entry_id"))
+    if round_id is None or entry_id is None:
+        raise hand.Refused("round_id and entry_id are numbers from the inputs", rule="ids")
     reasons = body.get("reasons")
     if isinstance(reasons, list):
         reasons = "; ".join(str(r) for r in reasons)
