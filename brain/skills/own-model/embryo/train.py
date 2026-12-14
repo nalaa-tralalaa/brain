@@ -378,7 +378,7 @@ if st["stage"] == 2:
             stop_for_now(opt)
         if st["step"] % 10 == 0 and run:
             loss_row("chat", st["step"], float(np.mean(run[-8:])), None)
-        if st["step"] % 50 == 0:
+        if st["step"] % 50 == 0 or st["step"] == STEPS2:
             e = eval_chat(model)
             loss_row("chat", st["step"], None, e["voice"])
             if e["voice"] < st["best"] - 1e-4:
