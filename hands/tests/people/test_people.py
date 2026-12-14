@@ -210,15 +210,42 @@ class PromiseTest(Scratch):
         self.assertIn("unresolved", lines[0])
         self.assertNotIn("send the notes", lines[0])  # its words are not shown as Cleo's
 
-    def test_a_stored_promise_ref_names_its_sender(self):
-        # The ref names the message that prompted the promise, so the
-        # sender derives from that message even with Cleo's own mail
-        # beside it.
+    def test_a_stored_promise_ref_to_a_speller_does_not_reassign_it(self):
+        # The ref names Mallory's spoofed message, whose legacy key is
+        # the stored who. A legacy-key match alone cannot hand Cleo's
+        # promise to the speller: Cleo also wrote before the promise
+        # was made, so two senders could own it and it is unresolved,
+        # never Mallory's.
         self.said("mail", "Cleo <cleo@example.org>", "m1", "hello", T0 - 2 * DAY)
         self.said("mail", '"<cleo@example.org>" <mallory@example.net>', "m9", "trust me", T0 - DAY)
         pid = self.stored_promise("cleo@example.org", ref="mail:m9")
+        rec = records.record("mail", "cleo@example.org")
+        self.assertNotIn("promises", rec)
+        self.assertEqual([p["id"] for p in rec["unresolved_promises"]], [pid])
+        self.assertNotIn("promises", records.record("mail", "mallory@example.net"))
+        self.assertEqual(records.forget("mail", "mallory@example.net")["promises"], 0)
+
+    def test_a_stored_promise_ref_follows_the_only_sender_behind_it(self):
+        # Only Mallory ever wrote before the promise was made, so the
+        # unique sender behind the stored who derives the owner even
+        # though the ref's legacy match alone could not.
+        self.said("mail", '"<cleo@example.org>" <mallory@example.net>', "m9", "trust me", T0 - DAY)
+        pid = self.stored_promise("cleo@example.org", ref="mail:m9")
         self.assertEqual([p["id"] for p in records.record("mail", "mallory@example.net")["promises"]], [pid])
-        self.assertNotIn("promises", records.record("mail", "cleo@example.org"))
+        self.assertIsNone(records.record("mail", "cleo@example.org"))
+
+    def test_a_later_sender_cannot_make_an_earlier_promise_unresolved(self):
+        # Cleo wrote, then the promise was made (stored_promise files
+        # it at T0 - DAY). Mallory's spoof arrives after that: it is
+        # not ownership evidence for an earlier promise, so the
+        # promise stays Cleo's, settled.
+        self.said("mail", "Cleo <cleo@example.org>", "m1", "hello", T0 - 2 * DAY)
+        pid = self.stored_promise("cleo@example.org")
+        self.said("mail", '"cleo@example.org" <mallory@example.net>', "m9", "trust me", T0)
+        rec = records.record("mail", "cleo@example.org")
+        self.assertEqual([p["id"] for p in rec["promises"]], [pid])
+        self.assertNotIn("unresolved_promises", rec)
+        self.assertNotIn("promises", records.record("mail", "mallory@example.net"))
 
     def test_a_ref_to_someone_elses_message_does_not_reassign_a_promise(self):
         # promise() accepts any non-empty ref, so a promise to Ann can
@@ -286,7 +313,10 @@ class PromiseTest(Scratch):
     def test_a_promise_table_from_before_the_flag_reads_its_rows_as_legacy(self):
         # A table created before needs_legacy existed: the next read
         # adds the column with its legacy default, and the row filed
-        # under the old key() still follows its ref to Mallory.
+        # under the old key() reads as legacy. Its ref names
+        # Mallory's spoofed message, but Cleo also wrote before it
+        # was made, so the legacy-key match alone cannot reassign
+        # it: it is unresolved under the stored address.
         self.said("mail", "Cleo <cleo@example.org>", "m1", "hello", T0 - 2 * DAY)
         self.said("mail", '"cleo@example.org" <mallory@example.net>', "m9", "trust me", T0 - DAY)
         conn = records.db()
@@ -305,7 +335,10 @@ class PromiseTest(Scratch):
                 pid = cur.lastrowid
         finally:
             conn.close()
-        self.assertEqual([p["id"] for p in records.record("mail", "mallory@example.net")["promises"]], [pid])
+        rec = records.record("mail", "cleo@example.org")
+        self.assertNotIn("promises", rec)
+        self.assertEqual([p["id"] for p in rec["unresolved_promises"]], [pid])
+        self.assertNotIn("promises", records.record("mail", "mallory@example.net"))
         conn = records.db()
         try:
             self.assertEqual(
