@@ -3794,6 +3794,8 @@ same call. Teeny's own wallet is never touched.
 | `resolve ID --as paid\|submitted` | O | Settles a job `in_doubt` (or stuck `paying`) after the operator checked it on rentahuman.ai. Nothing else moves such a row. |
 | `cancel ID [--reason R]` | O | Ends an unhired bounty (`cancel_bounty`, confirmed with its token). Under `DRY_RUN`, the quote only. |
 
+A cost RentAHuman names is read exactly or not at all: a whole number of cents the ledger can store (SQLite's signed 64-bit range), never a truncation, a fraction, or a crash on NaN. An unreadable cost in the dry run stops the post before anything is spent; an unreadable cost in a create or accept answer leaves the recorded bounty or hire standing with no extra charge counted, rather than stranding a job whose money already moved.
+
 Every write of a job's row is made under the one `rent` lock with the row read afresh inside it, so `poll` never undoes what `post`, `accept` or `pay` just did. A pay is sent once. The row is `paying` before the call; a clear yes makes
 it `paid`; a refusal RentAHuman marks `isRetrySafe` puts it back; anything
 else (no answer, a 5xx, a refusal that may have moved money) makes it

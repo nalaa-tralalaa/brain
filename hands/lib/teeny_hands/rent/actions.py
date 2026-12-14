@@ -37,6 +37,7 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import json
+import math
 import ipaddress
 import os
 import re
@@ -240,6 +241,13 @@ def _amount(value: Any) -> int | None:
         value = value.get("amount")
     if isinstance(value, int) and not isinstance(value, bool):
         return value if -(2**63) <= value <= 2**63 - 1 else None
+    if isinstance(value, float):
+        # A float's exact value is int(value), not its shortest decimal spelling: Decimal(str(1e18+128))
+        # reads 1000000000000000100 where the float holds 1000000000000000128, a cost 28 cents off.
+        if not math.isfinite(value) or not value.is_integer():
+            return None
+        number = int(value)
+        return number if -(2**63) <= number <= 2**63 - 1 else None
     exact = _exact(value)
     if exact is None or exact != exact.to_integral_value():
         return None

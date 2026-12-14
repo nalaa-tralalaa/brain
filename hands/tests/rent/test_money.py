@@ -26,6 +26,18 @@ class Hired(Scratch):
                                            "cost": {"amount": 2360, "currency": "usd"}, "conversationId": "c1"})
 
 
+class AmountTest(unittest.TestCase):
+    def test_a_float_cost_is_read_at_its_exact_value(self) -> None:
+        # The float nearest 1000000000000000128 holds exactly that; its shortest decimal spelling
+        # (1.0000000000000001e+18) would read 28 cents less through Decimal(str(value)).
+        self.assertEqual(actions._amount(1000000000000000128.0), 1000000000000000128)
+        self.assertEqual(actions._amount(-9223372036854775808.0), -(2**63))
+        self.assertIsNone(actions._amount(9223372036854775808.0))
+        self.assertIsNone(actions._amount(2360.9))
+        self.assertIsNone(actions._amount(float("nan")))
+        self.assertIsNone(actions._amount(float("inf")))
+
+
 class AcceptTest(Hired):
     def test_hires_with_a_key_per_applicant(self) -> None:
         out = actions.accept({"job": 1, "application": "a7"})
