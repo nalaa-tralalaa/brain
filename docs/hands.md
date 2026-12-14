@@ -3868,8 +3868,8 @@ How an address travels:
 | Verb | | Does |
 |---|---|---|
 | `open` | A | `{conversation_id, for}`: only for an X DM someone started with Teeny; one ask at a time in a conversation; `MIND_DELIVERIES_PER_DAY` a UTC day. Sends nothing. |
-| `link` | A | `{delivery, job}`: one delivery per rent job. |
-| `cancel` | A | `{delivery}`: lets it go and wipes any address. |
+| `link` | A | `{delivery, job}`: one delivery per rent job. `delivery` is a plain number (an integer or its ASCII digits); anything else is refused, never rounded onto a delivery. |
+| `cancel` | A | `{delivery}`: lets it go and wipes any address. `delivery` is a plain number, as in `link`. |
 | `list [--status S]` | R | Each delivery's number, handle, what it is for, status, linked job and whether an address is on file. Never the address. |
 | `purge` | J | `bin/deliveries-purge`, the pinned `deliveries-purge` job (daily). |
 

@@ -263,3 +263,22 @@ class TooBigIdTest(VaultTest):
                     vault.link({"delivery": bad, "job": self.job()})
                 with self.assertRaises(hand.Refused):
                     vault.cancel({"delivery": bad})
+
+
+class PlainIdTest(VaultTest):
+    def test_a_delivery_id_that_is_not_a_whole_number_names_nobody(self):
+        # int() alone rounds 1.9 and True onto delivery 1 and reads "1_2"
+        # as 12: a mistyped id would link (or wipe) a real person's sealed
+        # address. Only a whole number, or its plain digits, names one.
+        number = self.sealed()
+        for bad in (1.9, True, float("inf"), 2.0, "1_2", " 2 ", "+2", "٢"):
+            with self.subTest(bad=repr(bad)):
+                with self.assertRaises(hand.Refused):
+                    vault.link({"delivery": bad, "job": self.job()})
+                with self.assertRaises(hand.Refused):
+                    vault.cancel({"delivery": bad})
+        row = vault.listing()["deliveries"][0]
+        self.assertEqual(row["status"], "sealed")
+        self.assertTrue(row["address_on_file"])
+        self.assertIsNone(row["job"])
+        vault.link({"delivery": str(number), "job": self.job()})

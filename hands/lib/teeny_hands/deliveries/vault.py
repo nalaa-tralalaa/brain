@@ -122,16 +122,25 @@ def _aead() -> Any:
 
 
 def _number(value: Any, what: str = "delivery") -> int:
-    try:
-        number = int(value)
-    except (TypeError, ValueError):
-        raise hand.Refused(f"{what} is a delivery's number (hands/deliveries list)") from None
-    if number < 1:
-        raise hand.Refused(f"{what} is a delivery's number (hands/deliveries list)")
-    if number > 2**63 - 1:
-        # Past SQLite's INTEGER range it names no delivery; binding it would
-        # crash instead of refusing. The id is not echoed back: past
-        # Python's int-to-string digit limit, formatting it would too.
+    # An id from a JSON body, exactly: a whole number, or its plain digits.
+    # int() alone would round 1.9 onto delivery 1, read True as delivery 1
+    # and accept "1_2", " 12 " or "+2" — a mistyped id linking a real
+    # person's sealed address to a rent job (or wiping it, on cancel); an
+    # infinite id would crash on int() instead of refusing. Past SQLite's
+    # INTEGER range an id names no delivery either, and it is never echoed
+    # back: past Python's int-to-string digit limit, formatting it would
+    # crash too.
+    number: int | None = None
+    if isinstance(value, bool):
+        number = None
+    elif isinstance(value, int):
+        number = value
+    elif isinstance(value, str) and re.fullmatch(r"[0-9]+", value):
+        try:
+            number = int(value)
+        except ValueError:
+            number = None
+    if number is None or not 1 <= number <= 2**63 - 1:
         raise hand.Refused(f"{what} is a delivery's number (hands/deliveries list)")
     return number
 
