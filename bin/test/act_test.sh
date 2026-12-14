@@ -681,6 +681,25 @@ own "$dead" "$HOSTNAME"
 out="$(run morning)"
 check "takes over a lock whose owner died" ran "$out"
 check "and releases the lock when it is done" test ! -e "$lock"
+# A native takeover killed after writing its holder token leaves the
+# guard nonempty: bin/act recovers it when the guard and the token are
+# both a minute old, and leaves a fresh token's guard be.
+reset
+own "$dead" "$HOSTNAME"
+mkdir -p "$lock.takeover"
+printf '999999:0:deadbeef' >"$lock.takeover/owner"
+touch -t 202001010000 "$lock.takeover/owner" "$lock.takeover"
+out="$(run morning)"
+check "recovers an aged takeover guard whose token is also aged" ran "$out"
+check "and leaves no guard behind" test ! -e "$lock.takeover"
+reset
+own "$dead" "$HOSTNAME"
+mkdir -p "$lock.takeover"
+printf '999999:0:live' >"$lock.takeover/owner"
+touch -t 202001010000 "$lock.takeover"
+out="$(run morning)"
+check "skips while an aged guard holds a fresh token" test "$(jq -r .skipped <<<"$out")" = "already running"
+check "and leaves that guard and its token alone" test -s "$lock.takeover/owner"
 
 # --- what a playbook may name ---------------------------------------------------------
 refuses() {
