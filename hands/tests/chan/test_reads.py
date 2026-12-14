@@ -303,9 +303,17 @@ class SparksTest(Scratch):
 
     def test_there_are_never_more_sparks_than_threads(self):
         self.assertEqual(len(reads.sparks("lit", 20, seed="s")["sparks"]), 10)
-    
-    def test_a_subject_is_clipped_like_the_catalog(self):
+
+    def test_a_subject_is_clipped_like_the_text(self):
         self.thread("x", 7, op(7, sub="fridge " * 700, com="my fridge hums"))
-        got = reads.thread("x", 7, 20)     
+        got = reads.thread("x", 7, 20)
         self.assertEqual(len(got["posts"][0]["subject"]), 1201)
 
+    def test_a_subject_whose_clip_would_not_screen_is_dropped(self):
+        # Whole, "nazix" is not the word the guard refuses; clipped at
+        # 1200 chars the x is cut and "nazi..." is. The post is dropped.
+        subject = "fridge " * 170 + "abcde " + "nazix " + "fridge " * 100
+        self.thread("x", 7, op(7, sub=subject, com="my fridge hums"))
+        got = reads.thread("x", 7, 20)
+        self.assertEqual(got["posts"], [])
+        self.assertEqual(got["dropped"]["screened"], 1)
