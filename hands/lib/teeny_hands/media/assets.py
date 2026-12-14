@@ -208,11 +208,28 @@ def _micros(value: Any) -> int | None:
     if isinstance(value, int):
         return value if 0 <= value <= 2**63 - 1 else None
     if isinstance(value, str):
-        text = value.strip()
+        # Leading zeros carry no value: "00000000000000063000" is 63000, as the readers before this one read it.
+        text = value.strip().lstrip("0") or "0"
         if text.isascii() and text.isdigit() and len(text) <= 19:
             number = int(text)
             return number if number <= 2**63 - 1 else None
     return None
+
+
+def _whole_over(value: Any, cap: int) -> bool:
+    """A whole-number cost past cap, even one too big for the ledger to hold: an overflowing quote is
+    over every cap, not unreadable, so it cancels like any other over-cap quote instead of slipping
+    through as no quote at all."""
+    if isinstance(value, bool):
+        return False
+    if isinstance(value, int):
+        return value > cap
+    if isinstance(value, str):
+        text = value.strip().lstrip("0") or "0"
+        if text.isascii() and text.isdigit():
+            cap_text = str(cap)
+            return len(text) > len(cap_text) or (len(text) == len(cap_text) and text > cap_text)
+    return False
 
 
 def _prompt(body: Any, key: str = "prompt") -> str:
@@ -676,12 +693,13 @@ def generate_video(body: Any, api: Surplus | None = None, sleep=time.sleep) -> J
                     raise hand.HandError(f"video generation failed: {exc}") from None
                 job_id = str(job.get("id") or "")
                 quoted = _micros(job.get("estimated_cost_usdc"))
-                if quoted is not None and quoted > per_job:
+                if (quoted is not None and quoted > per_job) or _whole_over(job.get("estimated_cost_usdc"), per_job):
                     try:
                         api.call("DELETE", f"/v1/video/generations/{job_id}", timeout=30)
                     except SurplusError:
                         pass
-                    tried.append(f"{model}: quoted ${quoted / 1e6:.3f}, over the ${per_job / 1e6:.2f} cap")
+                    amount = f"${quoted / 1e6:.3f}" if quoted is not None else "past what the ledger can hold"
+                    tried.append(f"{model}: quoted {amount}, over the ${per_job / 1e6:.2f} cap")
                     continue
                 # No readable quote: the job is already made, so it counts
                 # at the cap until its bill lands, as a shot's does.

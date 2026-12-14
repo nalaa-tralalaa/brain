@@ -470,6 +470,21 @@ class MediaTest(unittest.TestCase):
             self.assertIsNone(assets._micros(bad), bad)
         self.assertEqual(assets._micros(" 63000 "), 63000)
         self.assertEqual(assets._micros(63000), 63000)
+        self.assertEqual(assets._micros("00000000000000063000"), 63000)
+        self.assertEqual(assets._micros("000"), 0)
+        # Overflow is over the cap, not unreadable.
+        self.assertTrue(assets._whole_over("9" * 400, 200000))
+        self.assertTrue(assets._whole_over(10**400, 200000))
+        self.assertTrue(assets._whole_over("000200001", 200000))
+        self.assertFalse(assets._whole_over("000200000", 200000))
+        self.assertFalse(assets._whole_over("nan", 200000))
+        self.assertFalse(assets._whole_over(-5, 200000))
+        # An overflowing quote cancels and the next model is tried, as a readable over-cap quote does.
+        self.api.quotes["longcat-distilled-image-to-video"] = "9" * 400
+        out = self.video()
+        self.assertEqual(out["asset"]["model"], "pixverse-c1-image-to-video")
+        self.assertIn(("DELETE", "/v1/video/generations/job-longcat-distilled-image-to-video", None), self.api.calls)
+        self.api.quotes.clear()
         # An unreadable quote: the made job counts at the $0.20 cap until
         # its readable bill lands.
         self.api.quotes["longcat-distilled-image-to-video"] = "nan"
