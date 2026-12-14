@@ -496,15 +496,23 @@ def sample(body: Any) -> Json:
     n = body.get("n", 2)
     max_tokens = body.get("max_tokens", 160)
     temperature = body.get("temperature", 0.9)
-    if not isinstance(n, int) or not 1 <= n <= 4 or not isinstance(max_tokens, int) or not 1 <= max_tokens <= 512 \
-            or not isinstance(temperature, (int, float)) or not 0 <= temperature <= 1.5:
+    # A bool is an int in Python, so a JSON true would pass as 1 (and a
+    # false temperature as 0.0): refuse bools by name, as _params and
+    # draft's pick already do, instead of sampling on a number nobody gave.
+    if isinstance(n, bool) or not isinstance(n, int) or not 1 <= n <= 4 \
+            or isinstance(max_tokens, bool) or not isinstance(max_tokens, int) or not 1 <= max_tokens <= 512 \
+            or isinstance(temperature, bool) or not isinstance(temperature, (int, float)) \
+            or not 0 <= temperature <= 1.5:
         raise hand.Refused("n is 1..4, max_tokens 1..512, temperature 0..1.5", rule="body")
     conn = _db()
     try:
         sampler, base, run_id = "", FREE_BASE, None
         if body.get("job") is not None:
+            # A true job is not run 1: a bool is no id here (export refuses
+            # one the same way), so it falls to the name lookup and finds none.
             row = conn.execute("SELECT * FROM tinker_runs WHERE id = ? OR name = ? ORDER BY id DESC LIMIT 1",
-                               (body["job"] if isinstance(body["job"], int) else -1, str(body["job"]))).fetchone()
+                               (body["job"] if isinstance(body["job"], int) and not isinstance(body["job"], bool)
+                                else -1, str(body["job"]))).fetchone()
             if row is None or row["status"] != "done":
                 raise hand.Refused(f"no finished run {body['job']!r}; see hands/tinker status", rule="job")
             sampler, base, run_id = row["sampler_path"], row["base"], row["id"]
@@ -686,7 +694,7 @@ def draft(body: Any) -> Json:
     pick = body.get("pick")
     if pick is not None and (isinstance(pick, bool) or not isinstance(pick, int) or not 1 <= pick <= 8):
         raise hand.Refused("pick is 1..8: how many of the best-hooked drafts to keep", rule="body")
-    if not isinstance(n, int) or not 1 <= n <= 8 or isinstance(temperature, bool) \
+    if isinstance(n, bool) or not isinstance(n, int) or not 1 <= n <= 8 or isinstance(temperature, bool) \
             or not isinstance(temperature, (int, float)) or not 0 <= temperature <= 1.5:
         raise hand.Refused("n is 1..8, temperature 0..1.5", rule="body")
     conn = _db()
