@@ -2,7 +2,7 @@
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { privateKeyToAccount } from "viem/accounts";
 import { signAndBroadcast } from "../../src/wallet/evm-chain.js";
 import { SpendLedger } from "../../src/wallet/ledger.js";
@@ -10,6 +10,29 @@ import type { EvmRpc } from "../../src/wallet/rpc.js";
 import { isSameLockFile, readJsonFile, withFileLock, writeFileAtomic } from "../../src/wallet/util.js";
 
 const tmp = (): string => mkdtempSync(join(tmpdir(), "wallet-util-"));
+
+// Lets one test stage the inode-reuse race inside reclaimIfStale: the
+// first stat of the moved-aside lock reports a fresh mtime on the same
+// inode, as if a fresh holder recreated its lock on the stale lock's
+// reused inode between the reclaim's stat and its rename. Everything
+// else is the real fs.
+const lockRace = vi.hoisted(() => ({ freshAsideOnce: false, linkBacks: 0 }));
+vi.mock("node:fs", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs")>();
+  const statSync = ((path: import("node:fs").PathLike, options?: import("node:fs").StatSyncOptions) => {
+    const stats = actual.statSync(path, options) as import("node:fs").Stats;
+    if (lockRace.freshAsideOnce && typeof path === "string" && path.endsWith(".stale")) {
+      lockRace.freshAsideOnce = false;
+      stats.mtimeMs += 61_000;
+    }
+    return stats;
+  }) as typeof actual.statSync;
+  const linkSync = ((existingPath: import("node:fs").PathLike, newPath: import("node:fs").PathLike) => {
+    lockRace.linkBacks += 1;
+    actual.linkSync(existingPath, newPath);
+  }) as typeof actual.linkSync;
+  return { ...actual, default: actual, statSync, linkSync };
+});
 
 describe("readJsonFile and the ledger readers", () => {
   it("rejects a blank file and a non-object root instead of reading them as no history", () => {
@@ -104,6 +127,26 @@ describe("withFileLock", () => {
     // Same inode and device, written 61s later: a fresh holder's lock.
     expect(isSameLockFile(stale, { ino: 42, dev: 7, mtimeMs: 62_000 })).toBe(false);
     expect(isSameLockFile(stale, { ino: 43, dev: 7, mtimeMs: 1_000 })).toBe(false);
+  });
+
+  it("links a moved lock back instead of dropping it when it is not the stale lock judged", async () => {
+    const dir = tmp();
+    const file = join(dir, "f.json");
+    writeFileSync(`${file}.lock`, "dead-holder");
+    const old = new Date(Date.now() - 120_000);
+    utimesSync(`${file}.lock`, old, old);
+    lockRace.freshAsideOnce = true;
+    lockRace.linkBacks = 0;
+    let ran = false;
+    await withFileLock(file, () => {
+      ran = true;
+    });
+    expect(ran).toBe(true);
+    // The first reclaim found the moved lock was not the stale one it
+    // judged (fresh mtime on the same inode) and linked it back; the
+    // retry then reclaimed the genuinely stale lock and took it.
+    expect(lockRace.linkBacks).toBe(1);
+    expect(readdirSync(dir)).toEqual([]);
   });
 });
 
