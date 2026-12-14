@@ -393,11 +393,14 @@ def _trim_trailing_punctuation(raw: str) -> str:
     return raw
 
 
-_REFERENCE_DESTINATION = re.compile(r"^ {0,3}\[[^\]\n]+\]:[  \t]*<?$")
+# A link label may hold an escaped bracket (`[ref\]]:` is a definition
+# whose label is "ref]"), so the label scan reads a backslash escape as
+# one character and only an unescaped `]` closes it.
+_REFERENCE_DESTINATION = re.compile(r"^ {0,3}\[(?:\\.|[^\\\]\n])+\]:[  \t]*<?$")
 # A reference definition's header line on its own: the destination may
 # stand on the next line, after the one line ending markdown allows
 # between the colon and the destination it states.
-_REFERENCE_HEADER = re.compile(r"^ {0,3}\[[^\]\n]+\]:[ \t]*<?\r?$")
+_REFERENCE_HEADER = re.compile(r"^ {0,3}\[(?:\\.|[^\\\]\n])+\]:[ \t]*<?\r?$")
 
 
 def _is_reference_destination(text: str, start: int) -> bool:
@@ -461,10 +464,12 @@ def _scan_plain_destination(text: str, start: int, opening: int) -> int | None:
     Parentheses belong to the destination in balanced pairs (escaped
     ones never count): at the opening depth a `)` ends it (closing
     an inline link at depth 1, unmatched before a reference
-    destination at depth 0). Whitespace, a title's quote, and the
-    characters the bare-link pattern also stops at end it at the
-    opening depth; ending deeper is no destination markdown states,
-    so the caller falls back to the bare reading."""
+    destination at depth 0). Only whitespace and control characters
+    end it at the opening depth (a title follows whitespace): GFM
+    lets brackets, braces and quotes stand inside a plain
+    destination, so stopping at one would judge a truncated URL.
+    Ending deeper is no destination markdown states, so the caller
+    falls back to the bare reading."""
     depth = opening
     at = start
     while at < len(text):
@@ -478,24 +483,27 @@ def _scan_plain_destination(text: str, start: int, opening: int) -> int | None:
             if depth == opening:
                 return at
             depth -= 1
-        elif char in " \t\n\r" or ord(char) < 0x20 or char in "<>\"\'[]{}":
+        elif char in " \t\n\r" or ord(char) < 0x20:
             return at if depth == opening else None
         at += 1
     return at if depth == opening else None
 
 
-def _scan_angle_destination(text: str, start: int, allow_space: bool) -> int | None:
+def _scan_angle_destination(text: str, start: int, allow_space: bool, escapes: bool = True) -> int | None:
     """Where an angle destination starting at `start` (just after
     `<`) ends: its first unescaped `>`, or None when a line ending,
     an unescaped `<`, or the end of the text comes first. A link's
     or definition's angle destination may hold spaces and any
     parentheses; an autolink's may hold neither spaces nor line
     endings, so a space there is no autolink and the caller falls
-    back to the bare reading."""
+    back to the bare reading. Backslash escapes are markdown's, and
+    an autolink is not markdown destination syntax: GFM reads no
+    escapes inside `<...>`, so with `escapes=False` a backslash is
+    an ordinary character and the first `>` closes the autolink."""
     at = start
     while at < len(text):
         char = text[at]
-        if char == "\\" and at + 1 < len(text) and text[at + 1] in _ASCII_PUNCTUATION:
+        if escapes and char == "\\" and at + 1 < len(text) and text[at + 1] in _ASCII_PUNCTUATION:
             at += 2
             continue
         if char == ">":
@@ -508,25 +516,33 @@ def _scan_angle_destination(text: str, start: int, allow_space: bool) -> int | N
     return None
 
 
-def _explicit_destination_end(text: str, start: int) -> int | None:
-    """Where the stated destination at `start` ends, whole: an
-    inline destination's balanced parentheses and an angle
-    destination's spaces belong to it, so the bare-link pattern,
-    which stops at the first parenthesis, does not say where it
-    ends. None when no destination is stated there, or the stated
-    one does not balance: the caller then reads the match as
+def _explicit_destination(text: str, start: int) -> tuple[int, str] | None:
+    """Where the stated destination at `start` ends, whole, and what
+    kind of destination states it: an inline destination's balanced
+    parentheses and an angle destination's spaces belong to it, so
+    the bare-link pattern, which stops at the first parenthesis,
+    does not say where it ends. The kind is "markdown" for a link's
+    or a definition's destination, whose backslash escapes are read,
+    and "autolink" for a standalone `<...>`, whose backslashes stay
+    literal. None when no destination is stated there, or the
+    stated one does not balance: the caller then reads the match as
     before."""
     inline = _inline_destination_open(text, start)
     if inline == "angle":
-        return _scan_angle_destination(text, start, allow_space=True)
+        end = _scan_angle_destination(text, start, allow_space=True)
+        return (end, "markdown") if end is not None else None
     if inline == "plain":
-        return _scan_plain_destination(text, start, opening=1)
+        end = _scan_plain_destination(text, start, opening=1)
+        return (end, "markdown") if end is not None else None
     if _is_reference_destination(text, start):
         if start and text[start - 1] == "<":
-            return _scan_angle_destination(text, start, allow_space=True)
-        return _scan_plain_destination(text, start, opening=0)
+            end = _scan_angle_destination(text, start, allow_space=True)
+        else:
+            end = _scan_plain_destination(text, start, opening=0)
+        return (end, "markdown") if end is not None else None
     if start and text[start - 1] == "<":
-        return _scan_angle_destination(text, start, allow_space=False)
+        end = _scan_angle_destination(text, start, allow_space=False, escapes=False)
+        return (end, "autolink") if end is not None else None
     return None
 
 
@@ -564,21 +580,35 @@ def find_links(text: str, code_is_code: bool = False) -> list[FoundLink]:
     found = []
     plain = deobfuscate(text)
     code = code_spans(plain) if code_is_code else []
-    for match in _URL_PATTERN.finditer(plain):
+    pos = 0
+    while True:
+        match = _URL_PATTERN.search(plain, pos)
+        if match is None:
+            break
         matched = match.group(0)
         start = match.start()
         # A stated markdown destination is judged exactly as written
         # and whole, escapes read: its balanced parentheses belong to
         # it, so "/coin/..(x)/.." is judged by the "/coin/" a browser
         # opens, not by the "/coin/.." the bare-link pattern stops
-        # at. Only a bare link in prose sheds sentence punctuation.
-        scan_end = _explicit_destination_end(plain, start)
-        if scan_end is not None and scan_end > start:
+        # at. A standalone autolink's backslashes stay literal: GFM
+        # reads no escapes inside `<...>`, so the URL parser, not
+        # markdown, says what its `\` opens. Only a bare link in
+        # prose sheds sentence punctuation.
+        scanned = _explicit_destination(plain, start)
+        if scanned is not None and scanned[0] > start:
+            scan_end, kind = scanned
             raw = plain[start:scan_end]
-            judged = _unescape_destination(raw)
+            judged = raw if kind == "autolink" else _unescape_destination(raw)
         else:
             raw = matched if _is_explicit_destination(plain, start, match.end()) else _trim_trailing_punctuation(matched)
             judged = raw
+        # Matching resumes after the whole consumed destination, not
+        # after the pattern's shorter match inside it: a name inside
+        # the destination ("(x.com)") is part of that link, never a
+        # second link of its own. A separate link after the closing
+        # delimiter still stands past the resume point and is found.
+        pos = max(match.end(), start + len(raw))
         if not raw:
             continue
         explicit = _has_scheme(judged) or judged[:4].lower() == "www."
