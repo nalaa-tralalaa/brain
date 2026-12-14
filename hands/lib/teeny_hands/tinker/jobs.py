@@ -160,11 +160,20 @@ def _params(body: Json) -> Json:
             raise hand.Refused(f"{key} is {low}..{high}", rule="params")
         return value
 
-    rank = int(num("rank", 32, 8, 64))
+    def whole(key: str, default: float, low: float, high: float) -> int:
+        # Epochs, rank and batch are counts: a fractional one (epochs 1.9)
+        # is not the whole number below it, so int() must not truncate it
+        # into a run nobody asked for. An integral float (2.0) is that count.
+        value = num(key, default, low, high)
+        if not float(value).is_integer():
+            raise hand.Refused(f"{key} is {low}..{high}", rule="params")
+        return int(value)
+
+    rank = whole("rank", 32, 8, 64)
     if rank not in RANKS:
         raise hand.Refused(f"rank is one of {RANKS}", rule="params")
-    return {"epochs": int(num("epochs", 2, 1, 5)), "lr": float(num("lr", 9e-5, 1e-6, 1e-3)), "rank": rank,
-            "batch": int(num("batch", 32, 4, 128))}
+    return {"epochs": whole("epochs", 2, 1, 5), "lr": float(num("lr", 9e-5, 1e-6, 1e-3)), "rank": rank,
+            "batch": whole("batch", 32, 4, 128)}
 
 
 def _check_line(line: bytes, where: str) -> None:

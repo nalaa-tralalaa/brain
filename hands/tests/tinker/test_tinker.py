@@ -183,6 +183,12 @@ class TrainTest(Scratch):
         self.assertEqual(self.train(epochs=9)[1]["rule"], "params")
         self.assertEqual(self.train(rank=12)[1]["rule"], "params")
         self.assertEqual(self.train(lr=True)[1]["rule"], "params")
+        # A fractional count is not the whole number below it: int() used
+        # to truncate epochs 2.5 to two epochs and rank 32.5 to rank 32.
+        self.assertEqual(self.train(epochs=2.5)[1]["rule"], "params")
+        self.assertEqual(self.train(rank=32.5)[1]["rule"], "params")
+        self.assertEqual(self.train(batch=32.9)[1]["rule"], "params")
+        self.assertEqual(self.train(epochs=2.0)[0], 0)
 
     def test_one_run_at_a_time_and_the_daily_cap(self):
         self.data()
