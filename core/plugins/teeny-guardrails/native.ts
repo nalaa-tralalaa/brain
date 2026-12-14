@@ -161,7 +161,8 @@ export class NativeState {
     }
   }
   /** Takes the playbook's lock for this run. Undefined when it is held (by this run, or now), else why not. */
-  begin(n: NativePolicy, runKey: string): Refusal
+  begin(n: NativePolicy, runKey: string): Refusal {
+    if (this.runs.has(runKey)) return undefined;
     const dir = this.lockDir(n.playbook);
     mkdirSync(join(this.stateDir, "locks"), { recursive: true, mode: 0o700 });
     for (let attempt = 0; attempt < 2; attempt++) {
