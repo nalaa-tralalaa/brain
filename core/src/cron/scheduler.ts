@@ -145,9 +145,12 @@ export function createCron(opts: CronOptions = {}): Cron {
             // The window is the answer's edge, not just where paging
             // stops: a page straddling the cutoff used to contribute its
             // pre-window runs too, so the history evolve compares held
-            // runs older than the fifteen days it reads.
+            // runs older than the fifteen days it reads. A run with
+            // neither ts nor runAtMs cannot be shown inside the window,
+            // so with a cutoff it is outside it too; with an explicit
+            // limit there is no window and it answers as before.
             const at = r.ts ?? r.runAtMs;
-            if (cutoff !== undefined && at !== undefined && at < cutoff) continue;
+            if (cutoff !== undefined && (at === undefined || at < cutoff)) continue;
             const jobId = r.jobId ?? id;
             if (jobId !== undefined) out.push(runView({ ...r, jobId }));
           }
