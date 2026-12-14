@@ -68,6 +68,10 @@ _URL = re.compile(
 _IPV6 = re.compile(r"\b(?:[0-9A-Fa-f]{1,4}:){7}[0-9A-Fa-f]{1,4}\b"
                    r"|\b(?:[0-9A-Fa-f]{1,4}:)*[0-9A-Fa-f]{1,4}::(?:[0-9A-Fa-f]{1,4}:)*[0-9A-Fa-f]{0,4}(?![0-9A-Za-z])"
                    r"|(?<![0-9A-Za-z_])::[0-9A-Fa-f]{1,4}(?::[0-9A-Fa-f]{1,4})*\b")
+#: A MAC address: six hex pairs on one separator. scrub and _IPV6 both miss
+#: it (no "::", not eight groups), so a poster's hardware address left the
+#: hand verbatim. A clock (three groups) never matches.
+_MAC = re.compile(r"(?<![0-9A-Fa-f])[0-9A-Fa-f]{2}([:-])(?:[0-9A-Fa-f]{2}\1){4}[0-9A-Fa-f]{2}(?![0-9A-Fa-f])")
 #: An IPv6 literal with an embedded dotted quad (RFC 4291 section 2.2):
 #: six hex groups then a dotted quad. scrub eats the quad first, so _IPV6
 #: never sees the whole address and the six groups leak; take it out
@@ -129,7 +133,7 @@ def plain(value: Any) -> str:
         line = EMAIL.sub("[address]", line)
         line = _EMBEDDED.sub("[host]", line)
         line = scrub(line, 10_000)
-        lines.append(_IPV6.sub("[host]", line))
+        lines.append(_MAC.sub("[address]", _IPV6.sub("[host]", line)))
     out: list[str] = []
     for line in lines:
         if line or (out and out[-1]):
