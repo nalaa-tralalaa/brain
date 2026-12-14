@@ -99,6 +99,14 @@ class PostQueueTest(unittest.TestCase):
         _, stats = self.run_tool("stats", "--now", T0)
         self.assertEqual(stats["total"], 0)
 
+    def test_add_refuses_an_expiry_at_or_before_now_with_no_ready(self):
+        for expiry in (T1, T2):
+            code, _ = self.run_tool("add", "notes/dead.md",
+                                    "--expires", expiry, "--now", T2)
+            self.assertEqual(code, 1)
+        _, stats = self.run_tool("stats", "--now", T2)
+        self.assertEqual(stats["total"], 0)
+
     def test_cap_carries_entry_as_waiting_and_records_the_miss(self):
         entry = self.add("notes/release.md", kind="release")
         code, data = self.run_tool("refused", entry["id"], "--reason", "cap", "--now", T1)
