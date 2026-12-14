@@ -440,6 +440,36 @@ class ChartTest(unittest.TestCase):
                     render.render(bad, path)  # type: ignore[arg-type]
                 self.assertFalse(path.exists())
 
+    def test_render_refuses_candles_whose_times_do_not_run_forwards(self) -> None:
+        # The numbers a post may quote are read off the first and last
+        # candle, so a window handed over newest first would quote its
+        # change backwards and draw mirrored; a repeated time is two
+        # candles claiming one moment, and a time that is no plain count
+        # cannot order the window at all.
+        path = render.path_for("tiny", 7)
+        t0 = int(T0 * 1000)
+        rising = [
+            (t0, 1.0, 1.2, 0.9, 1.1),
+            (t0 + 3_600_000, 1.1, 1.4, 1.0, 1.3),
+            (t0 + 7_200_000, 1.3, 1.9, 1.2, 1.8),
+        ]
+        out = render.render(rising, path)
+        self.assertEqual(out["change_pct"], 80.0)
+        path.unlink()
+        bad_inputs = [
+            list(reversed(rising)),
+            [rising[0], rising[1], rising[1]],
+            [("yesterday", 1.0, 1.2, 0.9, 1.1), rising[1]],
+            [(True, 1.0, 1.2, 0.9, 1.1), rising[1]],
+            [(0, 1.0, 1.2, 0.9, 1.1), rising[1]],
+            [(t0 + 0.5, 1.0, 1.2, 0.9, 1.1), rising[1]],
+        ]
+        for bad in bad_inputs:
+            with self.subTest(bad=bad):
+                with self.assertRaises(hand.Refused):
+                    render.render(bad, path)  # type: ignore[arg-type]
+                self.assertFalse(path.exists())
+
     def test_a_flat_window_is_centred_in_the_png(self) -> None:
         import struct
         import zlib
