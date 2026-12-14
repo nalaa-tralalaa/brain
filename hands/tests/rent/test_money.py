@@ -112,6 +112,27 @@ class AcceptTest(Hired):
         actions.accept({"job": 1, "application": "a7"})
         self.assertEqual(store.spent_today(store.db()), 4000 - 2360)
 
+    def test_a_hire_whose_cost_is_not_a_number_is_still_recorded(self) -> None:
+        # The hire exists on RentAHuman before its cost is read here: a
+        # NaN cost crashes int() and strands the job `posted` with the
+        # hire unrecorded, so poll keeps meeting a hire it cannot file.
+        # An unreadable cost records the hire on the posted total, which
+        # the caps already counted, with no extra charge read from it.
+        self.rah.on("accept_application", {"hireId": "h1", "cost": {"amount": float("nan"), "currency": "usd"}})
+        out = actions.accept({"job": 1, "application": "a7"})
+        self.assertEqual((out["status"], out["cost_cents"]), ("hired", None))
+        job = self.jobs()[0]
+        self.assertEqual((job["status"], job["hire_id"], job["extra_cents"]), ("hired", "h1", 0))
+
+    def test_a_hire_whose_cost_is_past_the_ledger_is_still_recorded(self) -> None:
+        # A cost past SQLite's INTEGER range dies at the update that
+        # records the hire, after RentAHuman has already hired.
+        self.rah.on("accept_application", {"hireId": "h1", "cost": {"amount": 10**400, "currency": "usd"}})
+        out = actions.accept({"job": 1, "application": "a7"})
+        self.assertEqual((out["status"], out["cost_cents"]), ("hired", None))
+        job = self.jobs()[0]
+        self.assertEqual((job["status"], job["hire_id"], job["extra_cents"]), ("hired", "h1", 0))
+
     def test_only_an_open_bounty_hires(self) -> None:
         actions.accept({"job": 1, "application": "a7"})
         with self.assertRaises(hand.Refused):

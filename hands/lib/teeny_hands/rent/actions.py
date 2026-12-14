@@ -231,11 +231,20 @@ def _idem(*parts: Any) -> str:
 
 
 def _amount(value: Any) -> int | None:
+    """A cost RentAHuman named, in cents, exactly: a whole number my
+    ledger can store, or None when it is not one. int() alone crashes
+    on NaN, truncates 1800.9 cents to 1800, and hands the ledger a
+    number past SQLite's INTEGER range only after the bounty or the
+    hire already exists, stranding the job unrecorded."""
     if isinstance(value, Mapping):
         value = value.get("amount")
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
+    if isinstance(value, int) and not isinstance(value, bool):
+        return value if -(2**63) <= value <= 2**63 - 1 else None
+    exact = _exact(value)
+    if exact is None or exact != exact.to_integral_value():
         return None
-    return int(value)
+    number = int(exact)
+    return number if -(2**63) <= number <= 2**63 - 1 else None
 
 
 def _fresh(conn, job_id: int) -> dict[str, Any]:

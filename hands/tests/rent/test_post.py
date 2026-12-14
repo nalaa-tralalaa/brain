@@ -39,6 +39,32 @@ class PostTest(Scratch):
         self.assertEqual([c.arguments.get("dryRun") for c in self.rah.made("create_bounty")], [True])
         self.assertEqual(self.jobs(), [])
 
+    def test_a_dry_run_cost_that_is_not_a_number_posts_nothing(self) -> None:
+        # A cost I cannot read exactly is no cost: NaN and infinity crash
+        # int(), a number past the ledger crashes the refusal that formats
+        # it, and 2360.9 cents truncated to 2360 would price the post
+        # under the caps on a number RentAHuman never said.
+        for total in (float("nan"), float("inf"), 10**400, 2360.9):
+            with self.subTest(total=total):
+                self.rah.on("create_bounty", create_bounty(total))
+                with self.assertRaises(hand.HandError) as caught:
+                    actions.post(dict(GOOD))
+                self.assertIn("gave no cost", str(caught.exception))
+                self.assertTrue(all(c.arguments.get("dryRun") for c in self.rah.made("create_bounty")))
+                self.assertEqual(self.jobs(), [])
+
+    def test_a_create_answer_with_an_unreadable_cost_still_lands(self) -> None:
+        # The bounty exists on RentAHuman before its answer is recorded
+        # here, so a cost that is not a number must not strand the job in
+        # `posting`: it lands on the dry run's total, which the caps
+        # already counted, with no extra charge read from the bad cost.
+        self.rah.on("create_bounty", lambda a: preview(2000) if a.get("dryRun") else created(
+            cost={"total": {"amount": float("nan"), "currency": "usd"}}))
+        out = actions.post(dict(GOOD))
+        self.assertEqual(out["status"], "posted")
+        [job] = self.jobs()
+        self.assertEqual((job["status"], job["bounty_id"], job["extra_cents"]), ("posted", "b1", 0))
+
     def test_the_day_cap_counts_what_was_posted_today(self) -> None:
         self.rah.on("create_bounty", create_bounty(2400))
         actions.post(dict(GOOD))
@@ -234,6 +260,16 @@ class CliTest(Scratch):
         self.assertNotIn(KEY, json.dumps(out))
 
 
+
+
+class AmountTest(Scratch):
+    def test_a_cost_is_read_exactly_or_not_at_all(self) -> None:
+        for value, want in ((2360, 2360), (2360.0, 2360), ({"amount": 2360}, 2360), (-5, -5),
+                            (True, None), ("2360", None), (None, None), (float("nan"), None),
+                            (float("inf"), None), (10**400, None), (1e308, None), (2360.9, None),
+                            ({"amount": float("nan")}, None)):
+            with self.subTest(value=value):
+                self.assertEqual(actions._amount(value), want)
 
 
 class StoreTest(Scratch):
