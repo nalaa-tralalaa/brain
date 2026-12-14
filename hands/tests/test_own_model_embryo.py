@@ -79,6 +79,15 @@ class WhatMayTrain(unittest.TestCase):
         self.assertEqual(clean.keep("it costs $2.50 today"), "price")
         self.assertEqual(clean.keep("it costs $1,234.56 today"), "price")
         self.assertEqual(clean.keep("sold for $12,345,678.90"), "price")
+        # A plain amount with no cents and no suffix is still a price:
+        # "$5" and "$100" trained while "$2.50" and "$5k" could not.
+        # Bare "$1" stays lore (test_the_lore_itself_may) and a dated
+        # "$1" stays a dated prophecy below, so the plain-amount
+        # patterns spare exactly $1.
+        self.assertEqual(clean.keep("it costs $5 today"), "price")
+        self.assertEqual(clean.keep("it costs $10 today"), "price")
+        self.assertEqual(clean.keep("sold for $100 today"), "price")
+        self.assertEqual(clean.keep("it costs $ 5 today"), "price")
         self.assertEqual(clean.keep("market cap is up"), "price")
         self.assertEqual(clean.keep("$1 by december, mark it"), "dated_prophecy")
 
