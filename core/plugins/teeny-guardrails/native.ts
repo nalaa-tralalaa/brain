@@ -3,7 +3,7 @@
 // (state/act/<name>/runs.jsonl). A native run is an agent turn, so the same three live here, under the same
 // paths: a playbook switched between bin/act and native keeps its day's count, and bin/act and a native run
 // of one playbook cannot overlap. before_tool_call calls `begin` and `reserve`; agent_end calls `end`.
-import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
 import type { NativePolicy } from "./policy.js";
@@ -114,12 +114,17 @@ export class NativeState {
       return !mine || mine.playbook !== playbook || this.now() - mine.startedMs > MAX_RUN_MS;
     }
     try {
-          process.kill(owner.pid, 0);
+      process.kill(owner.pid, 0);
     } catch (e) {
-      return (e as NodeJS.ErrnoException).code !== "EPERM";
-    }    
-      // The pid answering is not the owner if it started at a different
-      // time: the owner died and its pid was reused, and bin/act's
+      // ESRCH: no such process, the owner is gone. EPERM: the pid exists
+      // but belongs to another user, which proves existence, not
+      // ownership: a dead owner's pid reused by another user's process
+      // answers EPERM, so the start-time comparison below must still run
+      // or that lock wedges forever. /proc/<pid>/stat stays readable.
+      if ((e as NodeJS.ErrnoException).code !== "EPERM") return true;
+    }
+    // The pid answering is not the owner if it started at a different
+    // time: the owner died and its pid was reused, and bin/act's
     // lock_stale compares the start times for exactly this. "-" (a start
     // time that could not be read, on either side) proves nothing.
     const current = this.startOf(owner.pid);
@@ -134,27 +139,53 @@ export class NativeState {
   */
   private takeover(dir: string, playbook: string): boolean {
     const guard = `${dir}.takeover`;
+    const token = `${this.pid}:${this.now()}:${Math.random().toString(36).slice(2)}`;
+    const tokenFile = join(guard, "owner");
+    const holdsGuard = (): boolean => {
+      try {
+        return readFileSync(tokenFile, "utf8") === token;
+      } catch {
+        return false;
+      }
+    };
     try {
       mkdirSync(guard, { mode: 0o700 });
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
-                 try {
-                   if (this.now() - statSync(guard).mtimeMs <= TAKEOVER_DEBRIS_MS) return false;
-                   rmSync(guard, { recursive: true, force: true });
-                   mkdirSync(guard, { mode: 0o700 });
-                 } catch {
-                   return false;
+      try {
+        // Debris is a guard a minute old with no fresh holder token. The
+        // identity (inode + mtime) is rechecked right before removal: a
+        // guard another run has just created in place of the debris must
+        // never be deleted on the strength of the earlier age reading.
+        const seen = statSync(guard);
+        if (this.now() - seen.mtimeMs <= TAKEOVER_DEBRIS_MS) return false;
+        try {
+          if (this.now() - statSync(tokenFile).mtimeMs <= TAKEOVER_DEBRIS_MS) return false;
+        } catch {
+          // No token file: debris from a holder that died before writing one.
+        }
+        const again = statSync(guard);
+        if (again.ino !== seen.ino || again.mtimeMs !== seen.mtimeMs) return false;
+        rmSync(guard, { recursive: true, force: true });
+        mkdirSync(guard, { mode: 0o700 });
+      } catch {
+        return false;
       }
     }
     try {
+      // Mark the guard ours, and verify the mark before clearing the
+      // lock: if another run replaced the guard in the meantime, its
+      // mark differs and this run must not clear the lock.
+      writeFileSync(tokenFile, token, { mode: 0o600 });
       if (!this.stale(dir, playbook)) return false;
+      if (!holdsGuard()) return false;
       const old = this.ownerOf(dir)?.run;
       if (old) this.runs.delete(old);
       rmSync(dir, { recursive: true, force: true });
       return true;
     } finally {
       try {
-        rmdirSync(guard);
+        if (holdsGuard()) rmSync(guard, { recursive: true, force: true });
       } catch {
         // A guard that cannot be removed ages out as debris.
       }
