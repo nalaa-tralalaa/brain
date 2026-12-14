@@ -75,6 +75,13 @@ class OpenTest(GiveawayCase):
         self.refused("format", format="challenge", winners=1)
         self.refused("deadline", deadline=iso(T0 + 60))
         self.refused("deadline", deadline=iso(T0 + 31 * DAY))
+        # Not a time at all: NaN slips past both comparisons in the gate
+        # (and sqlite stores it as NULL, after the announcement posts),
+        # and a number too big to read as a float is no deadline either.
+        self.refused("deadline", deadline=float("nan"))
+        self.refused("deadline", deadline=float("inf"))
+        self.refused("deadline", deadline=10**400)
+        self.refused("deadline", deadline="9" * 400)
         self.refused("tag", text="a giveaway with no tag")
         self.refused("tag", text="drop #2 is not the next round")
         self.refused("fields", pay_to="someone")
@@ -86,9 +93,22 @@ class OpenTest(GiveawayCase):
         self.refused("deadline", deadline=None, deadline_hours=0)
         self.refused("deadline", deadline=None, deadline_hours=24 * 30 + 1)
         self.refused("deadline", deadline=None, deadline_hours="48")
+        self.refused("deadline", deadline=None, deadline_hours=10**400)
         self.refused("deadline", deadline=iso(DEADLINE), deadline_hours=48)
         out = rounds.open_round(self.open_body(deadline=None, deadline_hours=48))
         self.assertEqual(out["round"]["deadline"], publish.iso(T0 + 48 * HOUR))
+
+    def test_a_deadline_that_is_not_a_time_posts_nothing(self):
+        # The announcement goes out before the round is recorded, so a
+        # deadline that only fails at the insert would leave a public
+        # post for a round that does not exist. It refuses up front.
+        for bad in (float("nan"), float("inf"), 10**400, "9" * 400):
+            self.refused("deadline", deadline=bad)
+        self.assertFalse(self.web.writes())
+        self.assertEqual(rounds.status()["rounds"], [])
+        for value in (float("nan"), float("inf"), 10**400, "9" * 400, True):
+            self.assertIsNone(rounds._ts(value), value)
+        self.assertEqual(rounds._ts(DEADLINE), DEADLINE)
 
     def test_open_posts_and_returns_the_tag(self):
         out = rounds.open_round(self.open_body())
@@ -120,6 +140,10 @@ class OpenTest(GiveawayCase):
         conn.execute("INSERT INTO stats (date, source, metric, value, at) VALUES ('2026-09-14', 'x', 'followers', 800, ?)", (T0,))
         conn.close()
         self.refused("threshold", format="milestone", threshold=800)
+        # A threshold my ledger cannot store refuses before anything posts,
+        # not at the insert after the announcement is out.
+        self.refused("threshold", format="milestone", threshold=10**400)
+        self.assertFalse(self.web.writes())
         self.refused("threshold", format="milestone")
         self.refused("threshold", threshold=900)
         out = rounds.open_round(self.open_body(format="milestone", threshold=1000))

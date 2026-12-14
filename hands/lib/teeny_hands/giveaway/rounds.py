@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import datetime as _dt
 import json
+import math
 import re
 import sqlite3
 from typing import Any, Mapping
@@ -61,11 +62,26 @@ _OPEN_FIELDS = {"format", "pool_tiny", "winners", "best_reply_tiny", "prompt", "
 
 
 def _ts(value: Any) -> float | None:
+    """A deadline from the open body, or None when it is not a time: NaN
+    slips past both comparisons in the deadline gate (and sqlite stores
+    it as NULL, after the announcement has posted), and a number too
+    big to read as a float is no time either."""
     if isinstance(value, (int, float)) and not isinstance(value, bool):
-        return float(value)
+        try:
+            at = float(value)
+        except OverflowError:
+            return None
+        return at if math.isfinite(at) else None
     if isinstance(value, str) and re.fullmatch(r"\d+(\.\d+)?", value.strip()):
-        return float(value)
-    return eligibility.epoch(value.strip()) if isinstance(value, str) else None
+        at = float(value)
+        return at if math.isfinite(at) else None
+    if not isinstance(value, str):
+        return None
+    try:
+        at = eligibility.epoch(value.strip())
+    except (OverflowError, OSError, ValueError):
+        return None
+    return at if at is not None and math.isfinite(at) else None
 
 
 def _round(conn: sqlite3.Connection, round_id: int) -> sqlite3.Row:
@@ -205,7 +221,10 @@ def _check_open(conn: sqlite3.Connection, body: Mapping[str, Any], the_caps: cap
     if hours is not None:
         if isinstance(hours, bool) or not isinstance(hours, int):
             raise hand.Refused("deadline_hours is a whole number of hours", rule="deadline")
-        deadline = now + hours * store.HOUR
+        try:
+            deadline = now + hours * store.HOUR
+        except OverflowError:
+            raise hand.Refused("deadline_hours is a whole number of hours", rule="deadline") from None
     else:
         deadline = _ts(body.get("deadline"))
     if deadline is None or deadline < now + store.HOUR or deadline > now + MAX_DEADLINE_DAYS * store.DAY:
@@ -215,6 +234,8 @@ def _check_open(conn: sqlite3.Connection, body: Mapping[str, Any], the_caps: cap
         threshold = body.get("threshold")
         if isinstance(threshold, bool) or not isinstance(threshold, int):
             raise hand.Refused("a milestone names its follower threshold, a whole number", rule="threshold")
+        if threshold > 2**63 - 1:
+            raise hand.Refused("a milestone threshold is a follower count my ledger can store", rule="threshold")
         current = _followers()
         if threshold <= current:
             raise hand.Refused(f"the threshold must be above today's {current} followers", rule="threshold", followers=current)
