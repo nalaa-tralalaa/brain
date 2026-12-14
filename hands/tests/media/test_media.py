@@ -459,6 +459,30 @@ class MediaTest(unittest.TestCase):
         self.assertEqual(out["asset"]["model"], "pixverse-c1-image-to-video")
         self.assertIn(("DELETE", "/v1/video/generations/job-longcat-distilled-image-to-video", None), self.api.calls)
 
+    def test_a_video_cost_that_is_not_a_cost_counts_at_the_cap_not_as_a_crash(self):
+        # The estimate is read after the job is already made, and the bill
+        # after the clip is already written: a cost that is not a whole
+        # number of micros must not crash either read, strand the job, or
+        # hand budget back as a negative cost.
+        for bad in ("nan", "inf", "12.5", "-500000", "9" * 400):
+            self.assertIsNone(assets._micros(bad), bad)
+        for bad in (True, -1, 1.5, float("nan"), float("inf"), 10**400, None):
+            self.assertIsNone(assets._micros(bad), bad)
+        self.assertEqual(assets._micros(" 63000 "), 63000)
+        self.assertEqual(assets._micros(63000), 63000)
+        # An unreadable quote: the made job counts at the $0.20 cap until
+        # its readable bill lands.
+        self.api.quotes["longcat-distilled-image-to-video"] = "nan"
+        out = self.video()
+        self.assertEqual(out["asset"]["cost_usd"], 0.072)
+        self.assertFalse(out["asset"]["cost_estimated"])
+        # An unreadable bill: the clip is done on the quote that stood.
+        self.api.quotes.clear()
+        self.api.usage["job-longcat-distilled-image-to-video"] = "inf"
+        out = self.video()
+        self.assertEqual(out["asset"]["cost_usd"], 0.063)
+        self.assertTrue(out["asset"]["cost_estimated"])
+
     def test_a_failed_job_falls_to_the_next_model_and_costs_nothing(self):
         self.api.jobs["longcat-distilled-image-to-video"] = ["running", "failed"]
         out = self.video()

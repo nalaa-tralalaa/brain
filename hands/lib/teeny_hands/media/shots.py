@@ -205,13 +205,7 @@ def at_least(floor: float, sold: list[int] | None) -> int | None:
 
 
 def _micros(value: Any) -> int | None:
-    if isinstance(value, bool):
-        return None
-    if isinstance(value, int):
-        return value if value >= 0 else None
-    if isinstance(value, str) and value.strip().isascii() and value.strip().isdigit():
-        return int(value.strip())
-    return None
+    return assets._micros(value)
 
 
 def _refusal(text: str) -> bool:

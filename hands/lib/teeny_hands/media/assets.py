@@ -196,6 +196,25 @@ def _usd(name: str, default: str) -> int:
     return int(round(value * 1_000_000))
 
 
+def _micros(value: Any) -> int | None:
+    """A micro-USDC cost Surplus named, exactly, or None: a whole number
+    of micros, as a number or its plain digits, from 0 to what the ledger
+    can hold. int() alone crashes on NaN, infinity and "12.5", reads a
+    negative quote as budget handed back, and passes a number too big
+    for the ledger (or for the over-cap message's arithmetic) through
+    to crash after the job is already made or paid for."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value if 0 <= value <= 2**63 - 1 else None
+    if isinstance(value, str):
+        text = value.strip()
+        if text.isascii() and text.isdigit() and len(text) <= 19:
+            number = int(text)
+            return number if number <= 2**63 - 1 else None
+    return None
+
+
 def _prompt(body: Any, key: str = "prompt") -> str:
     if not isinstance(body, dict) or not isinstance(body.get(key), str) or not body[key].strip():
         raise hand.Refused(f"generate needs a {key}")
@@ -656,14 +675,17 @@ def generate_video(body: Any, api: Surplus | None = None, sleep=time.sleep) -> J
                     _finish(conn, video_id, status="failed", model=model, error=str(exc))
                     raise hand.HandError(f"video generation failed: {exc}") from None
                 job_id = str(job.get("id") or "")
-                estimate = int(job.get("estimated_cost_usdc") or 0)
-                if estimate > per_job:
+                quoted = _micros(job.get("estimated_cost_usdc"))
+                if quoted is not None and quoted > per_job:
                     try:
                         api.call("DELETE", f"/v1/video/generations/{job_id}", timeout=30)
                     except SurplusError:
                         pass
-                    tried.append(f"{model}: quoted ${estimate / 1e6:.3f}, over the ${per_job / 1e6:.2f} cap")
+                    tried.append(f"{model}: quoted ${quoted / 1e6:.3f}, over the ${per_job / 1e6:.2f} cap")
                     continue
+                # No readable quote: the job is already made, so it counts
+                # at the cap until its bill lands, as a shot's does.
+                estimate = quoted if quoted is not None else per_job
                 with hand.transaction(conn):
                     conn.execute(
                         "UPDATE media_assets SET model = ?, job_id = ?, cost_micro = ? WHERE id = ?",
@@ -688,13 +710,14 @@ def generate_video(body: Any, api: Surplus | None = None, sleep=time.sleep) -> J
                     continue
                 path = _media_dir() / f"video-{video_id}.mp4"
                 path.write_bytes(data)
-                actual = (result.get("usage") or {}).get("buyer_cost_usdc")
+                usage = result.get("usage")
+                actual = _micros(usage.get("buyer_cost_usdc")) if isinstance(usage, dict) else None
                 _finish(
                     conn,
                     video_id,
                     status="done",
                     path=str(path.relative_to(hand.root())),
-                    cost_micro=int(actual) if actual is not None else estimate,
+                    cost_micro=actual if actual is not None else estimate,
                     estimated=0 if actual is not None else 1,
                 )
                 return {"asset": _public(conn.execute("SELECT * FROM media_assets WHERE id = ?", (video_id,)).fetchone()), "still": still}
