@@ -2053,13 +2053,20 @@ def _follow_up(intent: Mapping[str, Any], parked: list[str]) -> Json:
     """A reminder. Without a ref of its own, set while exactly one answer
     stands refused (in this beat or the last), it is about that answer."""
     hours = intent.get("in_hours")
-    if not isinstance(hours, (int, float)):
+    if isinstance(hours, bool) or not isinstance(hours, (int, float)):
         raise ValueError("needs in_hours")
+    try:
+        due_at = hand.now() + float(hours) * 3600
+    except OverflowError:
+        # A whole number of hours too large for a float is not a number of
+        # hours: refused here (carry_out catches ValueError), it cannot
+        # take the beat down with it, as the stimuli verb already refuses it.
+        raise ValueError("needs in_hours") from None
     about = _text(intent, "about")
     ref = intent.get("ref").strip() if isinstance(intent.get("ref"), str) and intent["ref"].strip() else None
     if ref is None and len(set(parked)) == 1:
         ref = parked[0]
-    return stimuli.follow_up(hand.now() + float(hours) * 3600, about, ref=ref)
+    return stimuli.follow_up(due_at, about, ref=ref)
 
 
 def _drop_follow_up(intent: Mapping[str, Any], parked: list[str] = ()) -> Json:

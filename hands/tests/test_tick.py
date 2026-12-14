@@ -2601,6 +2601,24 @@ class TickTest(unittest.TestCase):
         self.tick()
         self.assertIn("did ana ship?", self.chats()[-1]["message"])
 
+    def test_a_follow_up_hours_that_is_not_a_number_sets_no_reminder(self):
+        # True used to read as one hour: float(True) laundered it past the
+        # stimuli guard, so a malformed intent quietly set a reminder. A
+        # whole number of hours too large for a float raised OverflowError
+        # out of carry_out (which catches ValueError and HandError, not
+        # that), killing the beat after its batch was settled and losing
+        # every later intent. Both are refused like a missing in_hours, as
+        # the stimuli verb already refuses them, and the beat carries on.
+        stimuli.add("x", "mention", "111", "will ship friday", who="ana")
+        self.answer({"thought": "", "intents": [
+            {"do": "follow_up", "in_hours": True, "about": "did ana ship?"},
+            {"do": "follow_up", "in_hours": 10**400, "about": "did ana ship?"},
+            {"do": "follow_up", "in_hours": 48, "about": "did ana ship?"},
+        ]})
+        got = self.tick()
+        self.assertEqual([r["status"] for r in got["results"]], ["refused", "refused", "done"])
+        self.assertEqual(len(stimuli.follow_ups()["follow_ups"]), 1)
+
     # --- stale follow-ups -------------------------------------------------
 
     def at(self, offset: float) -> None:
