@@ -148,26 +148,49 @@ def project(pid: str | None) -> Json:
     }
 
 
+def _job_text(value: Any) -> str | None:
+    """A job field read exactly: text, or None. The job is the terms a
+    contributor works to, taken on trust here, so a headline sent as a
+    number or a required-tests field sent as a list reached the reader
+    as the headline and the tests they are not."""
+    return value if isinstance(value, str) else None
+
+
+def _job_revision(value: Any) -> int | None:
+    """The revision the job stands at, read as a write's base reads one:
+    an integer, never a bool, or None."""
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+def _job_links(value: Any) -> Json | None:
+    """The job's links: an object of names to URLs, or None, the shape
+    post-job requires of the edit."""
+    if isinstance(value, Mapping) and all(isinstance(v, str) for v in value.values()):
+        return dict(value)
+    return None
+
+
 def job(pid: str | None) -> Json:
     pid = client.project_id(pid)
     got = _cached_project(pid)
     manifest = got["project"]
     contribution = manifest.get("contribution") if isinstance(manifest.get("contribution"), Mapping) else {}
+    terms = {key: _job_text(value) for key, value in contribution.items()}
     return {
-        "project": manifest.get("id", pid),
-        "revision": got.get("revision"),
-        "status": manifest.get("status"),
-        "name": manifest.get("name"),
-        "eyebrow": manifest.get("eyebrow"),
-        "headline": manifest.get("headline"),
-        "description": manifest.get("description"),
-        "approvedScope": contribution.get("approvedScope"),
-        "requiredTests": contribution.get("requiredTests"),
-        "contributionGuide": contribution.get("contributionGuide"),
-        "supportedTasks": contribution.get("supportedTasks"),
-        "contribution": dict(contribution),
+        "project": _job_text(manifest.get("id")) or pid,
+        "revision": _job_revision(got.get("revision")),
+        "status": _job_text(manifest.get("status")),
+        "name": _job_text(manifest.get("name")),
+        "eyebrow": _job_text(manifest.get("eyebrow")),
+        "headline": _job_text(manifest.get("headline")),
+        "description": _job_text(manifest.get("description")),
+        "approvedScope": terms.get("approvedScope"),
+        "requiredTests": terms.get("requiredTests"),
+        "contributionGuide": terms.get("contributionGuide"),
+        "supportedTasks": terms.get("supportedTasks"),
+        "contribution": terms,
         "repositories": _repositories(manifest),
-        "links": manifest.get("links"),
+        "links": _job_links(manifest.get("links")),
     }
 
 

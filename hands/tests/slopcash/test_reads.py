@@ -76,6 +76,35 @@ class JobTest(Scratch):
         self.assertEqual(out["repositories"][0]["branch"], "main")
         self.assertEqual((out["revision"], out["status"]), (3, "paused"))
 
+    def test_a_job_field_that_is_not_its_shape_reads_as_absent(self):
+        # The job is the terms a contributor works to: a headline or a
+        # required-tests field sent as a number or a list reached the
+        # reader as the headline and the tests they are not, and links
+        # sent as bare text as the object they are not. Well-formed
+        # fields read as before (the job above), empty text included.
+        self.assertEqual((reads._job_text("h"), reads._job_text("")), ("h", ""))
+        self.assertEqual(
+            (reads._job_text(5), reads._job_text(["h"]), reads._job_text(True), reads._job_text({"x": 1})),
+            (None, None, None, None))  # fmt: skip
+        self.assertEqual((reads._job_revision(3), reads._job_revision("3"), reads._job_revision(True)), (3, None, None))
+        self.assertEqual(reads._job_links({"repository": "https://x"}), {"repository": "https://x"})
+        self.assertEqual(
+            (reads._job_links("https://x"), reads._job_links({"repository": 5}), reads._job_links(None)),
+            (None, None, None))  # fmt: skip
+        live = manifest()
+        live["id"] = 5
+        live["status"] = ["paused"]
+        live["headline"] = 5
+        live["links"] = "https://github.com/teenydroid/brain"
+        live["contribution"]["requiredTests"] = ["t"]
+        self.a_project(live, revision="3")
+        out = reads.job(None)
+        self.assertEqual((out["project"], out["revision"], out["status"]), (PROJECT, None, None))
+        self.assertEqual((out["headline"], out["requiredTests"], out["links"]), (None, None, None))
+        self.assertEqual(out["contribution"]["requiredTests"], None)
+        self.assertEqual(out["contribution"]["approvedScope"], live["contribution"]["approvedScope"])
+        self.assertEqual(out["description"], live["description"])
+
 
 class JobsTest(Scratch):
     def setUp(self):
