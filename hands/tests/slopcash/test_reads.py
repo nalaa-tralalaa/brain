@@ -191,6 +191,43 @@ class SubmissionTest(Scratch):
             comment(1, SLOPBOT, "**Slopbot review started**"), comment(2, "ana", "hi"), comment(3, SLOPBOT, SLOPBOT_REVIEW),
         ])  # fmt: skip
 
+    def test_a_check_field_that_is_not_its_word_is_no_verdict_not_success(self):
+        # A head's checks are gate facts: a state or conclusion GitHub did
+        # not send as one of its words is no verdict. The old read called
+        # any head with checks reported success unless a word matched
+        # exactly, so a stateless status, a conclusion sent as a list, and
+        # a failure spelled "FAILURE" all read as passing, and a passing
+        # run spelled "Completed" read as still running.
+        self.assertEqual(reads._check_text("success"), "success")
+        for unusable in (5, True, ["success"], {"s": 1}, None):
+            self.assertIsNone(reads._check_text(unusable), unusable)
+        self.assertEqual(reads._check_word("FAILURE"), "failure")
+        self.assertIsNone(reads._check_word(None))
+        sha = "a" * 40
+        self.gh.route("GET", f"/repos/{REPO}/commits/{sha}/status",
+                      {"statuses": [{"context": 5, "state": 5}]})
+        self.gh.route("GET", f"/repos/{REPO}/commits/{sha}/check-runs",
+                      {"check_runs": [{"name": {"x": 1}, "status": "completed", "conclusion": ["failure"]}]})
+        checks = reads._checks(REPO, sha)
+        self.assertEqual(checks["state"], "pending")
+        self.assertEqual(checks["statuses"], [{"context": None, "state": None}])
+        self.assertEqual(checks["check_runs"], [{"name": None, "status": "completed", "conclusion": None}])
+        self.gh.route("GET", f"/repos/{REPO}/commits/{sha}/status",
+                      {"statuses": [{"context": "ci", "state": "Failure"}]})
+        self.gh.route("GET", f"/repos/{REPO}/commits/{sha}/check-runs",
+                      {"check_runs": [{"name": "spine", "status": "Completed", "conclusion": "success"}]})
+        self.assertEqual(reads._checks(REPO, sha)["state"], "failure")
+        self.gh.route("GET", f"/repos/{REPO}/commits/{sha}/status",
+                      {"statuses": [{"context": "ci", "state": "SUCCESS"}]})
+        self.gh.route("GET", f"/repos/{REPO}/commits/{sha}/check-runs",
+                      {"check_runs": [{"name": "spine", "status": "COMPLETED", "conclusion": "Success"}]})
+        self.assertEqual(reads._checks(REPO, sha)["state"], "success")
+        self.gh.route("GET", f"/repos/{REPO}/commits/{sha}/status",
+                      {"statuses": [{"context": "ci", "state": "success"}]})
+        self.gh.route("GET", f"/repos/{REPO}/commits/{sha}/check-runs",
+                      {"check_runs": [{"name": "spine", "status": "completed", "conclusion": "neutral"}]})
+        self.assertEqual(reads._checks(REPO, sha)["state"], "success")
+
     def test_one_pull_request_in_full_with_the_gate_facts(self):
         out = reads.submission(7, None)
         self.assertEqual((out["number"], out["repo"], out["author"]), (7, REPO, "ana"))

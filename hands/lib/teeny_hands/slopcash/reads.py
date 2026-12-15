@@ -286,6 +286,20 @@ def submissions(state: str, max_results: int, repo: str | None = None) -> Json:
     return {"project": pid, "state": state, "submissions": rows}
 
 
+def _check_text(value: Any) -> str | None:
+    """A check field read as text, or None: GitHub sends a context, a name,
+    a state, a status and a conclusion as text, so anything else is no
+    field, not a state or a conclusion it is not."""
+    return value if isinstance(value, str) else None
+
+
+def _check_word(text: str | None) -> str | None:
+    """A deciding check word read exactly: the text case-folded (GitHub's
+    words are lowercase, and a cased spelling is the same word), or None
+    when there is no text to read."""
+    return text.casefold() if text is not None else None
+
+
 def _checks(repo: str, sha: str) -> Json:
     status = client.github_get(f"/repos/{repo}/commits/{sha}/status")
     runs = client.github_get(f"/repos/{repo}/commits/{sha}/check-runs", [("per_page", "100")])
@@ -297,13 +311,25 @@ def _checks(repo: str, sha: str) -> Json:
         {"name": r.get("name"), "status": r.get("status"), "conclusion": r.get("conclusion")}
         for r in (runs.get("check_runs") if isinstance(runs, Mapping) else None) or [] if isinstance(r, Mapping)
     ]  # fmt: skip
+    # Each field read as text or not at all: a field GitHub did not send as
+    # text is reported as absent, never as the value it was sent as.
+    statuses = [{"context": _check_text(s["context"]), "state": _check_text(s["state"])} for s in statuses]
+    check_runs = [{"name": _check_text(r["name"]), "status": _check_text(r["status"]), "conclusion": _check_text(r["conclusion"])} for r in check_runs]
+    states = [_check_word(s["state"]) for s in statuses]
+    run_statuses = [_check_word(r["status"]) for r in check_runs]
+    conclusions = [_check_word(r["conclusion"]) for r in check_runs]
     bad = ("failure", "timed_out", "cancelled", "action_required", "startup_failure")
-    if any(s["state"] in ("failure", "error") for s in statuses) or any(r["conclusion"] in bad for r in check_runs):
+    if any(state in ("failure", "error") for state in states) or any(c in bad for c in conclusions):
         overall = "failure"
-    elif any(s["state"] == "pending" for s in statuses) or any(r["status"] != "completed" for r in check_runs):
+    elif any(state == "pending" for state in states) or any(s != "completed" for s in run_statuses):
         overall = "pending"
-    elif statuses or check_runs:
+    elif (statuses or check_runs) and all(state == "success" for state in states) \
+            and all(c in ("success", "neutral", "skipped", "stale") for c in conclusions):
         overall = "success"
+    elif statuses or check_runs:
+        # Checks were reported, but some state or conclusion cannot be read
+        # as passing: the verdict is not settled, never success.
+        overall = "pending"
     else:
         overall = "none"
     return {"state": overall, "statuses": statuses, "check_runs": check_runs}
