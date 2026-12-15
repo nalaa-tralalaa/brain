@@ -78,8 +78,19 @@ def _repositories(manifest: Mapping[str, Any]) -> list[Json]:
     out = []
     for entry in manifest.get("repositories") or []:
         if isinstance(entry, Mapping) and isinstance(entry.get("id"), str):
-            out.append({"repo": entry["id"], "branch": entry.get("integrationBranch"), "url": entry.get("githubUrl")})
+            out.append({"repo": entry["id"], "branch": _entry_text(entry.get("integrationBranch")),
+                        "url": _entry_text(entry.get("githubUrl"))})  # fmt: skip
     return out
+
+
+def _entry_text(value: Any) -> str | None:
+    """A listed entry's field read exactly: the text slop.cash sent, or
+    None. The entry itself already read exactly (a repository entry only
+    counts with a text id, a job entry only matches on a text login), but
+    its own fields still reached the operator raw, so a branch sent as a
+    number or a headline sent as an object was reported as the branch
+    and headline they are not."""
+    return value if isinstance(value, str) else None
 
 
 def _dig(value: Any, *keys: str) -> Any:
@@ -181,8 +192,8 @@ def jobs(steward: str | None) -> Json:
             continue
         login = _dig(entry, "steward", "github", "login")
         if isinstance(login, str) and login.lower() == who.lower():
-            found.append({"project": entry.get("id"), "name": entry.get("name"),
-                          "status": entry.get("status"), "headline": entry.get("headline")})  # fmt: skip
+            found.append({"project": _entry_text(entry.get("id")), "name": _entry_text(entry.get("name")),
+                          "status": _entry_text(entry.get("status")), "headline": _entry_text(entry.get("headline"))})  # fmt: skip
     return {"steward": who, "jobs": found}
 
 

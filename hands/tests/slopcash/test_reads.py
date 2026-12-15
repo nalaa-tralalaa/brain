@@ -33,6 +33,25 @@ class ProjectTest(Scratch):
         self.assertIn(REPO, out["next_step"])
         self.assertIn("hands/slopcash check", out["next_step"])
 
+    def test_a_repository_field_that_is_not_text_reads_as_absent(self):
+        # A repository entry counts only with a text id, but its branch
+        # and url reached the operator raw: a branch sent as a number
+        # or a url sent as a list was reported as the branch and url
+        # they are not, on the answers that say where the work lands.
+        # Well-formed entries read as before (the reads above), empty
+        # text included.
+        self.assertEqual((reads._entry_text("main"), reads._entry_text("")), ("main", ""))
+        self.assertEqual(
+            (reads._entry_text(5), reads._entry_text(["main"]), reads._entry_text(True), reads._entry_text({"b": 1})),
+            (None, None, None, None))  # fmt: skip
+        live = manifest()
+        live["repositories"] = [{**live["repositories"][0], "integrationBranch": 5, "githubUrl": ["https://github.com/teenydroid/brain"]}]
+        self.a_project(live)
+        out = reads.project(PROJECT)
+        self.assertEqual(out["repositories"], [{"repo": REPO, "branch": None, "url": None}])
+        self.assertEqual(reads.job(PROJECT)["repositories"], [{"repo": REPO, "branch": None, "url": None}])
+
+
     def test_an_active_project_needs_nothing(self):
         live = manifest()
         live["status"] = "active"
@@ -92,6 +111,23 @@ class JobsTest(Scratch):
             {"project": PROJECT, "name": PROJECT, "status": "paused", "headline": "rewrite my brain"},
             {"project": "hello", "name": "hello", "status": "active", "headline": "hi"},
         ])  # fmt: skip
+
+    def test_a_listed_field_that_is_not_text_reads_as_absent(self):
+        # A listed project matches only on a text steward login, but
+        # its own fields reached the operator raw: an id sent as a
+        # number, a status sent as a list, or a headline sent as an
+        # object was reported as the project, status and headline
+        # they are not. Well-formed listings read as before (above).
+        self.slop.route("GET", "/api/v1/projects", {"schemaVersion": "1", "restrictions": [], "projects": [
+            {**listed(PROJECT, "teenydroid"), "id": 5, "name": {"n": 1}, "status": ["paused"], "headline": True},
+            listed("hello", "teenydroid", "active", "hi"),
+        ]})  # fmt: skip
+        out = reads.jobs(None)
+        self.assertEqual(out["jobs"], [
+            {"project": None, "name": None, "status": None, "headline": None},
+            {"project": "hello", "name": "hello", "status": "active", "headline": "hi"},
+        ])  # fmt: skip
+
 
     def test_another_steward(self):
         self.assertEqual([j["project"] for j in reads.jobs("SlopDotCash")["jobs"]], ["asi"])
