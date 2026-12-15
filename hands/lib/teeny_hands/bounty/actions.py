@@ -411,17 +411,19 @@ def entries(bounty_id: int) -> Json:
 def _id(value: Any) -> int | None:
     """An id from a JSON body, exactly: a whole number, or its plain digits.
     int() alone would round 1.9 onto entry 1, read True as bounty 1 and
-    accept "1_2" or " 12 " — a mistyped id naming a real row."""
+    accept "1_2" or " 12 " — a mistyped id naming a real row. Past
+    SQLite's INTEGER range the bind itself dies with OverflowError, so an
+    id that wide is no id either: it refuses here, with the others."""
     if isinstance(value, bool):
         return None
     if isinstance(value, int):
-        return value if value >= 1 else None
+        return value if 1 <= value <= 2**63 - 1 else None
     if isinstance(value, str) and re.fullmatch(r"[0-9]+", value):
         try:
             number = int(value)
         except ValueError:
             return None
-        return number if number >= 1 else None
+        return number if 1 <= number <= 2**63 - 1 else None
     return None
 
 

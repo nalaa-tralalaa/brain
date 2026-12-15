@@ -241,6 +241,31 @@ class BountyTest(Scratch):
         self.assertEqual(self.row(bounty_id)["status"], "open")
         self.assertEqual(len(self.web.requests("POST", "/2/tweets")), posts_before)
 
+    def test_a_pick_id_past_the_ledger_refuses_instead_of_crashing(self):
+        # An id past SQLite's INTEGER range (2**63 - 1) passed _id and died
+        # at the bind with OverflowError: a leaked internal error where the
+        # hand owes its ids refusal. It refuses like every other bad id,
+        # and the widest id the ledger holds still names nobody cleanly.
+        bounty_id = self.open_and_announce()
+        self.collect_entries(bounty_id)
+        self.at(DEADLINE + 2 * HOUR)
+        body = {"bounty_id": bounty_id, "entry_id": self.entry_id("alice"), "reasons": "funny",
+                "text": f"bounty #{bounty_id}: @alice"}
+        posts_before = len(self.web.requests("POST", "/2/tweets"))
+        for bad in ({"entry_id": 2**63}, {"entry_id": "9223372036854775808"},
+                    {"entry_id": 10**30}, {"bounty_id": 2**63}):
+            with self.assertRaises(hand.Refused) as caught:
+                actions.pick({**body, **bad})
+            self.assertEqual(caught.exception.detail["rule"], "ids", bad)
+        with self.assertRaises(hand.Refused) as caught:
+            actions.pick({**body, "entry_id": 2**63 - 1})
+        self.assertEqual(caught.exception.detail["rule"], "entry")
+        with self.assertRaises(hand.Refused) as caught:
+            actions.claim({"bounty_id": 2**63, "address": WINNER, "source_id": "1302"})
+        self.assertEqual(caught.exception.detail["rule"], "ids")
+        self.assertEqual(self.row(bounty_id)["status"], "open")
+        self.assertEqual(len(self.web.requests("POST", "/2/tweets")), posts_before)
+
     # --- claim -------------------------------------------------------------------------------------
 
     def test_the_claim_comes_from_the_winner_only(self):
