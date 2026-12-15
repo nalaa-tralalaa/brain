@@ -189,16 +189,38 @@ def post_job(path: str, reason: str | None, confirm: bool) -> Json:
 # --- setup ---------------------------------------------------------------------------------
 
 
+def _setup_text(value: Any) -> str | None:
+    """A setup state read exactly: text, or None. A state sent as a number
+    or an object reached the summary as a state it is not."""
+    return value if isinstance(value, str) else None
+
+
+def _setup_revision(value: Any) -> int | None:
+    """A revision read exactly: an integer, never a bool (the read `_base`
+    trusts), or None."""
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+def _check_state(check: Any) -> str | None:
+    """One setup check's state: its `state` text, or the text itself when
+    the check is sent as bare text. Anything else (a number, a list, a
+    `state` that is not text) is no state."""
+    state = check.get("state") if isinstance(check, Mapping) else check
+    return state if isinstance(state, str) else None
+
+
 def _setup_summary(setup: Mapping[str, Any]) -> Json:
     checks = setup.get("checks") if isinstance(setup.get("checks"), Mapping) else {}
+    next_action = setup.get("nextAction")
+    funding = setup.get("funding")
     return {
-        "state": setup.get("state"),
-        "status": setup.get("status"),
-        "revision": setup.get("revision"),
-        "activated_revision": setup.get("activatedRevision"),
-        "next_action": setup.get("nextAction"),
-        "checks": {name: (c.get("state") if isinstance(c, Mapping) else c) for name, c in checks.items()},
-        "funding": setup.get("funding"),
+        "state": _setup_text(setup.get("state")),
+        "status": _setup_text(setup.get("status")),
+        "revision": _setup_revision(setup.get("revision")),
+        "activated_revision": _setup_revision(setup.get("activatedRevision")),
+        "next_action": dict(next_action) if isinstance(next_action, Mapping) else None,
+        "checks": {name: _check_state(c) for name, c in checks.items()},
+        "funding": dict(funding) if isinstance(funding, Mapping) else None,
     }
 
 

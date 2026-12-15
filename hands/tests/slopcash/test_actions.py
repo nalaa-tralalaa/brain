@@ -194,6 +194,29 @@ class CheckTest(Scratch, Quiet):
         self.assertEqual(out["next_action"]["kind"], "install_slopbot")
         self.assertEqual(out["checks"], {"authority": "denied", "installation": "missing", "scan": "queued"})
 
+    def test_a_setup_field_that_is_not_its_shape_reads_as_absent(self):
+        # The summary reads each setup field exactly: a check whose state
+        # is not text (a number, a list, a state object) reported that
+        # value as the check's state, and a revision sent as text or a
+        # next action sent as bare text reached the operator as facts
+        # they are not. Well-formed fields, and a check sent as bare
+        # text, read as before.
+        self.assertEqual(actions._check_state({"state": "denied"}), "denied")
+        self.assertEqual(actions._check_state("queued"), "queued")
+        self.assertEqual(
+            (actions._check_state(5), actions._check_state(["denied"]), actions._check_state({"state": 5}),
+             actions._check_state({"state": True}), actions._check_state({})), (None, None, None, None, None))  # fmt: skip
+        self.assertEqual((actions._setup_revision(4), actions._setup_revision("4"), actions._setup_revision(True)), (4, None, None))
+        self.signin()
+        malformed = {**SETUP_STATUS, "state": 5, "revision": "4", "activatedRevision": True,
+                     "nextAction": "install_slopbot", "funding": "funded",
+                     "checks": {"authority": {"state": 5}, "installation": ["missing"], "scan": "queued"}}  # fmt: skip
+        self.slop.route("POST", CHECK, {"setup": malformed})
+        out = self.quiet(actions.check, False, True)
+        self.assertEqual((out["state"], out["status"], out["revision"], out["activated_revision"]), (None, "paused", None, None))
+        self.assertEqual((out["next_action"], out["funding"]), (None, None))
+        self.assertEqual(out["checks"], {"authority": None, "installation": None, "scan": "queued"})
+
     def test_without_scan_the_body_is_empty(self):
         self.signin()
         self.slop.route("POST", CHECK, {"setup": SETUP_STATUS})
