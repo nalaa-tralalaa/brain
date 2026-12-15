@@ -204,6 +204,43 @@ class SubmissionTest(Scratch):
         self.assertLessEqual(len(out["body"]), 4001)
         self.assertFalse(out["made_via_slopcash"])
 
+    def test_a_file_field_that_is_not_its_shape_reads_as_absent(self):
+        # A file row read its fields raw: a path sent as a number or a
+        # status sent as a list was reported as the path and status
+        # they are not, a rename source sent as a number was reported
+        # as the previous path, and a count sent as text survived
+        # `or 0` and crashed the changed-lines fallback summing it
+        # (here the pull request's own additions arrive as text, so
+        # the fallback is what answers). Well-formed rows read as
+        # before (above), empty text included.
+        self.assertEqual((reads._file_text("p"), reads._file_text("")), ("p", ""))
+        self.assertEqual(
+            (reads._file_text(5), reads._file_text(["p"]), reads._file_text(True)),
+            (None, None, None))  # fmt: skip
+        self.assertEqual((reads._file_count(30), reads._file_count(0)), (30, 0))
+        self.assertEqual(
+            (reads._file_count("30"), reads._file_count(True), reads._file_count(3.0), reads._file_count(-1), reads._file_count([30])),
+            (0, 0, 0, 0, 0))  # fmt: skip
+        sha = "a" * 40
+        self.gh.route("GET", f"/repos/{REPO}/pulls/7", pull(
+            7, "ana", "gate", "body", sha=sha, additions="230", deletions=20, changed_files=4,
+            merged=False, mergeable_state="clean"))  # fmt: skip
+        self.gh.route("GET", f"/repos/{REPO}/pulls/7/files", [
+            {"filename": "bin/evolve", "status": "added", "additions": "30", "deletions": 0},
+            {"filename": 5, "status": ["added"], "additions": True, "deletions": -2},
+            {"filename": "docs/evolve.md", "status": "renamed", "additions": 10, "deletions": 20, "previous_filename": 9},
+            {"filename": "docs/keep.md", "status": "modified", "additions": 3.0, "deletions": [1], "previous_filename": "docs/old-keep.md"},
+        ])  # fmt: skip
+        out = reads.submission(7, None)
+        self.assertEqual(out["files"], [
+            {"path": "bin/evolve", "status": "added", "additions": 0, "deletions": 0},
+            {"path": None, "status": None, "additions": 0, "deletions": 0},
+            {"path": "docs/evolve.md", "status": "renamed", "additions": 10, "deletions": 20},
+            {"path": "docs/keep.md", "status": "modified", "additions": 0, "deletions": 0, "previous_path": "docs/old-keep.md"},
+        ])  # fmt: skip
+        self.assertEqual(out["total_changed_lines"], 30)
+        self.assertEqual(out["touched_paths"], ["bin/evolve", "docs/evolve.md", "docs/keep.md", "docs/old-keep.md"])
+
     def test_a_repository_the_project_does_not_list_is_refused(self):
         with self.assertRaises(hand.HandError):
             reads.submission(7, "someone/else")

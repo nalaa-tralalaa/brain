@@ -309,16 +309,34 @@ def _checks(repo: str, sha: str) -> Json:
     return {"state": overall, "statuses": statuses, "check_runs": check_runs}
 
 
+def _file_text(value: Any) -> str | None:
+    """A file row's field read exactly: the text GitHub sent, or None.
+    A row's path and status reached the operator raw, so a path sent
+    as a number or a status sent as a list was reported as the path
+    and status they are not, and a non-text path silently fell out
+    of touched_paths while the row still claimed it."""
+    return value if isinstance(value, str) else None
+
+
+def _file_count(value: Any) -> int:
+    """The lines a file row reports changed: a non-negative integer,
+    never a bool, else 0. The row read its counts with `or 0`, which
+    let a count sent as text through, and the changed-lines fallback
+    then crashed summing it."""
+    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else 0
+
+
 def _files(repo: str, number: int) -> tuple[list[Json], bool]:
     files: list[Json] = []
     for page in range(1, FILE_PAGES + 1):
         got = client.github_get(f"/repos/{repo}/pulls/{number}/files", [("per_page", "100"), ("page", str(page))])
         batch = [f for f in got or [] if isinstance(f, Mapping)]
         for f in batch:
-            row = {"path": f.get("filename"), "status": f.get("status"),
-                   "additions": f.get("additions") or 0, "deletions": f.get("deletions") or 0}  # fmt: skip
-            if f.get("previous_filename"):
-                row["previous_path"] = f["previous_filename"]
+            row = {"path": _file_text(f.get("filename")), "status": _file_text(f.get("status")),
+                   "additions": _file_count(f.get("additions")), "deletions": _file_count(f.get("deletions"))}  # fmt: skip
+            previous = _file_text(f.get("previous_filename"))
+            if previous:
+                row["previous_path"] = previous
             files.append(row)
         if len(batch) < 100:
             return files, False
