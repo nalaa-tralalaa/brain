@@ -111,36 +111,60 @@ def _steering(manifest: Mapping[str, Any], vetting: str | None) -> tuple[str | N
     return f"the project is {manifest.get('status')}", f"run `hands/slopcash check --confirm`: it activates the project when every setup check passes"
 
 
+def _project_text(value: Any) -> str | None:
+    """A project field read exactly: the text slop.cash sent, or None. The
+    project answer is what an operator steers by, so a status sent as a
+    list, a reward cap sent as a number, or a steward sent as an object
+    reached the operator as the status, cap and steward they are not."""
+    return value if isinstance(value, str) else None
+
+
+def _project_revision(value: Any) -> int | None:
+    """The revision the project stands at, read as a write's base reads
+    one: a non-negative integer, never a bool, or None."""
+    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
+
+
 def project(pid: str | None) -> Json:
     pid = client.project_id(pid)
     got = _cached_project(pid)
     manifest = got["project"]
-    vetting = _dig(got, "vetting", "state")
+    vetting = _project_text(_dig(got, "vetting", "state"))
+    # The steering reads the status and the authority before the answer
+    # does, and spells both into why_paused, so both read exactly first:
+    # a status or authority state slop.cash did not send as text is no
+    # status and no state, not words in the explanation.
+    authority = manifest.get("authority") if isinstance(manifest.get("authority"), Mapping) else {}
+    manifest = {**manifest, "status": _project_text(manifest.get("status")),
+                "authority": {**authority, "state": _project_text(authority.get("state")),
+                              "reason": _project_text(authority.get("reason"))}}  # fmt: skip
     why, step = _steering(manifest, vetting)
     reward = manifest.get("reward") if isinstance(manifest.get("reward"), Mapping) else {}
     funding = manifest.get("funding") if isinstance(manifest.get("funding"), Mapping) else {}
+    funding = {**funding, "mode": _project_text(funding.get("mode"))}
     return {
-        "project": manifest.get("id", pid),
-        "name": manifest.get("name"),
-        "status": manifest.get("status"),
-        "listing_tier": manifest.get("listingTier"),
-        "revision": got.get("revision"),
-        "updated_at": got.get("updatedAt"),
-        "steward": _dig(manifest, "steward", "github", "login"),
-        "authority": {"state": _dig(manifest, "authority", "state"), "reason": _dig(manifest, "authority", "reason")},
+        "project": _project_text(manifest.get("id")) or pid,
+        "name": _project_text(manifest.get("name")),
+        "status": _project_text(manifest.get("status")),
+        "listing_tier": _project_text(manifest.get("listingTier")),
+        "revision": _project_revision(got.get("revision")),
+        "updated_at": _project_text(got.get("updatedAt")),
+        "steward": _project_text(_dig(manifest, "steward", "github", "login")),
+        "authority": {"state": _project_text(_dig(manifest, "authority", "state")),
+                      "reason": _project_text(_dig(manifest, "authority", "reason"))},  # fmt: skip
         "vetting": vetting,
         "why_paused": why,
         "next_step": step,
         "reward": {
-            "kind": reward.get("kind"),
-            "currency": reward.get("currency"),
-            "monthly_cap": reward.get("monthlyCapDisplay"),
-            "committed_minor": reward.get("committedMinor"),
-            "payment_mode": reward.get("paymentMode"),
-            "funding_state": reward.get("fundingState"),
-            "cycle": reward.get("cycle"),
-            "starts_at": reward.get("rewardStartAt"),
-            "asset": _dig(manifest, "rewardAsset", "address"),
+            "kind": _project_text(reward.get("kind")),
+            "currency": _project_text(reward.get("currency")),
+            "monthly_cap": _project_text(reward.get("monthlyCapDisplay")),
+            "committed_minor": _project_text(reward.get("committedMinor")),
+            "payment_mode": _project_text(reward.get("paymentMode")),
+            "funding_state": _project_text(reward.get("fundingState")),
+            "cycle": _project_text(reward.get("cycle")),
+            "starts_at": _project_text(reward.get("rewardStartAt")),
+            "asset": _project_text(_dig(manifest, "rewardAsset", "address")),
         },
         "funding": {"mode": funding.get("mode"), "addresses": len(funding.get("addresses") or [])},
         "repositories": _repositories(manifest),

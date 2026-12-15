@@ -62,6 +62,44 @@ class ProjectTest(Scratch):
         self.assertEqual(reads.project(None)["project"], "other-one")
 
 
+
+    def test_a_project_field_that_is_not_its_shape_reads_as_absent(self):
+        # The project answer is what an operator steers by: a status sent
+        # as a list, a reward cap sent as a number, or a steward sent as
+        # an object reached the operator as the status, cap and steward
+        # they are not, and a malformed status or authority state was
+        # spelled into why_paused. Well-formed fields read as before
+        # (the reads above), empty text included.
+        self.assertEqual((reads._project_text("paused"), reads._project_text("")), ("paused", ""))
+        self.assertEqual(
+            (reads._project_text(5), reads._project_text(["paused"]), reads._project_text(True), reads._project_text({"x": 1})),
+            (None, None, None, None))  # fmt: skip
+        self.assertEqual((reads._project_revision(3), reads._project_revision(0), reads._project_revision(-1), reads._project_revision("3"), reads._project_revision(True)), (3, 0, None, None, None))
+        live = manifest()
+        live["id"] = 5
+        live["name"] = ["Teeny's brain"]
+        live["status"] = ["paused"]
+        live["listingTier"] = {"tier": "community"}
+        live["steward"]["github"]["login"] = 5
+        live["authority"] = {"state": 5, "reason": {"r": 1}}
+        live["reward"]["monthlyCapDisplay"] = 333333
+        live["reward"]["committedMinor"] = 0
+        live["reward"]["fundingState"] = ["pledged"]
+        live["funding"]["mode"] = 5
+        live["rewardAsset"]["address"] = ["2AF7"]
+        answer = {"project": live, "revision": "3", "updatedAt": 5, "vetting": {"state": ["queued"]}}
+        self.slop.route("GET", f"/api/v1/projects/{PROJECT}", answer)
+        out = reads.project(PROJECT)
+        self.assertEqual((out["project"], out["name"], out["status"], out["listing_tier"]), (PROJECT, None, None, None))
+        self.assertEqual((out["revision"], out["updated_at"], out["steward"]), (None, None, None))
+        self.assertEqual((out["authority"], out["vetting"]), ({"state": None, "reason": None}, None))
+        self.assertEqual(out["why_paused"], "the project is None")
+        self.assertIn("hands/slopcash check", out["next_step"])
+        self.assertEqual((out["reward"]["monthly_cap"], out["reward"]["committed_minor"], out["reward"]["funding_state"], out["reward"]["asset"]), (None, None, None, None))
+        self.assertEqual(out["reward"]["currency"], "TINY")
+        self.assertEqual(out["funding"]["mode"], None)
+
+
 class JobTest(Scratch):
     def test_the_job_as_posted(self):
         self.a_project()
