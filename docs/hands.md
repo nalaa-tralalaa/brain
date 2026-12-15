@@ -2084,13 +2084,16 @@ a stylised portrait in place of the photo, it drew that refused scene and qwen
 still refused it; `MEDIA_VIDEO_MODELS`:
 longcat-distilled-image-to-video, pixverse-c1-image-to-video,
 seedance-1-5-pro-image-to-video). Measured 2026-11-11: about $0.016 a picture
-and $0.07 a 5-second clip. A Surplus bill is read only after the
-purchase is made, so its `x-si-buyer-cost-micro` header counts as a bill
-only when it is plain digits inside the ledger's INTEGER range (leading
-zeros read at value); any other header — negative, past the ledger, or a
-spelling only `int()` would read — is no readable bill, and the caller
-keeps its reserve as the estimate instead of crashing over a made sound
-or booking a negative charge (`media/surplus.py`, `_billed`).
+and $0.07 a 5-second clip. An audio purchase's Surplus bill is read
+only after the sound is made (`Surplus.send`, the one route that reads
+the `x-si-buyer-cost-micro` header; image and video purchases go
+through `Surplus.call`, which reads no bill header), so that header
+counts as a bill only when it is plain digits inside the ledger's
+INTEGER range (leading zeros read at value); any other header —
+negative, past the ledger, or a spelling only `int()` would read — is
+no readable bill, and the caller keeps its reserve as the estimate
+instead of crashing over a made sound or booking a negative charge
+(`media/surplus.py`, `_billed`).
 
 **Stylised portraits.** A picture never draws a public figure (`figures`)
 from the raw photo. Venice's filter goes for realistic faces: on 2026-11-23 a
