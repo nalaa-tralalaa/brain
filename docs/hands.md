@@ -1573,7 +1573,7 @@ verbs belong to the operator and never to an agent. Reads are cached in
 
 **Exact file reads.** A submission's file rows are read exactly: a
 non-string `path`, `status` or `previous_filename` reads as absent, and
-the `additions`, `deletions` and `changes` counts accept only exact
+the `additions` and `deletions` counts accept only exact
 non-negative integers — a bool, float, negative, text or list count
 reads as 0 instead of crashing the changed-lines fallback or inventing
 a total. Well-formed GitHub rows read unchanged.
