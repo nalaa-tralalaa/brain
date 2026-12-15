@@ -44,6 +44,22 @@ class StudyTest(Scratch):
         self.assertEqual(sorts, ["hot", "top"])
         self.assertIn("data", out["note"])
 
+    def test_a_score_that_is_not_a_number_ranks_as_no_score(self):
+        # int() alone crashes the study on a non-finite score and
+        # truncates 4.9 to 4: a post is ranked by the score Moltbook
+        # said, or by no score.
+        bad = a_post("bad", 5)
+        bad["score"] = 10**400
+        frac = a_post("frac", 5)
+        frac["score"] = 4.9
+        self.feeds([a_post("good", 3), bad, frac])
+        got = study.study()
+        self.assertEqual([(p["id"], p["score"]) for p in got["top"]],
+                         [("good", 3), ("bad", 0), ("frac", 0)])
+        for bad_value in (float("inf"), float("nan"), True, "7"):
+            self.assertEqual(study._number(bad_value), 0, repr(bad_value))
+        self.assertEqual(study._number(-2), -2)
+
     def test_by_submolt_is_the_best_five_of_each(self):
         self.feeds([], {"memory": [a_post(f"m{n}", n, submolt="memory") for n in range(8)],
                         "security": [a_post("s1", 3, submolt="security")]})

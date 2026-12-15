@@ -6,6 +6,7 @@ and long strings are clipped, since what a reader gets is model context."""
 
 from __future__ import annotations
 
+import math
 from datetime import datetime, timezone
 from typing import Any, Mapping
 
@@ -188,12 +189,22 @@ def _brief(post: Mapping[str, Any]) -> Json:
 
 
 def _author_number(post: Mapping[str, Any], *keys: str) -> int | None:
+    """An author's karma or follower count, exactly, or None: int()
+    alone crashes a brief feed on a non-finite float (a JSON 1e400
+    reads as infinity) and truncates 9.9 karma to 9. A value that is
+    not a whole number the ledger could store is no count, and the
+    next spelling of the field still gets its chance."""
     author = post.get("author")
     if isinstance(author, Mapping):
         for key in keys:
             value = author.get(key)
-            if isinstance(value, (int, float)) and not isinstance(value, bool):
-                return int(value)
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
+                continue
+            if isinstance(value, float) and (not math.isfinite(value) or not value.is_integer()):
+                continue
+            number = int(value)
+            if -(2**63) <= number <= 2**63 - 1:
+                return number
     return None
 
 

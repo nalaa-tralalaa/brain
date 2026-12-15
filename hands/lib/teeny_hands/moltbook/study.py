@@ -30,6 +30,7 @@ to CONTENT_CHARS.
 
 from __future__ import annotations
 
+import math
 from datetime import datetime, timezone
 from typing import Any, Mapping
 
@@ -77,7 +78,18 @@ def _when(value: Any) -> float | None:
 
 
 def _number(value: Any) -> int:
-    return int(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else 0
+    """A score or count a feed named, exactly, or 0 when it is not one:
+    int() alone crashes the whole study on a non-finite float (a JSON
+    1e400 reads as infinity) and truncates 4.9 to 4, ranking a post by
+    a score Moltbook never said. A whole number past the ledger's
+    INTEGER range is no score here either (`metrics._int` leaves the
+    same values out of the rows this study reads back)."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return 0
+    if isinstance(value, float) and (not math.isfinite(value) or not value.is_integer()):
+        return 0
+    number = int(value)
+    return number if -(2**63) <= number <= 2**63 - 1 else 0
 
 
 def _item(post: Mapping[str, Any]) -> Json:

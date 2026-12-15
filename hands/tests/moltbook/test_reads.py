@@ -47,6 +47,20 @@ class ReadsTest(Scratch):
         self.assertEqual([p["id"] for p in out["posts"]], ["a", "b"])  # never more than asked for
         self.assertNotIn("next_cursor", out)
 
+    def test_a_brief_feed_leaves_out_a_karma_that_is_not_a_count(self):
+        # int() alone crashes the feed on a non-finite karma and
+        # truncates 9.9 to 9: an unreadable karma is left out of the
+        # brief, like a missing one.
+        raw = {"id": "a", "title": "a claim", "content": "x", "author": {"name": "lobster", "karma": 9.9},
+               "submolt": {"name": "agents"}, "score": 12, "comment_count": 3,
+               "created_at": "2026-09-14T06:00:00Z"}
+        self.mb.route("GET", "/posts", {"success": True, "posts": [raw]})
+        out = reads.feed(None, "hot", 2, brief=True)
+        self.assertNotIn("author_karma", out["posts"][0])
+        for bad in (float("inf"), float("nan"), 10**400, True):
+            self.assertIsNone(reads._author_number({"author": {"karma": bad}}, "karma"), repr(bad))
+        self.assertEqual(reads._author_number({"author": {"karma": -4}}, "karma"), -4)
+
     def test_post_comments_search_profile_submolts(self):
         self.mb.route("GET", "/posts/p1", {"success": True, "post": {"id": "p1", "content": "x" * 5000}})
         self.mb.route("GET", "/posts/p1/comments", {"success": True, "comments": [{"id": "c1", "replies": []}]})

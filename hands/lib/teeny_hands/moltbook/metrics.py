@@ -17,6 +17,7 @@ newest first, and stops at the first 429.
 from __future__ import annotations
 
 import json
+import math
 from typing import Any, Mapping
 
 from .. import hand
@@ -46,9 +47,19 @@ def _due(age: float) -> int | None:
 
 
 def _int(value: Any) -> int | None:
+    """A count Moltbook named, exactly: a whole number the ledger can
+    store, or None when it is not one. int() alone crashes on a
+    non-finite float (a JSON 1e400 reads as infinity), truncates 4.9 to
+    4, and hands the INSERT a number past SQLite's INTEGER range —
+    outside the per-target error handling in `refresh`, so one such
+    score ends the run and every write after it stays unmeasured, run
+    after run. An unreadable count is left out, like a missing one."""
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
-    return int(value)
+    if isinstance(value, float) and (not math.isfinite(value) or not value.is_integer()):
+        return None
+    number = int(value)
+    return number if -(2**63) <= number <= 2**63 - 1 else None
 
 
 def _score(node: Mapping[str, Any]) -> int | None:
@@ -56,7 +67,10 @@ def _score(node: Mapping[str, Any]) -> int | None:
     if score is None:
         up, down = _int(node.get("upvotes")), _int(node.get("downvotes"))
         if up is not None:
-            score = up - (down or 0)
+            # Two counts the ledger can store can still differ by more
+            # than it can: the difference is a count too, or none.
+            diff = up - (down or 0)
+            score = diff if -(2**63) <= diff <= 2**63 - 1 else None
     return score
 
 

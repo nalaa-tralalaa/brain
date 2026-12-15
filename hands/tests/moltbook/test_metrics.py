@@ -95,6 +95,31 @@ class MetricsTest(Scratch):
         self.assertEqual(out["recorded"], [{"kind": "post", "target_id": "p1", "checkpoint": 1}])
         self.assertEqual(out["errors"], ["post gone: Moltbook answered 404: Post not found"])
 
+    def test_a_score_that_is_not_a_count_is_left_out_and_the_run_goes_on(self):
+        # The INSERT sits outside the per-target error handling, so a
+        # score int() cannot read (a JSON 1e400 is infinity) or one past
+        # SQLite's INTEGER range used to end the run mid-list: every
+        # write after it stayed unmeasured, run after run. It is left
+        # out like a missing score, and the others still land.
+        self.own_post("bad", at=T0 + MINUTE)
+        self.own_post("p1")
+        self.mb.route("GET", "/posts/bad", {"success": True, "post": {
+            "id": "bad", "score": 10**400, "comment_count": 4.9, "verification_status": "verified"}})
+        self.post_says("p1", 1, 0)
+        self.at(T0 + 2 * HOUR)
+        out = metrics.refresh()
+        self.assertEqual(out["recorded"], [{"kind": "post", "target_id": "bad", "checkpoint": 1},
+                                           {"kind": "post", "target_id": "p1", "checkpoint": 1}])
+        self.assertEqual(self.rows(), [("post", "bad", 1, T0 + 2 * HOUR, None, None, "verified"),
+                                       ("post", "p1", 1, T0 + 2 * HOUR, 1, 0, "verified")])
+        for bad in (float("inf"), float("nan"), 10**400, 4.9, True, "7"):
+            self.assertIsNone(metrics._int(bad), repr(bad))
+        self.assertEqual(metrics._int(-12), -12)
+        self.assertEqual(metrics._int(2**63 - 1), 2**63 - 1)
+        # Two storable counts can differ past the ledger: no score.
+        self.assertIsNone(metrics._score({"upvotes": 2**63 - 1, "downvotes": -5}))
+        self.assertEqual(metrics._score({"upvotes": 10, "downvotes": 3}), 7)
+
     def test_a_429_stops_the_run(self):
         self.own_post("p2", at=T0 + MINUTE)
         self.own_post("p1")
