@@ -74,9 +74,17 @@ def _cached_project(pid: str) -> Json:
     return CACHE.cached("project", (pid,), lambda: fetch(pid))
 
 
+def _listed(value: Any) -> list[Any]:
+    """A JSON list read as a list, or []: a field sent as anything else is
+    no list. The old `or []` let a truthy non-list through: a number raised
+    TypeError where the reading iterated or counted it, and text or an
+    object was counted as the addresses it is not."""
+    return value if isinstance(value, list) else []
+
+
 def _repositories(manifest: Mapping[str, Any]) -> list[Json]:
     out = []
-    for entry in manifest.get("repositories") or []:
+    for entry in _listed(manifest.get("repositories")):
         if isinstance(entry, Mapping) and isinstance(entry.get("id"), str):
             out.append({"repo": entry["id"], "branch": entry.get("integrationBranch"), "url": entry.get("githubUrl")})
     return out
@@ -142,7 +150,7 @@ def project(pid: str | None) -> Json:
             "starts_at": reward.get("rewardStartAt"),
             "asset": _dig(manifest, "rewardAsset", "address"),
         },
-        "funding": {"mode": funding.get("mode"), "addresses": len(funding.get("addresses") or [])},
+        "funding": {"mode": funding.get("mode"), "addresses": len(_listed(funding.get("addresses")))},
         "repositories": _repositories(manifest),
         "url": f"https://slop.cash/projects/{pid}",
     }
@@ -176,7 +184,7 @@ def jobs(steward: str | None) -> Json:
     got = CACHE.cached("projects", (), lambda: _get("/api/v1/projects"))
     listed = got.get("projects") if isinstance(got, Mapping) else None
     found = []
-    for entry in listed or []:
+    for entry in _listed(listed):
         if not isinstance(entry, Mapping):
             continue
         login = _dig(entry, "steward", "github", "login")
@@ -195,7 +203,7 @@ def revisions(pid: str | None) -> Json:
         return [
             {"revision": r.get("revision"), "created_at": r.get("createdAt"), "reason": r.get("reason"),
              "manifest_sha256": r.get("manifestSha256")}
-            for r in rows or [] if isinstance(r, Mapping) and r.get("projectId") == pid
+            for r in _listed(rows) if isinstance(r, Mapping) and r.get("projectId") == pid
         ]  # fmt: skip
 
     rows = CACHE.cached("revisions", (pid,), fetch_all)
@@ -291,11 +299,11 @@ def _checks(repo: str, sha: str) -> Json:
     runs = client.github_get(f"/repos/{repo}/commits/{sha}/check-runs", [("per_page", "100")])
     statuses = [
         {"context": s.get("context"), "state": s.get("state")}
-        for s in (status.get("statuses") if isinstance(status, Mapping) else None) or [] if isinstance(s, Mapping)
+        for s in _listed(status.get("statuses") if isinstance(status, Mapping) else None) if isinstance(s, Mapping)
     ]  # fmt: skip
     check_runs = [
         {"name": r.get("name"), "status": r.get("status"), "conclusion": r.get("conclusion")}
-        for r in (runs.get("check_runs") if isinstance(runs, Mapping) else None) or [] if isinstance(r, Mapping)
+        for r in _listed(runs.get("check_runs") if isinstance(runs, Mapping) else None) if isinstance(r, Mapping)
     ]  # fmt: skip
     bad = ("failure", "timed_out", "cancelled", "action_required", "startup_failure")
     if any(s["state"] in ("failure", "error") for s in statuses) or any(r["conclusion"] in bad for r in check_runs):

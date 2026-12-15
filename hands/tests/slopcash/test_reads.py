@@ -25,6 +25,30 @@ class ProjectTest(Scratch):
         self.assertEqual(out["vetting"], "queued")
         self.assertEqual(out["repositories"], [{"repo": REPO, "branch": "main", "url": "https://github.com/teenydroid/brain"}])
 
+    def test_a_list_field_that_is_not_a_list_reads_as_no_list_not_a_crash(self):
+        # A list field sent as anything else is no list: a number passed
+        # the old `or []` and raised TypeError where the reading iterated
+        # or counted it, and text or an object was counted as the funding
+        # addresses it is not ("abc" read as 3).
+        self.assertEqual(reads._listed(["a", "b"]), ["a", "b"])
+        for unusable in (5, 2.5, True, "abc", {"a": 1}, None):
+            self.assertEqual(reads._listed(unusable), [], unusable)
+        self.assertEqual(reads._repositories({"repositories": 5}), [])
+        self.assertEqual(reads._repositories({"repositories": {"id": REPO}}), [])
+        live = manifest()
+        live["repositories"] = 5
+        live["funding"] = {"mode": "direct-noncustodial", "addresses": "abc"}
+        self.a_project(live)
+        out = reads.project(PROJECT)
+        self.assertEqual(out["repositories"], [])
+        self.assertEqual(out["funding"]["addresses"], 0)
+
+    def test_funding_addresses_count_the_list_that_was_sent(self):
+        live = manifest()
+        live["funding"] = {"mode": "direct-noncustodial", "addresses": ["0xaaa", "0xbbb"]}
+        self.a_project(live)
+        self.assertEqual(reads.project(PROJECT)["funding"]["addresses"], 2)
+
     def test_missing_repository_proof_says_install_slopbot_then_check(self):
         self.a_project()
         out = reads.project(PROJECT)
@@ -96,6 +120,10 @@ class JobsTest(Scratch):
     def test_another_steward(self):
         self.assertEqual([j["project"] for j in reads.jobs("SlopDotCash")["jobs"]], ["asi"])
 
+    def test_a_project_listing_that_is_not_a_list_reads_as_no_jobs(self):
+        self.slop.route("GET", "/api/v1/projects", {"schemaVersion": "1", "projects": 5})
+        self.assertEqual(reads.jobs(None)["jobs"], [])
+
 
 class RevisionsTest(Scratch):
     def test_only_this_projects_revisions_newest_first_without_manifests(self):
@@ -109,6 +137,10 @@ class RevisionsTest(Scratch):
         self.assertEqual(out["project"], PROJECT)
         self.assertEqual([r["revision"] for r in out["revisions"]], [3, 2, 1])
         self.assertEqual(out["revisions"][0], {"revision": 3, "created_at": "t3", "reason": "vault", "manifest_sha256": "c"})
+
+    def test_a_revision_listing_that_is_not_a_list_reads_as_no_revisions(self):
+        self.slop.route("GET", "/api/v1/project-revisions", {"schemaVersion": "1", "revisions": 5})
+        self.assertEqual(reads.revisions(None)["revisions"], [])
 
 
 class SubmissionsTest(Scratch):
@@ -213,3 +245,12 @@ class SubmissionTest(Scratch):
         sha = "a" * 40
         self.gh.route("GET", f"/repos/{REPO}/commits/{sha}/check-runs", {"total_count": 0, "check_runs": []})
         self.assertEqual(reads.submission(7, REPO)["checks"]["state"], "none")
+
+    def test_checks_whose_lists_are_not_lists_read_as_nothing_reported(self):
+        # A statuses or check_runs field sent as anything but a list is
+        # no list: the number raised TypeError in the old `or []` reading.
+        sha = "a" * 40
+        self.gh.route("GET", f"/repos/{REPO}/commits/{sha}/status", {"state": "pending", "statuses": 5})
+        self.gh.route("GET", f"/repos/{REPO}/commits/{sha}/check-runs", {"check_runs": "scripts"})
+        checks = reads.submission(7, REPO)["checks"]
+        self.assertEqual((checks["state"], checks["statuses"], checks["check_runs"]), ("none", [], []))
