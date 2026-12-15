@@ -40,6 +40,7 @@ published. The pinned `guard-review` job runs it.
 from __future__ import annotations
 
 import logging
+import math
 import random
 import re
 import tomllib
@@ -98,6 +99,22 @@ read it.
 Answer with one JSON object and nothing else: {"verdict": "release"} or {"verdict": "keep"}."""
 
 
+def _number(value: Any) -> float | None:
+    """A config number, exactly, or None: a TOML number (never a bool, a
+    string or a list), finite, and small enough for float() to read. A
+    `nan` sample clamped to 0 and an `inf` or `nan` age limit compared
+    false against every age, so either one silently switched off a guard
+    limit while releases went on; a huge TOML integer raised OverflowError
+    out of float() instead of reading as broken."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    try:
+        number = float(value)
+    except OverflowError:
+        return None
+    return number if math.isfinite(number) else None
+
+
 def config(root: Path | None = None) -> dict[str, Any]:
     """evals/guard-review.toml: the releasable categories, the sample rate,
     the age limit. Missing or broken releases nothing."""
@@ -106,10 +123,13 @@ def config(root: Path | None = None) -> dict[str, Any]:
         raw = tomllib.loads(path.read_text(encoding="utf-8"))
     except (OSError, tomllib.TOMLDecodeError):
         return {"releasable": (), "sample": 1.0, "max_age_hours": 6.0}
-    releasable = tuple(c for c in raw.get("releasable", []) if isinstance(c, str) and c not in NEVER_RELEASE)
-    sample = float(raw.get("sample", 0.1))
-    return {"releasable": releasable, "sample": min(1.0, max(0.0, sample)),
-            "max_age_hours": float(raw.get("max_age_hours", 6))}
+    listed = raw.get("releasable", [])
+    sample = _number(raw.get("sample", 0.1))
+    max_age_hours = _number(raw.get("max_age_hours", 6))
+    if not isinstance(listed, list) or sample is None or max_age_hours is None or max_age_hours < 0:
+        return {"releasable": (), "sample": 1.0, "max_age_hours": 6.0}
+    releasable = tuple(c for c in listed if isinstance(c, str) and c not in NEVER_RELEASE)
+    return {"releasable": releasable, "sample": min(1.0, max(0.0, sample)), "max_age_hours": max_age_hours}
 
 
 def _spine_model() -> str | None:

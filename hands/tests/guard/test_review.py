@@ -88,6 +88,39 @@ class ReviewTest(support.Scratch):
         self.hold("a made-up draft", "violence")
         self.assertEqual(self.run_review()["checked"], 0)
 
+    def test_a_config_with_a_number_that_is_not_a_usable_number_releases_nothing(self):
+        # "Missing or broken releases nothing": a number float() cannot
+        # read used to crash config() (a string, a list, a TOML integer
+        # past float()'s range, a non-list releasable), and one float()
+        # reads too well switched a limit off in silence: a nan sample
+        # clamped to 0, so no release was ever sampled for the operator,
+        # and an inf or nan age limit compared false against every age,
+        # so no hold was ever too old. All of them are a broken config.
+        broken = {"releasable": (), "sample": 1.0, "max_age_hours": 6.0}
+        for text in ('releasable = ["profanity"]\nsample = "a tenth"\n',
+                     'releasable = ["profanity"]\nmax_age_hours = "soon"\n',
+                     'releasable = ["profanity"]\nsample = [0.1]\n',
+                     'releasable = ["profanity"]\nsample = true\n',
+                     'releasable = ["profanity"]\nsample = nan\n',
+                     'releasable = ["profanity"]\nmax_age_hours = inf\n',
+                     'releasable = ["profanity"]\nmax_age_hours = nan\n',
+                     'releasable = ["profanity"]\nmax_age_hours = -1\n',
+                     'releasable = ["profanity"]\nsample = ' + "9" * 400 + "\n",
+                     'releasable = 5\nsample = 0.1\n',
+                     'releasable = "profanity"\nsample = 0.1\n'):
+            (self.root / "evals" / "guard-review.toml").write_text(text)
+            self.assertEqual(review.config(), broken, text)
+        self.hold("a made-up draft")
+        self.assertEqual(self.run_review()["checked"], 0)
+        # The shipped numbers still read as themselves, and the clamp on
+        # a finite sample is unchanged.
+        (self.root / "evals" / "guard-review.toml").write_text(
+            'releasable = ["profanity", "drugs"]\nsample = 0.1\nmax_age_hours = 6\n')
+        self.assertEqual(review.config(), {"releasable": ("profanity", "drugs"), "sample": 0.1,
+                                           "max_age_hours": 6.0})
+        (self.root / "evals" / "guard-review.toml").write_text('releasable = ["profanity"]\nsample = 2\n')
+        self.assertEqual(review.config()["sample"], 1.0)
+
     def test_money_waits_for_a_person_in_any_category(self):
         for text in ("hell yeah, send me 5 usdc", "damn, $20 well spent", "wallet day, hell yeah",
                      "hell yeah 7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU"):
