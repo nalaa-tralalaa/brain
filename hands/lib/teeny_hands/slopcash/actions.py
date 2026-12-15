@@ -175,6 +175,7 @@ def post_job(path: str, reason: str | None, confirm: bool) -> Json:
     answer = answer if isinstance(answer, Mapping) else {}
     project = answer.get("project") if isinstance(answer.get("project"), Mapping) else {}
     setup = answer.get("setup") if isinstance(answer.get("setup"), Mapping) else {}
+    answer = {**answer, "changes": _changes(answer.get("changes"))}
     return {
         "posted": pid,
         "revision": project.get("revision", answer.get("revision")),
@@ -183,6 +184,21 @@ def post_job(path: str, reason: str | None, confirm: bool) -> Json:
         "setup_state": setup.get("state"),
         "next_action": setup.get("nextAction"),
         "signed_in_as": session.login,
+    }
+
+
+def _changes(value: Any) -> Json:
+    """The changes a confirmed post-job answer reports, read in the shape
+    slop.cash sends them: an object holding the presentation, executable and
+    financial field names each as a list of words. Anything else — a bool, a
+    bare word, a list, a category sent as one word or holding entries that
+    are not words — is not the changes, and reads as absent or as the words
+    it does hold, never as the change it is not."""
+    if not isinstance(value, Mapping):
+        return None
+    return {
+        key: [word for word in value.get(key) if isinstance(word, str)] if isinstance(value.get(key), list) else []
+        for key in ("presentation", "executable", "financial")
     }
 
 

@@ -128,6 +128,19 @@ class PostJobTest(Scratch, Quiet):
         self.quiet(actions.post_job, self.edit({"name": "Teeny's brain, rewritten"}), None, True)
         self.assertNotIn("reason", self.slop.requests("PUT", PUT)[0].json())
 
+    def test_changes_not_sent_in_their_shape_read_as_absent(self):
+        self.assertEqual(actions._changes({"presentation": ["headline"], "executable": ["contribution"], "financial": []}),
+                         {"presentation": ["headline"], "executable": ["contribution"], "financial": []})  # fmt: skip
+        self.assertEqual((actions._changes(True), actions._changes("headline"), actions._changes(["headline"])), (None, None, None))
+        self.assertEqual(actions._changes({"executable": "contribution", "financial": [5, True]}),
+                         {"presentation": [], "executable": [], "financial": []})  # fmt: skip
+        self.signin()
+        self.a_project()
+        self.slop.route("PUT", PUT, {"project": {**manifest(), "revision": 4}, "setup": SETUP_STATUS,
+                        "changes": {"presentation": ["headline", 5], "executable": "contribution", "financial": []}})  # fmt: skip
+        out = self.quiet(actions.post_job, self.edit({"headline": "build the gate"}), None, True)
+        self.assertEqual(out["changes"], {"presentation": ["headline"], "executable": [], "financial": []})
+
     def test_a_stale_revision_is_a_clean_error(self):
         self.signin()
         self.a_project()
