@@ -274,8 +274,10 @@ def submit(api: Surplus, conn, parent_id: int, shot: _Shot, aspect: str, plan: P
         if plan.hold and estimate is not None:
             charge = min(charge, int(estimate * plan.hold)) if charge is not None else int(estimate * plan.hold)
         # An overflowing whole-number ceiling or estimate is over the cap, not unreadable: the job is
-        # cancelled as it was before the exact reading, instead of kept at the estimate or the cap.
-        over = (assets._whole_over(job.get("max_cost_usdc"), cap)
+        # cancelled as it was before the exact reading, instead of kept at the estimate or the cap. A
+        # readable ceiling is judged by the charge it holds (a film's hold can fit under the cap even
+        # when the raw ceiling does not), so the raw-ceiling check applies only when it is unreadable.
+        over = ((most is None and assets._whole_over(job.get("max_cost_usdc"), cap))
                 or (charge is not None and charge > cap)
                 or (most is None and assets._whole_over(job.get("estimated_cost_usdc"), cap)))
         if over:

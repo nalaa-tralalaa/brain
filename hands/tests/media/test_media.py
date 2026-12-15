@@ -460,6 +460,9 @@ class MediaTest(unittest.TestCase):
         self.assertIn(("DELETE", "/v1/video/generations/job-longcat-distilled-image-to-video", None), self.api.calls)
 
     def test_a_video_cost_that_is_not_a_cost_counts_at_the_cap_not_as_a_crash(self):
+        # Three videos are made below; the default daily limit of two would
+        # refuse the third before its unreadable-bill assertions.
+        self.env(MEDIA_VIDEO_MAX_PER_DAY=4)
         # The estimate is read after the job is already made, and the bill
         # after the clip is already written: a cost that is not a whole
         # number of micros must not crash either read, strand the job, or
