@@ -121,7 +121,10 @@ def apply(current: Mapping[str, Any], edit: Json) -> tuple[Json, list[Json]]:
     changes: list[Json] = []
     for field, value in edit.items():
         if field == "contribution":
-            merged = dict(manifest.get("contribution") or {})
+            # A current contribution that is not an object is none: dict()
+            # on it crashed, or read pairs out of a list as fields.
+            held = manifest.get("contribution")
+            merged = dict(held) if isinstance(held, Mapping) else {}
             for key, text in value.items():
                 if merged.get(key) != text:
                     changes.append({"field": f"contribution.{key}", "before": merged.get(key), "after": text})
@@ -221,4 +224,8 @@ def setup() -> Json:
     session = signin.sign_in()
     answer = _call(session, "GET", "/api/v1/project-setup")
     answer = answer if isinstance(answer, Mapping) else {}
-    return {"projects": answer.get("projects", []), "applications": answer.get("applications", []), "signed_in_as": session.login}
+    projects = answer.get("projects")
+    applications = answer.get("applications")
+    return {"projects": projects if isinstance(projects, list) else [],
+            "applications": applications if isinstance(applications, list) else [],
+            "signed_in_as": session.login}  # fmt: skip

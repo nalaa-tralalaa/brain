@@ -259,6 +259,14 @@ def _summary(repo: str, pr: Mapping[str, Any]) -> Json:
     }
 
 
+def _reported_count(value: Any) -> int | None:
+    """A count in GitHub's answer read exactly, or None: a non-negative
+    integer, never a bool. The submission answer reported its counts raw:
+    a negative, text or bool count reached the reader as a gate fact it
+    is not, and a null changed_files hid the files' own count."""
+    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
+
+
 def submissions(state: str, max_results: int, repo: str | None = None) -> Json:
     if state not in STATES:
         raise hand.HandError(f"--state is one of {', '.join(STATES)}")
@@ -348,15 +356,16 @@ def submission(number: int, repo: str | None) -> Json:
         paths = set()
         for f in files:
             paths.update(p for p in (f.get("path"), f.get("previous_path")) if isinstance(p, str))
+        changed = _reported_count(pr.get("changed_files"))
         out.update({
             "body": _clip(pr.get("body"), BODY_CHARS),
             "base": _dig(pr, "base", "ref"),
             "mergeable_state": pr.get("mergeable_state"),
             "files": files,
             "files_truncated": truncated,
-            "changed_files": pr.get("changed_files", len(files)),
-            "additions": pr.get("additions"),
-            "deletions": pr.get("deletions"),
+            "changed_files": changed if changed is not None else len(files),
+            "additions": _reported_count(pr.get("additions")),
+            "deletions": _reported_count(pr.get("deletions")),
             "total_changed_lines": _changed_lines(pr, files),
             "touched_paths": sorted(paths),
             "checks": _checks(name, out["head_sha"]) if out["head_sha"] else {"state": "none"},

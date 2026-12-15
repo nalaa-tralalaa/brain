@@ -72,6 +72,24 @@ class PostJobTest(Scratch, Quiet):
         self.assertEqual(self.idp.seen, [])
         self.assertEqual(self.slop.writes(), [])
 
+    def test_a_current_contribution_that_is_not_an_object_is_none_not_a_crash(self):
+        # The merge base is slop.cash's manifest, whose contribution is
+        # taken on trust: dict() on a number or text crashed the preview,
+        # and on a list of pairs it invented contribution fields the
+        # project never had (and a confirmed run would PUT them). A
+        # contribution that is not an object is none, as `job` reads it.
+        for held in (5, "text", [["approvedScope", "invented"]], ["ab"]):
+            merged, changes = actions.apply({"contribution": held}, {"contribution": {"requiredTests": "t"}})
+            self.assertEqual(merged["contribution"], {"requiredTests": "t"}, held)
+            self.assertEqual(changes, [{"field": "contribution.requiredTests", "before": None, "after": "t"}], held)
+        live = manifest()
+        live["contribution"] = 5
+        self.a_project(live)
+        out = self.quiet(actions.post_job, self.edit({"contribution": {"requiredTests": "t"}}), None, False)
+        self.assertEqual(out["changes"], [{"field": "contribution.requiredTests", "before": None, "after": "t"}])
+        self.assertTrue(out["pauses_project"])
+        self.assertEqual(self.slop.writes(), [])
+
     def test_a_presentation_edit_does_not_pause(self):
         self.a_project()
         out = self.quiet(actions.post_job, self.edit({"eyebrow": "a gate", "links": {"repository": "https://github.com/teenydroid/brain"}}), None, False)
@@ -210,3 +228,12 @@ class SetupTest(Scratch, Quiet):
         self.assertEqual(out["projects"][0]["id"], PROJECT)
         self.assertEqual((out["applications"], out["signed_in_as"]), ([], "teenydroid"))
         self.assertEqual(self.slop.requests("GET", "/api/v1/project-setup")[0].headers["cookie"], f"__Host-slop_points={SESSION_TOKEN}")
+
+    def test_a_listing_that_is_not_a_list_reads_as_empty(self):
+        # The setup answer's listings are lists or they are nothing: a
+        # number or text sent in their place was reported as the account's
+        # projects it is not.
+        self.signin()
+        self.slop.route("GET", "/api/v1/project-setup", {"projects": 5, "applications": "none"})
+        out = self.quiet(actions.setup)
+        self.assertEqual((out["projects"], out["applications"]), ([], []))

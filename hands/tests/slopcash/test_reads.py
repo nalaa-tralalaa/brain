@@ -209,6 +209,22 @@ class SubmissionTest(Scratch):
             reads.submission(7, "someone/else")
         self.assertEqual(self.gh.seen, [])
 
+    def test_a_reported_count_that_is_not_a_count_reads_as_none(self):
+        # The gate facts read exactly: a negative, text or bool count was
+        # reported raw as a fact it is not, and a null changed_files hid
+        # the files' own count instead of falling back to it.
+        self.assertEqual((reads._reported_count(0), reads._reported_count(230)), (0, 230))
+        for unusable in (-5, "30", True, 2.5, None):
+            self.assertIsNone(reads._reported_count(unusable), unusable)
+        sha = "a" * 40
+        self.gh.route("GET", f"/repos/{REPO}/pulls/7", pull(
+            7, "ana", "gate", "body", sha=sha, changed_files=None, additions="30", deletions=-5,
+            merged=False, mergeable_state="clean"))  # fmt: skip
+        out = reads.submission(7, None)
+        self.assertEqual(out["changed_files"], 3)
+        self.assertEqual((out["additions"], out["deletions"]), (None, None))
+        self.assertEqual(out["total_changed_lines"], 250)
+
     def test_checks_with_nothing_reported_are_none(self):
         sha = "a" * 40
         self.gh.route("GET", f"/repos/{REPO}/commits/{sha}/check-runs", {"total_count": 0, "check_runs": []})
