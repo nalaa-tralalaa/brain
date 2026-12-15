@@ -158,14 +158,14 @@ def _job_text(value: Any) -> str | None:
 
 def _job_revision(value: Any) -> int | None:
     """The revision the job stands at, read as a write's base reads one:
-    an integer, never a bool, or None."""
-    return value if isinstance(value, int) and not isinstance(value, bool) else None
+    a non-negative integer, never a bool, or None."""
+    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
 
 
 def _job_links(value: Any) -> Json | None:
     """The job's links: an object of names to URLs, or None, the shape
     post-job requires of the edit."""
-    if isinstance(value, Mapping) and all(isinstance(v, str) for v in value.values()):
+    if isinstance(value, Mapping) and all(isinstance(k, str) and isinstance(v, str) for k, v in value.items()):
         return dict(value)
     return None
 

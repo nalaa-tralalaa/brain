@@ -86,11 +86,11 @@ class JobTest(Scratch):
         self.assertEqual(
             (reads._job_text(5), reads._job_text(["h"]), reads._job_text(True), reads._job_text({"x": 1})),
             (None, None, None, None))  # fmt: skip
-        self.assertEqual((reads._job_revision(3), reads._job_revision("3"), reads._job_revision(True)), (3, None, None))
+        self.assertEqual((reads._job_revision(3), reads._job_revision(0), reads._job_revision(-1), reads._job_revision("3"), reads._job_revision(True)), (3, 0, None, None, None))
         self.assertEqual(reads._job_links({"repository": "https://x"}), {"repository": "https://x"})
         self.assertEqual(
-            (reads._job_links("https://x"), reads._job_links({"repository": 5}), reads._job_links(None)),
-            (None, None, None))  # fmt: skip
+            (reads._job_links("https://x"), reads._job_links({"repository": 5}), reads._job_links({5: "https://x"}), reads._job_links(None)),
+            (None, None, None, None))  # fmt: skip
         live = manifest()
         live["id"] = 5
         live["status"] = ["paused"]
