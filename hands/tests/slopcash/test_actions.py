@@ -128,6 +128,12 @@ class PostJobTest(Scratch, Quiet):
         ])  # fmt: skip
         self.assertTrue(out["pauses_project"])
         self.assertEqual(self.slop.writes(), [])
+        for bad_contribution in ("x", ["requiredTests"], 5):
+            live2 = manifest()
+            live2["contribution"] = bad_contribution
+            merged2, changes2 = actions.apply(live2, {"contribution": {"requiredTests": "t"}})
+            self.assertEqual(changes2, [{"field": "contribution.requiredTests", "before": None, "after": "t"}])
+            self.assertEqual(merged2["contribution"], {"requiredTests": "t"})
         merged, _ = actions.apply(live, {"headline": "build the gate"})
         self.assertEqual(merged["name"], live["name"])
 

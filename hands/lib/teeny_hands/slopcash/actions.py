@@ -135,7 +135,8 @@ def apply(current: Mapping[str, Any], edit: Json) -> tuple[Json, list[Json]]:
     changes: list[Json] = []
     for field, value in edit.items():
         if field == "contribution":
-            merged = dict(manifest.get("contribution") or {})
+            current_contribution = manifest.get("contribution")
+            merged = dict(current_contribution) if isinstance(current_contribution, Mapping) else {}
             for key, text in value.items():
                 if merged.get(key) != text:
                     changes.append({"field": f"contribution.{key}", "before": _reported_before(field, merged.get(key)), "after": text})
