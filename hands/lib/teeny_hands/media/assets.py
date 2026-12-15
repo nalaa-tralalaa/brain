@@ -208,8 +208,14 @@ def _micros(value: Any) -> int | None:
     if isinstance(value, int):
         return value if 0 <= value <= 2**63 - 1 else None
     if isinstance(value, str):
+        stripped = value.strip()
+        if not stripped:
+            # A blank cost names no number: it is unreadable, not an
+            # actual cost of 0, so callers keep the quote and mark the
+            # clip estimated.
+            return None
         # Leading zeros carry no value: "00000000000000063000" is 63000, as the readers before this one read it.
-        text = value.strip().lstrip("0") or "0"
+        text = stripped.lstrip("0") or "0"
         if text.isascii() and text.isdigit() and len(text) <= 19:
             number = int(text)
             return number if number <= 2**63 - 1 else None
