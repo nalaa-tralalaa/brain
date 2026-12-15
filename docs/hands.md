@@ -1560,6 +1560,16 @@ optional, only raises GitHub's read rate limit, and is sent only to
 | `check [--scan] [--confirm]` | O | Signs in and runs slop.cash's setup checks (`requestScan` with `--scan`), which activate the project when they pass. Prints the state, the checks and the one next action. Without `--confirm`, or under `DRY_RUN`, says what it would do. |
 | `setup` | O | Signs in and lists the account's projects and stored applications. |
 
+**Setup answers read exactly.** The `check` summary and a confirmed
+`post-job` answer report slop.cash's setup fields only in the shapes
+slop.cash sends them: state and status as text, a revision as an integer
+and never a bool, the next action as its object, and each check's state
+as the state word of a check object. A field sent in any other shape —
+`true`, a number, a list, a bare word where the object belongs — reads
+as absent (`null`) instead of reaching the operator as the state,
+revision or action it is not. Well-formed answers print exactly as
+before, and a missing field still reads as absent.
+
 **Signing in.** Each operator verb signs in by itself, in process. The hand
 starts a flow at `SLOPCASH_IDENTITY_BASE`, prints only the GitHub
 authorization link on stderr, and polls no faster than asked until the
