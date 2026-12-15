@@ -76,8 +76,13 @@ def _shown(url: Any) -> str:
 
 
 def _seconds(value: Any) -> float:
+    """How long to wait before the next poll: what the identity asked for,
+    capped. The cap is compared before float() reads the number, because a
+    huge integer interval (JSON numbers are arbitrary precision) raised
+    OverflowError out of float() and ended the sign-in instead of waiting
+    the cap; a wait past the cap is the cap, never a faster poll."""
     if isinstance(value, (int, float)) and not isinstance(value, bool) and value >= 0:
-        return min(float(value), MAX_WAIT)
+        return MAX_WAIT if value > MAX_WAIT else float(value)
     return DEFAULT_WAIT
 
 

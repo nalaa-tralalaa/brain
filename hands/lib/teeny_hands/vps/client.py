@@ -11,6 +11,7 @@ prepaid balance), and the paths.
 
 from __future__ import annotations
 
+import math
 import urllib.parse
 from dataclasses import dataclass, field
 from typing import Any, Mapping
@@ -75,8 +76,17 @@ def _unwrap(answer: Any) -> Any:
 
 
 def _cost(value: Any) -> float | None:
+    """A plan's monthly price, or None for a row to skip: a number float()
+    can read and a finite one. A huge integer price (JSON numbers are
+    arbitrary precision) raised OverflowError and took the whole plan
+    listing with it, and an infinite one was listed and printed as an
+    `Infinity` token in the hand's JSON."""
     if isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0:
-        return float(value)
+        try:
+            cost = float(value)
+        except OverflowError:
+            return None
+        return cost if math.isfinite(cost) else None
     return None
 
 

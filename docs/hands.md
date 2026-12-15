@@ -1562,7 +1562,9 @@ optional, only raises GitHub's read rate limit, and is sent only to
 
 **Signing in.** Each operator verb signs in by itself, in process. The hand
 starts a flow at `SLOPCASH_IDENTITY_BASE`, prints only the GitHub
-authorization link on stderr, and polls no faster than asked until the
+authorization link on stderr, and polls no faster than asked (a wait past
+the 30-second cap, one `float()` cannot read included, is the cap; an
+unusable one is the 2-second default) until the
 operator has signed in (as the steward) or `SLOPCASH_SIGNIN_TIMEOUT_SECONDS`
 (300) pass. It then joins slop.cash for its hour-long `__Host-slop_points`
 cookie, sent with slop.cash's Origin on every write. The flow id, the poll
@@ -3650,7 +3652,7 @@ Every cap is closed until the operator opens it in `secrets/teeny.env`:
 
 | Verb | | Does |
 |---|---|---|
-| `plans [--provider P] [--max-usd N] [--region R]` | R | The public plan list, cheapest first (for Vultr, the plans sold in the region): plan id, monthly USD, vCPU, memory, disk, public IPv4. Also the caps in force. No key needed. |
+| `plans [--provider P] [--max-usd N] [--region R]` | R | The public plan list, cheapest first (for Vultr, the plans sold in the region): plan id, monthly USD, vCPU, memory, disk, public IPv4. A plan whose price is not a finite number `float()` can read is skipped, not listed. Also the caps in force. No key needed. |
 | `account` | R | Vultr's balance (negative is credit) and this month's pending charges. |
 | `servers` | R | This hand's orders and its latest 20 EQVPS top-ups. |
 | `server [--provider P] ID` | R | One server's status and `address`. A root password in the answer (both providers show one once) goes to `secrets/vps/<provider>-<ID>.json`, mode 600; only the file and key names are printed. |

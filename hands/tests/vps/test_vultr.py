@@ -22,6 +22,26 @@ class VultrTest(Scratch):
         self.assertFalse(out["caps"]["orders"])
         self.assertNotIn("authorization", self.vultr.requests("GET", "/plans")[0].headers)
 
+    def test_a_price_float_cannot_read_skips_its_plan_not_the_listing(self):
+        # A huge integer price raised OverflowError and lost every plan
+        # with it; an infinite one was listed and printed as Infinity.
+        from teeny_hands.vps import client
+
+        self.assertIsNone(client._cost(10**400))
+        self.assertIsNone(client._cost(float("inf")))
+        self.assertIsNone(client._cost(float("nan")))
+        self.assertEqual(client._cost(5), 5.0)
+        self.assertIsNone(client._cost(0))
+        self.assertIsNone(client._cost(True))
+        self.vultr.route("GET", "/plans", {"plans": [
+            {"id": "vc2-1c-1gb", "monthly_cost": 5, "vcpu_count": 1, "ram": 1024, "disk": 25, "locations": ["fra"]},
+            {"id": "vc2-huge", "monthly_cost": 10**400, "vcpu_count": 1, "ram": 1024, "disk": 25, "locations": ["fra"]},
+            {"id": "vc2-2c-4gb", "monthly_cost": 20, "vcpu_count": 2, "ram": 4096, "disk": 80, "locations": ["fra"]},
+        ]})  # fmt: skip
+        code, out = self.cli("plans", "--provider", "vultr", "--region", "fra")
+        self.assertEqual(code, 0)
+        self.assertEqual([p["plan"] for p in out["plans"]], ["vc2-1c-1gb", "vc2-2c-4gb"])
+
     def test_account_reads_the_credit_with_the_key(self):
         self.vultr.route("GET", "/account", {"account": {"balance": -25.5, "pending_charges": 1.2, "email": "x@y.z"}})
         code, out = self.cli("account")

@@ -68,6 +68,22 @@ class SignInTest(Scratch):
             self.sign_in()
         self.assertEqual(waits, [0.25, 0.25, 0.25])
 
+    def test_a_wait_float_cannot_read_is_the_cap_not_a_crash(self):
+        # A huge integer interval raised OverflowError out of float() and
+        # ended the sign-in; a wait past the cap is the cap, and an
+        # unusable one is the default, never a faster poll.
+        self.assertEqual(signin._seconds(10**400), signin.MAX_WAIT)
+        self.assertEqual(signin._seconds(float("inf")), signin.MAX_WAIT)
+        self.assertEqual(signin._seconds(90), signin.MAX_WAIT)
+        self.assertEqual(signin._seconds(0.25), 0.25)
+        for unusable in (float("nan"), -1, -10**400, True, "soon", None):
+            self.assertEqual(signin._seconds(unusable), signin.DEFAULT_WAIT, unusable)
+        self.signin(pending=1, poll_after=10**400)
+        waits = []
+        with mock.patch.object(signin, "_sleep", waits.append):
+            self.sign_in()
+        self.assertEqual(waits, [signin.MAX_WAIT, signin.MAX_WAIT])
+
     def test_gives_up_after_the_timeout(self):
         self.configure(SLOPCASH_SIGNIN_TIMEOUT_SECONDS="1")
         self.signin(pending=10**6, poll_after=0.2)
