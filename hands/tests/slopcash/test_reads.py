@@ -185,15 +185,24 @@ class SubmissionsTest(Scratch):
         # as one. Real flags and a real sha read as before.
         self.assertEqual((reads._flag(True), reads._flag("true"), reads._flag(1)), (True, False, False))
         self.assertEqual((reads._sha("a" * 40), reads._sha("a/b"), reads._sha(5)), ("a" * 40, None, None))
+        self.assertEqual(
+            (reads._merged_at("2026-11-11T15:00:00Z"), reads._merged_at("false"), reads._merged_at("2026-13-11T15:00:00Z"), reads._merged_at(5)),
+            (True, False, False, False),
+        )  # fmt: skip
         self.gh.route("GET", f"/repos/{REPO}/pulls", [
             pull(9, "ana", "flags", "plain", draft="false", merged_at="", sha="not-a-sha", merged="false"),
             pull(8, "bo", "real", "plain", draft=True, merged_at="2026-11-11T15:00:00Z", state="closed"),
+            pull(10, "ana", "text time", "plain", merged_at="false", state="closed"),
+            pull(11, "bo", "bad month", "plain", merged_at="2026-13-11T15:00:00Z", state="closed"),
         ])  # fmt: skip
         self.gh.route("GET", f"/repos/{REPO}/issues/9/comments", [])
         self.gh.route("GET", f"/repos/{REPO}/issues/8/comments", [])
+        self.gh.route("GET", f"/repos/{REPO}/issues/10/comments", [])
+        self.gh.route("GET", f"/repos/{REPO}/issues/11/comments", [])
         out = {s["number"]: s for s in reads.submissions("all", 10)["submissions"]}
         self.assertEqual((out[9]["draft"], out[9]["merged"], out[9]["head_sha"]), (False, False, None))
         self.assertEqual((out[8]["draft"], out[8]["merged"], out[8]["head_sha"]), (True, True, f"{8:040d}"))
+        self.assertEqual((out[10]["merged"], out[11]["merged"]), (False, False))
 
 
 class SubmissionTest(Scratch):

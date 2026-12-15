@@ -9,6 +9,7 @@ what Slopbot (`slopdotcash[bot]`) said about it in the issue comments."""
 from __future__ import annotations
 
 import re
+from datetime import datetime
 from typing import Any, Mapping
 
 from .. import hand
@@ -38,6 +39,7 @@ FILE_PAGES = 3
 FOOTER = re.compile(r"made via @slopdotcash", re.IGNORECASE)
 _HEADLINE = re.compile(r"^\s*\*\*(.+?)\*\*\s*$", re.MULTILINE)
 _SHA = re.compile(r"[0-9a-fA-F]{40}|[0-9a-fA-F]{64}")
+_MERGED_AT = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})")
 
 Json = dict[str, Any]
 
@@ -101,6 +103,19 @@ def _sha(value: Any) -> str | None:
     else (a number, text with a slash in it) reached the answer and the
     checks path as a head it is not."""
     return value if isinstance(value, str) and _SHA.fullmatch(value) else None
+
+
+def _merged_at(value: Any) -> bool:
+    """A merge time read exactly: GitHub sends an ISO 8601 timestamp or
+    null. Any non-empty text ("false", garbage) read as merged reported a
+    merge that never happened."""
+    if not isinstance(value, str) or not _MERGED_AT.fullmatch(value):
+        return False
+    try:
+        datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return False
+    return True
 
 
 def _steering(manifest: Mapping[str, Any], vetting: str | None) -> tuple[str | None, str]:
@@ -266,7 +281,7 @@ def _summary(repo: str, pr: Mapping[str, Any]) -> Json:
         "url": pr.get("html_url"),
         "state": pr.get("state"),
         "draft": _flag(pr.get("draft")),
-        "merged": _flag(pr.get("merged")) or bool(isinstance(pr.get("merged_at"), str) and pr.get("merged_at")),
+        "merged": _flag(pr.get("merged")) or _merged_at(pr.get("merged_at")),
         "created_at": pr.get("created_at"),
         "updated_at": pr.get("updated_at"),
         "head_sha": _sha(_dig(pr, "head", "sha")),
