@@ -114,6 +114,20 @@ def _checked(edit: Json) -> Json:
     return edit
 
 
+def _reported_before(field: str, value: Any) -> Any:
+    """A current listing field as the preview reports it, read in the shape
+    `_checked` requires of the edit: text for the text fields and each
+    contribution field, an object of names to URLs for `links`, else None.
+    The current manifest is slop.cash's answer, taken on trust here, so a
+    headline sent as a number or a list reached the operator as the headline
+    it is not."""
+    if field == "links":
+        if isinstance(value, Mapping) and all(isinstance(v, str) for v in value.values()):
+            return dict(value)
+        return None
+    return value if isinstance(value, str) else None
+
+
 def apply(current: Mapping[str, Any], edit: Json) -> tuple[Json, list[Json]]:
     """The manifest with the edit applied (a partial `contribution` merges over
     the current one; every other field is replaced whole), and what changed."""
@@ -124,12 +138,12 @@ def apply(current: Mapping[str, Any], edit: Json) -> tuple[Json, list[Json]]:
             merged = dict(manifest.get("contribution") or {})
             for key, text in value.items():
                 if merged.get(key) != text:
-                    changes.append({"field": f"contribution.{key}", "before": merged.get(key), "after": text})
+                    changes.append({"field": f"contribution.{key}", "before": _reported_before(field, merged.get(key)), "after": text})
                 merged[key] = text
             manifest["contribution"] = merged
         else:
             if manifest.get(field) != value:
-                changes.append({"field": field, "before": manifest.get(field), "after": value})
+                changes.append({"field": field, "before": _reported_before(field, manifest.get(field)), "after": value})
             manifest[field] = copy.deepcopy(value)
     return manifest, changes
 

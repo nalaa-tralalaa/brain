@@ -95,6 +95,42 @@ class PostJobTest(Scratch, Quiet):
         self.assertEqual(out["unchanged"], True)
         self.assertEqual(self.slop.requests("PUT", PUT), [])
 
+    def test_a_current_field_that_is_not_its_shape_reads_as_absent_in_the_preview(self):
+        # The preview reports the current listing exactly: a headline or a
+        # contribution field slop.cash sent as a number or a list reached
+        # the operator as the text it is not, and links sent as bare text
+        # as the object they are not. Well-formed fields read as before
+        # (the preview diff above); only the reported `before` is read
+        # exactly, so the manifest a confirmed run PUTs is untouched.
+        self.assertEqual(actions._reported_before("headline", "h"), "h")
+        self.assertEqual(actions._reported_before("headline", ""), "")
+        self.assertEqual(
+            (actions._reported_before("headline", 5), actions._reported_before("name", ["n"]),
+             actions._reported_before("contribution", {"x": 1}), actions._reported_before("eyebrow", True)),
+            (None, None, None, None))  # fmt: skip
+        self.assertEqual(actions._reported_before("links", {"repository": "https://x"}), {"repository": "https://x"})
+        self.assertEqual(actions._reported_before("links", {}), {})
+        self.assertEqual(
+            (actions._reported_before("links", "https://x"), actions._reported_before("links", 5),
+             actions._reported_before("links", {"repository": 5})), (None, None, None))  # fmt: skip
+        live = manifest()
+        live["headline"] = 5
+        live["links"] = "https://github.com/teenydroid/brain"
+        live["contribution"]["requiredTests"] = ["t"]
+        self.a_project(live)
+        out = self.quiet(actions.post_job, self.edit({"headline": "build the gate",
+                         "links": {"repository": "https://github.com/teenydroid/brain"},
+                         "contribution": {"requiredTests": "t"}}), None, False)  # fmt: skip
+        self.assertEqual(out["changes"], [
+            {"field": "headline", "before": None, "after": "build the gate"},
+            {"field": "links", "before": None, "after": {"repository": "https://github.com/teenydroid/brain"}},
+            {"field": "contribution.requiredTests", "before": None, "after": "t"},
+        ])  # fmt: skip
+        self.assertTrue(out["pauses_project"])
+        self.assertEqual(self.slop.writes(), [])
+        merged, _ = actions.apply(live, {"headline": "build the gate"})
+        self.assertEqual(merged["name"], live["name"])
+
     # --- the confirmed run ------------------------------------------------------------------
 
     def test_confirm_signs_in_reads_the_base_and_puts_the_merged_manifest(self):
