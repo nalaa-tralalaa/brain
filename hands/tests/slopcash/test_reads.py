@@ -143,6 +143,18 @@ class SubmissionsTest(Scratch):
         query = self.gh.requests("GET", f"/repos/{REPO}/pulls")[0].query
         self.assertEqual((query["state"], query["per_page"]), ("all", "10"))
 
+    def test_a_pull_request_whose_number_is_not_a_number_is_skipped(self):
+        # A bool number passed the old int check and was read back as
+        # /issues/True/comments; a number that is not a positive integer is
+        # no pull request, and the readable ones still list.
+        self.gh.route("GET", f"/repos/{REPO}/pulls", [
+            pull(True, "ana", "bool number", "plain"),
+            pull(5, "bo", "gate: first cut", "plain", merged_at="2026-11-11T15:00:00Z", state="closed"),
+        ])  # fmt: skip
+        out = reads.submissions("all", 10)
+        self.assertEqual([s["number"] for s in out["submissions"]], [5])
+        self.assertEqual(self.gh.requests("GET", f"/repos/{REPO}/issues/True/comments"), [])
+
     def test_repo_must_be_one_the_project_lists(self):
         self.assertEqual(len(reads.submissions("all", 10, "TeenyDroid/Brain")["submissions"]), 2)
         with self.assertRaises(hand.HandError):
@@ -203,6 +215,28 @@ class SubmissionTest(Scratch):
         self.assertEqual([c["id"] for c in out["slopbot"]], [1, 3])
         self.assertLessEqual(len(out["body"]), 4001)
         self.assertFalse(out["made_via_slopcash"])
+
+    def test_a_count_that_is_not_a_count_reads_as_no_count_not_a_crash(self):
+        # GitHub's counts read exactly or not at all: text, a fraction, an
+        # infinite value, a bool or a negative is no count. A text additions
+        # passed the old `or 0` and crashed the changed-lines sum with a
+        # TypeError when the pull request's own counts were missing.
+        self.assertIsNone(reads._count("30"))
+        for unusable in (2.5, float("inf"), float("nan"), True, -5, None):
+            self.assertIsNone(reads._count(unusable), unusable)
+        self.assertEqual((reads._count(0), reads._count(230)), (0, 230))
+        self.assertEqual(reads._changed_lines({"additions": 230, "deletions": 20}, []), 250)
+        sha = "a" * 40
+        self.gh.route("GET", f"/repos/{REPO}/pulls/7", pull(
+            7, "ana", "gate", "body", sha=sha, merged=False, mergeable_state="clean"))  # fmt: skip
+        self.gh.route("GET", f"/repos/{REPO}/pulls/7/files", [
+            {"filename": "bin/evolve", "status": "added", "additions": "30", "deletions": 0},
+            {"filename": "bin/lib/evolve_gate.py", "status": "added", "additions": 190, "deletions": 0},
+            {"filename": "docs/evolve.md", "status": "renamed", "additions": 10, "deletions": 20, "previous_filename": "docs/old.md"},
+        ])  # fmt: skip
+        out = reads.submission(7, None)
+        self.assertEqual(out["files"][0]["additions"], 0)
+        self.assertEqual(out["total_changed_lines"], 220)
 
     def test_a_repository_the_project_does_not_list_is_refused(self):
         with self.assertRaises(hand.HandError):

@@ -74,6 +74,26 @@ class EqvpsTest(Scratch):
         code, out = self.eq_order("pro-32")
         self.assertEqual((code, out["rule"], out["monthly_usd"]), (2, "price_cap", 40.0))
 
+    def test_a_system_id_the_ledger_cannot_hold_is_no_system_not_a_crash(self):
+        # The same exact read as Vultr's: a huge integer os id in
+        # available_os is no system (the order is refused `os`, nothing is
+        # reserved or sent), and the system whose id reads exactly still
+        # orders with that id.
+        self.eq.route("GET", "/products", {"data": [{
+            "slug": "nano", "price": {"amount": 3, "currency": "USD", "period": "month"},
+            "specs": {"vcpu": 2, "memory_mb": 1024, "disk_gb": 15, "ipv4": 0},
+            "available_os": [{"id": 10**400, "name": "Ubuntu 24.04"}, {"id": 2, "name": "Debian 12"}],
+        }]})  # fmt: skip
+        self.configure(**OPEN)
+        code, out = self.eq_order("nano")
+        self.assertEqual((code, out["rule"], out["available"]), (2, "os", ["Debian 12"]))
+        self.assertEqual(self.eq.writes(), [])
+        self.assertEqual(self.orders(), [])
+        self.eqvps_sells()
+        code, out = self.eq_order("nano", "--os", "Debian 12")
+        self.assertEqual((code, out["server_id"]), (0, "SV-9"))
+        self.assertEqual(self.eq.requests("POST", "/orders")[0].json(), {"product": "nano", "os_id": 2, "ssh_key": PUBKEY})
+
     def test_an_order_sends_the_key_and_records_the_server_and_its_bill(self):
         self.configure(**OPEN)
         self.eqvps_sells()

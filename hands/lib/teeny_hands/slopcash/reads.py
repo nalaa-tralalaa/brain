@@ -47,6 +47,15 @@ def _clip(text: Any, limit: int) -> str:
     return text if len(text) <= limit else text[:limit] + "…"
 
 
+def _count(value: Any) -> int | None:
+    """A GitHub count read exactly, or None: a non-negative integer, never
+    a bool. A count sent as text passed the old `or 0` and crashed the
+    changed-lines sum with a TypeError; a fraction or an infinite one was
+    added up as a count it is not, a bool as 1, a negative as a negative
+    total."""
+    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
+
+
 def _get(path: str) -> Any:
     return client.site().call("GET", path, auth=False)
 
@@ -270,7 +279,7 @@ def submissions(state: str, max_results: int, repo: str | None = None) -> Json:
         for repo in repos:
             query = [("state", state), ("per_page", str(max_results)), ("sort", "updated"), ("direction", "desc")]
             for pr in client.github_get(f"/repos/{repo}/pulls", query) or []:
-                if isinstance(pr, Mapping) and isinstance(pr.get("number"), int):
+                if isinstance(pr, Mapping) and (_count(pr.get("number")) or 0) >= 1:
                     found.append((repo, pr))
         found.sort(key=lambda item: str(item[1].get("updated_at") or ""), reverse=True)
         out = []
@@ -316,7 +325,7 @@ def _files(repo: str, number: int) -> tuple[list[Json], bool]:
         batch = [f for f in got or [] if isinstance(f, Mapping)]
         for f in batch:
             row = {"path": f.get("filename"), "status": f.get("status"),
-                   "additions": f.get("additions") or 0, "deletions": f.get("deletions") or 0}  # fmt: skip
+                   "additions": _count(f.get("additions")) or 0, "deletions": _count(f.get("deletions")) or 0}  # fmt: skip
             if f.get("previous_filename"):
                 row["previous_path"] = f["previous_filename"]
             files.append(row)
@@ -327,14 +336,14 @@ def _files(repo: str, number: int) -> tuple[list[Json], bool]:
 
 def _changed_lines(pr: Mapping[str, Any], files: list[Json]) -> int:
     """GitHub's own count (complete past the file pages), else the files'."""
-    added, deleted = pr.get("additions"), pr.get("deletions")
-    if isinstance(added, int) and isinstance(deleted, int):
+    added, deleted = _count(pr.get("additions")), _count(pr.get("deletions"))
+    if added is not None and deleted is not None:
         return added + deleted
     return sum(f["additions"] + f["deletions"] for f in files)
 
 
 def submission(number: int, repo: str | None) -> Json:
-    if not isinstance(number, int) or number < 1:
+    if (_count(number) or 0) < 1:
         raise hand.HandError("NUMBER is a pull request number")
     pid = client.project_id(None)
     name = _project_repos(pid, repo)[0]

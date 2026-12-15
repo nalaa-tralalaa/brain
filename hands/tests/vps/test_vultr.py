@@ -22,6 +22,32 @@ class VultrTest(Scratch):
         self.assertFalse(out["caps"]["orders"])
         self.assertNotIn("authorization", self.vultr.requests("GET", "/plans")[0].headers)
 
+    def test_a_system_id_the_ledger_cannot_hold_is_no_system_not_a_crash(self):
+        # A huge integer os id passed the int check and raised OverflowError
+        # when the order bound it into vps_orders; a bool bound as 1 and was
+        # sent as JSON true. A system whose id is not an exact positive
+        # integer the ledger can hold is not a system this hand can order:
+        # the order is refused `os`, with the systems it can order listed.
+        from teeny_hands.vps import client
+
+        self.assertIsNone(client._os_id(10**400))
+        self.assertIsNone(client._os_id(2**63))
+        self.assertEqual(client._os_id(2**63 - 1), 2**63 - 1)
+        for unusable in (True, False, 0, -5, 2.5, "2284", None):
+            self.assertIsNone(client._os_id(unusable), unusable)
+        self.assertEqual(client._os_id(2284), 2284)
+        self.vultr.route("GET", "/os", {"os": [
+            {"id": 10**400, "name": "Ubuntu 24.04 LTS x64"},
+            {"id": True, "name": "BoolOS"},
+            {"id": 2136, "name": "Debian 12 x64 (bookworm)"},
+        ]})  # fmt: skip
+        self.configure(**OPEN)
+        code, out = self.cli("order", "--provider", "vultr", "--plan", "vc2-2c-4gb", "--reason", "move off the box")
+        self.assertEqual((code, out["rule"]), (2, "os"))
+        self.assertEqual(out["available"], ["Debian 12 x64 (bookworm)"])
+        self.assertEqual(self.vultr.writes(), [])
+        self.assertEqual(self.orders(), [])
+
     def test_account_reads_the_credit_with_the_key(self):
         self.vultr.route("GET", "/account", {"account": {"balance": -25.5, "pending_charges": 1.2, "email": "x@y.z"}})
         code, out = self.cli("account")

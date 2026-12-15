@@ -80,6 +80,23 @@ def _cost(value: Any) -> float | None:
     return None
 
 
+def _os_id(value: Any) -> int | None:
+    """A provider's system id the order ledger can hold, or None: an exact
+    positive integer no larger than the ledger's SQLite INTEGER. A huge
+    integer id (JSON numbers are arbitrary precision) passed the old int
+    check and raised OverflowError when the order bound it into
+    vps_orders, ending the order with a traceback instead of the clean
+    `os` refusal a missing system gets; a bool id bound as 1 in the ledger
+    and was sent to the provider as JSON `true`."""
+    return value if isinstance(value, int) and not isinstance(value, bool) and 1 <= value <= 2**63 - 1 else None
+
+
+def _systems(entries: Any) -> dict[str, int]:
+    """System name -> id, for the systems whose id reads exactly."""
+    return {o["name"]: o["id"] for o in (entries or []) if isinstance(o, Mapping)
+            and isinstance(o.get("name"), str) and _os_id(o.get("id")) is not None}  # fmt: skip
+
+
 # --- plans ------------------------------------------------------------------------------------
 
 
@@ -87,8 +104,7 @@ def plans(name: str, api_: RestApi) -> list[Plan]:
     if name == "vultr":
         answer = api_.call("GET", "/plans", query=[("per_page", "500")], auth=False)
         systems_answer = api_.call("GET", "/os", query=[("per_page", "500")], auth=False)
-        systems = {o["name"]: o["id"] for o in (systems_answer.get("os") or []) if isinstance(o, Mapping)
-                   and isinstance(o.get("name"), str) and isinstance(o.get("id"), int)}  # fmt: skip
+        systems = _systems(systems_answer.get("os"))
         rows = answer.get("plans") if isinstance(answer, Mapping) else None
         if not isinstance(rows, list):
             raise hand.HandError("Vultr sent no plan list")
@@ -110,8 +126,7 @@ def plans(name: str, api_: RestApi) -> list[Plan]:
         if price.get("period") != "month" or price.get("currency", "USD") != "USD" or _cost(price.get("amount")) is None:
             continue
         specs = p.get("specs") if isinstance(p.get("specs"), Mapping) else {}
-        systems = {o["name"]: o["id"] for o in (p.get("available_os") or []) if isinstance(o, Mapping)
-                   and isinstance(o.get("name"), str) and isinstance(o.get("id"), int)}  # fmt: skip
+        systems = _systems(p.get("available_os"))
         # EQVPS places a server itself (Germany or Finland); there is no region to pick.
         out.append(Plan("eqvps", p["slug"], _cost(price["amount"]), specs.get("vcpu"), specs.get("memory_mb"),
                         specs.get("disk_gb"), bool(specs.get("ipv4")), ("",), systems))  # fmt: skip
