@@ -51,6 +51,16 @@ class ProjectTest(Scratch):
             reads.project("no-such-project")
         self.assertIn("404", str(error.exception))
 
+    def test_a_restricted_answer_that_is_not_an_object_is_still_refused(self):
+        # A 410 body is parsed JSON, not always an object: text or a list
+        # raised AttributeError on `.get` instead of the restricted refusal.
+        self.slop.route("GET", f"/api/v1/projects/{PROJECT}", "restricted", status=410)
+        self.slop.route("GET", "/api/v1/projects/other-one", ["restricted"], status=410)
+        for pid in (PROJECT, "other-one"):
+            with self.assertRaises(hand.Refused) as caught:
+                reads.project(pid)
+            self.assertEqual((caught.exception.reason, caught.exception.detail["message"]), ("restricted", ""))
+
     def test_a_project_id_cannot_reach_another_path(self):
         with self.assertRaises(hand.HandError):
             reads.project("../points/me")
@@ -167,6 +177,23 @@ class SubmissionsTest(Scratch):
         self.assertIsNone(reads.client.github_token())
         self.configure(GITHUB_TOKEN=GITHUB_TOKEN, GITHUB_API_BASE="https://api.github.com")
         self.assertEqual(reads.client.github_token(), GITHUB_TOKEN)
+
+    def test_a_flag_or_sha_that_is_not_one_reads_as_absent(self):
+        # GitHub's flags read exactly: a "false" sent as text, or an empty
+        # merged_at, reported a draft or a merge that never happened, and a
+        # head that is not a sha reached the answer (and the checks path)
+        # as one. Real flags and a real sha read as before.
+        self.assertEqual((reads._flag(True), reads._flag("true"), reads._flag(1)), (True, False, False))
+        self.assertEqual((reads._sha("a" * 40), reads._sha("a/b"), reads._sha(5)), ("a" * 40, None, None))
+        self.gh.route("GET", f"/repos/{REPO}/pulls", [
+            pull(9, "ana", "flags", "plain", draft="false", merged_at="", sha="not-a-sha", merged="false"),
+            pull(8, "bo", "real", "plain", draft=True, merged_at="2026-11-11T15:00:00Z", state="closed"),
+        ])  # fmt: skip
+        self.gh.route("GET", f"/repos/{REPO}/issues/9/comments", [])
+        self.gh.route("GET", f"/repos/{REPO}/issues/8/comments", [])
+        out = {s["number"]: s for s in reads.submissions("all", 10)["submissions"]}
+        self.assertEqual((out[9]["draft"], out[9]["merged"], out[9]["head_sha"]), (False, False, None))
+        self.assertEqual((out[8]["draft"], out[8]["merged"], out[8]["head_sha"]), (True, True, f"{8:040d}"))
 
 
 class SubmissionTest(Scratch):
