@@ -241,6 +241,14 @@ def _slopbot_comments(repo: str, number: int) -> list[Json]:
     ]  # fmt: skip
 
 
+def _pr_number(value: Any) -> int | None:
+    """A pull request number read exactly, or None: a positive integer,
+    never a bool. The submissions listing admitted any integer, so a
+    number sent as true, zero or a negative was listed as a submission
+    and its comments were fetched under a number no pull request has."""
+    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 1 else None
+
+
 def _summary(repo: str, pr: Mapping[str, Any]) -> Json:
     body = pr.get("body") if isinstance(pr.get("body"), str) else ""
     return {
@@ -270,7 +278,7 @@ def submissions(state: str, max_results: int, repo: str | None = None) -> Json:
         for repo in repos:
             query = [("state", state), ("per_page", str(max_results)), ("sort", "updated"), ("direction", "desc")]
             for pr in client.github_get(f"/repos/{repo}/pulls", query) or []:
-                if isinstance(pr, Mapping) and isinstance(pr.get("number"), int):
+                if isinstance(pr, Mapping) and _pr_number(pr.get("number")) is not None:
                     found.append((repo, pr))
         found.sort(key=lambda item: str(item[1].get("updated_at") or ""), reverse=True)
         out = []

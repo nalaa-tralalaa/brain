@@ -149,6 +149,29 @@ class SubmissionsTest(Scratch):
             reads.submissions("open", 5, "someone/else")
         self.assertEqual(self.gh.requests("GET", "/repos/someone/else/pulls"), [])
 
+    def test_a_number_that_is_not_a_pull_request_number_lists_no_submission(self):
+        # A number GitHub did not send as a pull request number is no
+        # submission: true, false, zero and a negative passed the old
+        # integer check, were listed as submissions, and had their
+        # comments fetched under a number no pull request has, taking
+        # a capped slot from a real one.
+        self.assertEqual((reads._pr_number(1), reads._pr_number(7)), (1, 7))
+        for unusable in (True, False, 0, -3, "7", 7.0, None, [7]):
+            self.assertIsNone(reads._pr_number(unusable), unusable)
+        self.gh.route("GET", f"/repos/{REPO}/pulls", [
+            pull(True, "ana", "sent as true", "plain"),
+            pull(False, "bo", "sent as false", "plain"),
+            pull(0, "cy", "sent as zero", "plain"),
+            pull(-3, "di", "sent as a negative", "plain"),
+            pull(7, "ana", "gate: refuse symlinks", "plain"),
+        ])  # fmt: skip
+        self.gh.route("GET", f"/repos/{REPO}/issues/7/comments", [])
+        out = reads.submissions("all", 10)
+        self.assertEqual([s["number"] for s in out["submissions"]], [7])
+        self.assertEqual([s["number"] for s in reads.submissions("all", 1)["submissions"]], [7])
+        for bogus in ("True", "False", "0", "-3"):
+            self.assertEqual(self.gh.requests("GET", f"/repos/{REPO}/issues/{bogus}/comments"), [])
+
     def test_max_caps_the_list(self):
         self.assertEqual([s["number"] for s in reads.submissions("open", 1)["submissions"]], [7])
 
