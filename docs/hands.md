@@ -1571,6 +1571,14 @@ in argv, the environment, a file, stdout, a log or an error. That is why these
 verbs belong to the operator and never to an agent. Reads are cached in
 `slopcash_cache`.
 
+Submission reads take GitHub's fields exactly. `draft` and `merged` are true
+only for the boolean `true` — a `"false"` or `1` in either place reads as
+false — and `merged` also accepts a `merged_at` that is a real ISO 8601
+timestamp, offset minutes 00–59 included; any other text reads as not merged.
+The head sha reads only as 40 or 64 hex digits, anything else as no head. A
+410 body that is not an object reads as restricted with no message, not as an
+error.
+
 ## `mail`: the only holder of the AgentMail key
 
 Teeny's inbox (`AGENTMAIL_INBOX`) is on AgentMail (`https://api.agentmail.to/v0`,
