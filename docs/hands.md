@@ -1548,6 +1548,12 @@ optional, only raises GitHub's read rate limit, and is sent only to
 `api.github.com`. Posting a review comment on GitHub stays with
 `hands/gh comment`.
 
+Fields slop.cash sends as text read as that text or as absent: a
+repository's `branch`/`url` and a listed project's
+`id`/`name`/`status`/`headline` that arrive as a number, list, boolean
+or object read as `null`, never as the branch or headline they are not.
+Empty text stays empty text.
+
 | Verb | | Does |
 |---|---|---|
 | `project [ID]` | R | Status, authority state and reason, `why_paused` and `next_step` (for `missing-repository-proof`: install the Slopbot GitHub App on the repository only, then `check --confirm`), reward and funding, revision (1 min). |
