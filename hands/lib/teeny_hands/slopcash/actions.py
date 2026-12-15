@@ -142,6 +142,33 @@ def _base(pid: str) -> tuple[Json, int]:
     return dict(got["project"]), revision
 
 
+def _word(value: Any) -> str | None:
+    """A word in slop.cash's answer read exactly, or None: text, never a
+    bool, number or list reported as the state or status it is not."""
+    return value if isinstance(value, str) else None
+
+
+def _revision(value: Any) -> int | None:
+    """A revision in slop.cash's answer read exactly, or None: an integer,
+    never a bool, the same read `_base` trusts for the revision it PUTs
+    against. The answers reported theirs raw: True, text or a float reached
+    the operator as the revision the project is at."""
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+def _next_action(value: Any) -> Json | None:
+    """The next action read exactly, or None: the object slop.cash sends,
+    never a bare word, flag or list reported as the action to take."""
+    return dict(value) if isinstance(value, Mapping) else None
+
+
+def _check_state(check: Any) -> str | None:
+    """One setup check's state read exactly, or None: the state word of a
+    check object. A check sent as anything else, True, a number or a bare
+    word, was reported as that value, as if it were the check's state."""
+    return _word(check.get("state")) if isinstance(check, Mapping) else None
+
+
 def post_job(path: str, reason: str | None, confirm: bool) -> Json:
     pid = client.project_id(None)
     edit = _checked(_load(path))
@@ -177,11 +204,11 @@ def post_job(path: str, reason: str | None, confirm: bool) -> Json:
     setup = answer.get("setup") if isinstance(answer.get("setup"), Mapping) else {}
     return {
         "posted": pid,
-        "revision": project.get("revision", answer.get("revision")),
-        "status": project.get("status"),
+        "revision": _revision(project.get("revision", answer.get("revision"))),
+        "status": _word(project.get("status")),
         "changes": answer.get("changes"),
-        "setup_state": setup.get("state"),
-        "next_action": setup.get("nextAction"),
+        "setup_state": _word(setup.get("state")),
+        "next_action": _next_action(setup.get("nextAction")),
         "signed_in_as": session.login,
     }
 
@@ -192,12 +219,12 @@ def post_job(path: str, reason: str | None, confirm: bool) -> Json:
 def _setup_summary(setup: Mapping[str, Any]) -> Json:
     checks = setup.get("checks") if isinstance(setup.get("checks"), Mapping) else {}
     return {
-        "state": setup.get("state"),
-        "status": setup.get("status"),
-        "revision": setup.get("revision"),
-        "activated_revision": setup.get("activatedRevision"),
-        "next_action": setup.get("nextAction"),
-        "checks": {name: (c.get("state") if isinstance(c, Mapping) else c) for name, c in checks.items()},
+        "state": _word(setup.get("state")),
+        "status": _word(setup.get("status")),
+        "revision": _revision(setup.get("revision")),
+        "activated_revision": _revision(setup.get("activatedRevision")),
+        "next_action": _next_action(setup.get("nextAction")),
+        "checks": {name: _check_state(c) for name, c in checks.items()},
         "funding": setup.get("funding"),
     }
 

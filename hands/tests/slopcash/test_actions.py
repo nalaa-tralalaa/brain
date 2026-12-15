@@ -121,6 +121,18 @@ class PostJobTest(Scratch, Quiet):
         self.assertEqual(out["setup_state"], "action_required")
         self.assertEqual(self.leaked(), [])
 
+    def test_an_answer_field_not_sent_in_its_shape_reads_as_absent(self):
+        self.signin()
+        self.a_project()
+        project = {**manifest(), "revision": True, "status": 7}
+        setup = {**SETUP_STATUS, "state": 9, "nextAction": ["install_slopbot"]}
+        self.slop.route("PUT", PUT, {"project": project, "setup": setup,
+                        "changes": {"presentation": ["headline"], "executable": [], "financial": []}})  # fmt: skip
+        out = self.quiet(actions.post_job, self.edit({"headline": "build the gate"}), None, True)
+        self.assertEqual(out["posted"], PROJECT)
+        self.assertEqual((out["revision"], out["status"]), (None, None))
+        self.assertEqual((out["setup_state"], out["next_action"]), (None, None))
+
     def test_no_reason_sends_none(self):
         self.signin()
         self.a_project()
@@ -193,6 +205,23 @@ class CheckTest(Scratch, Quiet):
         self.assertEqual((out["checked"], out["state"], out["status"]), (PROJECT, "action_required", "paused"))
         self.assertEqual(out["next_action"]["kind"], "install_slopbot")
         self.assertEqual(out["checks"], {"authority": "denied", "installation": "missing", "scan": "queued"})
+
+    def test_a_setup_field_not_sent_in_its_shape_reads_as_absent(self):
+        self.assertEqual((actions._word("paused"), actions._word(5), actions._word(True)), ("paused", None, None))
+        self.assertEqual((actions._revision(4), actions._revision(0), actions._revision(True), actions._revision("4")), (4, 0, None, None))
+        self.assertEqual(actions._next_action({"kind": "install_slopbot"}), {"kind": "install_slopbot"})
+        self.assertEqual((actions._next_action("install_slopbot"), actions._next_action(True)), (None, None))
+        self.assertEqual((actions._check_state({"state": "denied"}), actions._check_state(True), actions._check_state({"state": 5})), ("denied", None, None))
+        self.signin()
+        setup = {**SETUP_STATUS, "state": 5, "status": ["paused"], "revision": True, "activatedRevision": "4",
+                 "nextAction": "install_slopbot",
+                 "checks": {"authority": {"state": "denied"}, "installation": True, "scan": {"state": 5}, "funding": "queued"}}  # fmt: skip
+        self.slop.route("POST", CHECK, {"setup": setup})
+        out = self.quiet(actions.check, True, True)
+        self.assertEqual(out["checked"], PROJECT)
+        self.assertEqual((out["state"], out["status"], out["next_action"]), (None, None, None))
+        self.assertEqual((out["revision"], out["activated_revision"]), (None, None))
+        self.assertEqual(out["checks"], {"authority": "denied", "installation": None, "scan": None, "funding": None})
 
     def test_without_scan_the_body_is_empty(self):
         self.signin()
