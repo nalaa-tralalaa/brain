@@ -128,6 +128,36 @@ class PostJobTest(Scratch, Quiet):
         self.quiet(actions.post_job, self.edit({"name": "Teeny's brain, rewritten"}), None, True)
         self.assertNotIn("reason", self.slop.requests("PUT", PUT)[0].json())
 
+
+    def test_a_next_actions_own_fields_read_as_absent_when_they_are_not_text(self):
+        # The confirmed answer reads the next action's own fields exactly:
+        # an action whose kind is a number or whose link is a list named
+        # an action and a place to go that it does not hold, and a
+        # changed-fields bucket sent as bare text or holding a number
+        # named fields the edit did not change. Well-formed fields read
+        # as before (the confirmed run above).
+        self.assertEqual(actions._next_action({"kind": "install_slopbot", "href": "https://x"}),
+                         {"kind": "install_slopbot", "href": "https://x"})
+        self.assertEqual(
+            (actions._next_action({"kind": 5}), actions._next_action({"href": ["https://x"]}),
+             actions._next_action({"message": {"m": 1}}), actions._next_action("install_slopbot"),
+             actions._next_action({})), ({"kind": None}, {"href": None}, {"message": None}, None, {}))  # fmt: skip
+        self.assertEqual(actions._changed_fields({"executable": ["contribution"], "financial": []}),
+                         {"executable": ["contribution"], "financial": []})
+        self.assertEqual(
+            (actions._changed_fields({"executable": "contribution"}), actions._changed_fields({"presentation": [5, "headline"]}),
+             actions._changed_fields({"financial": {"f": 1}}), actions._changed_fields("headline")),
+            ({"executable": None}, {"presentation": ["headline"]}, {"financial": None}, None))  # fmt: skip
+        self.signin()
+        self.a_project()
+        project = {**manifest(), "revision": 4}
+        setup = {**SETUP_STATUS, "nextAction": {"kind": 5, "message": "Install Slopbot.", "href": ["https://x"]}}
+        self.slop.route("PUT", PUT, {"project": project, "setup": setup,
+                        "changes": {"presentation": ["headline"], "executable": "contribution", "financial": [7]}})  # fmt: skip
+        out = self.quiet(actions.post_job, self.edit({"headline": "build the gate"}), None, True)
+        self.assertEqual(out["next_action"], {"kind": None, "message": "Install Slopbot.", "href": None})
+        self.assertEqual(out["changes"], {"presentation": ["headline"], "executable": None, "financial": []})
+
     def test_a_stale_revision_is_a_clean_error(self):
         self.signin()
         self.a_project()
@@ -199,6 +229,21 @@ class CheckTest(Scratch, Quiet):
         self.slop.route("POST", CHECK, {"setup": SETUP_STATUS})
         self.quiet(actions.check, False, True)
         self.assertEqual(self.slop.requests("POST", CHECK)[0].json(), {})
+
+
+
+    def test_a_next_actions_own_fields_read_as_absent_when_they_are_not_text(self):
+        # The summary reads the next action's own fields exactly, as the
+        # posted answer does: a kind sent as a list and a link sent as a
+        # number reached the operator as the action and the place to go
+        # that they are not. A well-formed action reads as before (the
+        # confirmed run above).
+        self.signin()
+        malformed = {**SETUP_STATUS, "nextAction": {"kind": ["install_slopbot"], "message": "Install Slopbot.", "href": 5}}
+        self.slop.route("POST", CHECK, {"setup": malformed})
+        out = self.quiet(actions.check, False, True)
+        self.assertEqual(out["next_action"], {"kind": None, "message": "Install Slopbot.", "href": None})
+        self.assertEqual((out["state"], out["checks"]["scan"]), ("action_required", "queued"))
 
 
 class SetupTest(Scratch, Quiet):

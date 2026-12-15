@@ -134,6 +134,29 @@ def apply(current: Mapping[str, Any], edit: Json) -> tuple[Json, list[Json]]:
     return manifest, changes
 
 
+def _next_action(value: Any) -> Json | None:
+    """The one next action, read exactly: the object slop.cash sent, each
+    of its fields (its kind, its message, its link) as the text it is, or
+    None. An action whose kind is a number or whose link is a list named
+    an action and a place to go that it does not hold, yet reached the
+    operator as both."""
+    if not isinstance(value, Mapping):
+        return None
+    return {name: (field if isinstance(field, str) else None) for name, field in value.items()}
+
+
+def _changed_fields(value: Any) -> Json | None:
+    """What the posted edit changed, read exactly: each bucket
+    (presentation, executable, financial) as the list of field names it
+    is, or None. A bucket sent as bare text or holding a number named
+    fields the edit did not change."""
+    if not isinstance(value, Mapping):
+        return None
+    return {
+        name: ([field for field in bucket if isinstance(field, str)] if isinstance(bucket, list) else None)
+        for name, bucket in value.items()
+    }
+
 def _base(pid: str) -> tuple[Json, int]:
     got = reads.fetch(pid)
     revision = got.get("revision")
@@ -175,6 +198,8 @@ def post_job(path: str, reason: str | None, confirm: bool) -> Json:
     answer = answer if isinstance(answer, Mapping) else {}
     project = answer.get("project") if isinstance(answer.get("project"), Mapping) else {}
     setup = answer.get("setup") if isinstance(answer.get("setup"), Mapping) else {}
+    setup = {**setup, "nextAction": _next_action(setup.get("nextAction"))}
+    answer = {**answer, "changes": _changed_fields(answer.get("changes"))}
     return {
         "posted": pid,
         "revision": project.get("revision", answer.get("revision")),
@@ -190,6 +215,7 @@ def post_job(path: str, reason: str | None, confirm: bool) -> Json:
 
 
 def _setup_summary(setup: Mapping[str, Any]) -> Json:
+    setup = {**setup, "nextAction": _next_action(setup.get("nextAction"))}
     checks = setup.get("checks") if isinstance(setup.get("checks"), Mapping) else {}
     return {
         "state": setup.get("state"),
