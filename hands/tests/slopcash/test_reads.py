@@ -227,6 +227,13 @@ class SubmissionTest(Scratch):
         self.gh.route("GET", f"/repos/{REPO}/commits/{sha}/check-runs",
                       {"check_runs": [{"name": "spine", "status": "completed", "conclusion": "neutral"}]})
         self.assertEqual(reads._checks(REPO, sha)["state"], "success")
+        self.gh.route("GET", f"/repos/{REPO}/commits/{sha}/check-runs",
+                      {"check_runs": [{"name": "spine", "status": "completed", "conclusion": "skipped"}]})
+        self.assertEqual(reads._checks(REPO, sha)["state"], "success")
+        # A stale run was superseded, not passed: no verdict for this head.
+        self.gh.route("GET", f"/repos/{REPO}/commits/{sha}/check-runs",
+                      {"check_runs": [{"name": "spine", "status": "completed", "conclusion": "stale"}]})
+        self.assertEqual(reads._checks(REPO, sha)["state"], "pending")
 
     def test_one_pull_request_in_full_with_the_gate_facts(self):
         out = reads.submission(7, None)

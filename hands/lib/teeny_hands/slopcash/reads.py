@@ -324,11 +324,12 @@ def _checks(repo: str, sha: str) -> Json:
     elif any(state == "pending" for state in states) or any(s != "completed" for s in run_statuses):
         overall = "pending"
     elif (statuses or check_runs) and all(state == "success" for state in states) \
-            and all(c in ("success", "neutral", "skipped", "stale") for c in conclusions):
+            and all(c in ("success", "neutral", "skipped") for c in conclusions):
         overall = "success"
     elif statuses or check_runs:
         # Checks were reported, but some state or conclusion cannot be read
-        # as passing: the verdict is not settled, never success.
+        # as passing: the verdict is not settled, never success. A stale
+        # run is a superseded one, not a passing one, so it lands here too.
         overall = "pending"
     else:
         overall = "none"
