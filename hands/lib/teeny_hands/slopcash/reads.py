@@ -108,7 +108,9 @@ def _steering(manifest: Mapping[str, Any], vetting: str | None) -> tuple[str | N
         )
     if vetting in ("queued", "pending"):
         return "the security scan of this revision has not finished", f"wait for the scan, {check}"
-    return f"the project is {manifest.get('status')}", f"run `hands/slopcash check --confirm`: it activates the project when every setup check passes"
+    status = manifest.get("status")
+    why = f"the project is {status}" if status else "the project is not in a state slop.cash named"
+    return why, "run `hands/slopcash check --confirm`: it activates the project when every setup check passes"
 
 
 def _project_text(value: Any) -> str | None:
@@ -159,6 +161,9 @@ def project(pid: str | None) -> Json:
             "kind": _project_text(reward.get("kind")),
             "currency": _project_text(reward.get("currency")),
             "monthly_cap": _project_text(reward.get("monthlyCapDisplay")),
+            # committedMinor arrives as decimal text (minor units, like
+            # monthlyCapMinor), so it reads as text or absent; a numeric
+            # amount is a shape slop.cash did not send.
             "committed_minor": _project_text(reward.get("committedMinor")),
             "payment_mode": _project_text(reward.get("paymentMode")),
             "funding_state": _project_text(reward.get("fundingState")),
@@ -166,7 +171,8 @@ def project(pid: str | None) -> Json:
             "starts_at": _project_text(reward.get("rewardStartAt")),
             "asset": _project_text(_dig(manifest, "rewardAsset", "address")),
         },
-        "funding": {"mode": funding.get("mode"), "addresses": len(funding.get("addresses") or [])},
+        "funding": {"mode": funding.get("mode"),
+                    "addresses": len(funding["addresses"]) if isinstance(funding.get("addresses"), list) else 0},  # fmt: skip
         "repositories": _repositories(manifest),
         "url": f"https://slop.cash/projects/{pid}",
     }

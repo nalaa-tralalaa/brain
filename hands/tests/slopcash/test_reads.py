@@ -86,6 +86,7 @@ class ProjectTest(Scratch):
         live["reward"]["committedMinor"] = 0
         live["reward"]["fundingState"] = ["pledged"]
         live["funding"]["mode"] = 5
+        live["funding"]["addresses"] = {"wallet": "2AF7"}
         live["rewardAsset"]["address"] = ["2AF7"]
         answer = {"project": live, "revision": "3", "updatedAt": 5, "vetting": {"state": ["queued"]}}
         self.slop.route("GET", f"/api/v1/projects/{PROJECT}", answer)
@@ -93,11 +94,12 @@ class ProjectTest(Scratch):
         self.assertEqual((out["project"], out["name"], out["status"], out["listing_tier"]), (PROJECT, None, None, None))
         self.assertEqual((out["revision"], out["updated_at"], out["steward"]), (None, None, None))
         self.assertEqual((out["authority"], out["vetting"]), ({"state": None, "reason": None}, None))
-        self.assertEqual(out["why_paused"], "the project is None")
+        self.assertEqual(out["why_paused"], "the project is not in a state slop.cash named")
         self.assertIn("hands/slopcash check", out["next_step"])
         self.assertEqual((out["reward"]["monthly_cap"], out["reward"]["committed_minor"], out["reward"]["funding_state"], out["reward"]["asset"]), (None, None, None, None))
         self.assertEqual(out["reward"]["currency"], "TINY")
         self.assertEqual(out["funding"]["mode"], None)
+        self.assertEqual(out["funding"]["addresses"], 0)
 
 
 class JobTest(Scratch):
