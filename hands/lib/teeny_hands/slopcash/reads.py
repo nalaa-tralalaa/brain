@@ -325,10 +325,20 @@ def _files(repo: str, number: int) -> tuple[list[Json], bool]:
     return files, True
 
 
+def _pull_count(value: Any) -> int | None:
+    """A pull request's own changed-lines count read exactly, or None: a
+    non-negative integer, never a bool. The total read the counts with a
+    bare isinstance(int), which a bool passes (counting as one line, or
+    as none) and a negative passes too, so a count GitHub did not send
+    as a count answered the total, even a negative one, instead of
+    letting the files answer."""
+    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
+
+
 def _changed_lines(pr: Mapping[str, Any], files: list[Json]) -> int:
     """GitHub's own count (complete past the file pages), else the files'."""
-    added, deleted = pr.get("additions"), pr.get("deletions")
-    if isinstance(added, int) and isinstance(deleted, int):
+    added, deleted = _pull_count(pr.get("additions")), _pull_count(pr.get("deletions"))
+    if added is not None and deleted is not None:
         return added + deleted
     return sum(f["additions"] + f["deletions"] for f in files)
 

@@ -143,6 +143,33 @@ class SubmissionsTest(Scratch):
         query = self.gh.requests("GET", f"/repos/{REPO}/pulls")[0].query
         self.assertEqual((query["state"], query["per_page"]), ("all", "10"))
 
+    def test_a_pull_count_that_is_not_a_count_lets_the_files_answer_the_total(self):
+        # The single pull request's total read its own counts with a bare
+        # isinstance(int): a bool additions counted as one changed line
+        # (and a negative one subtracted), so a count GitHub did not
+        # send as a count answered the gate fact instead of the files.
+        # Well-formed counts answer as before (230 + 20 = 250, zero
+        # included). The single-request reads are routed here.
+        self.assertEqual((reads._pull_count(230), reads._pull_count(0)), (230, 0))
+        self.assertEqual(
+            (reads._pull_count(True), reads._pull_count(False), reads._pull_count(-1),
+             reads._pull_count("230"), reads._pull_count(230.0), reads._pull_count(None), reads._pull_count([230])),
+            (None, None, None, None, None, None, None))  # fmt: skip
+        sha = "a" * 40
+        self.gh.route("GET", f"/repos/{REPO}/pulls/7", pull(
+            7, "ana", "gate", "body", sha=sha, additions=True, deletions=20, changed_files=3,
+            merged=False, mergeable_state="clean"))  # fmt: skip
+        self.gh.route("GET", f"/repos/{REPO}/pulls/7/files", [
+            {"filename": "bin/evolve", "status": "added", "additions": 30, "deletions": 0},
+            {"filename": "bin/lib/evolve_gate.py", "status": "added", "additions": 190, "deletions": 0},
+            {"filename": "docs/evolve.md", "status": "renamed", "additions": 10, "deletions": 20, "previous_filename": "docs/old.md"},
+        ])  # fmt: skip
+        self.gh.route("GET", f"/repos/{REPO}/commits/{sha}/status", {"state": "pending", "total_count": 0, "statuses": []})
+        self.gh.route("GET", f"/repos/{REPO}/commits/{sha}/check-runs", {"total_count": 0, "check_runs": []})
+        out = reads.submission(7, None)
+        self.assertEqual(out["total_changed_lines"], 250)
+        self.assertEqual(out["files"][0], {"path": "bin/evolve", "status": "added", "additions": 30, "deletions": 0})
+
     def test_repo_must_be_one_the_project_lists(self):
         self.assertEqual(len(reads.submissions("all", 10, "TeenyDroid/Brain")["submissions"]), 2)
         with self.assertRaises(hand.HandError):
