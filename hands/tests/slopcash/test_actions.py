@@ -121,6 +121,35 @@ class PostJobTest(Scratch, Quiet):
         self.assertEqual(out["setup_state"], "action_required")
         self.assertEqual(self.leaked(), [])
 
+    def test_a_posted_field_that_is_not_its_shape_reads_as_absent(self):
+        # The confirmed answer reads slop.cash's reply exactly: a project
+        # revision sent as text hid the answer's own revision, a status or
+        # setup state sent as a number reached the operator as that status,
+        # and a changes or next action sent as a bare word named changes
+        # and an action it does not hold. Well-formed fields read as before
+        # (the confirmed run above), and text keeps its case.
+        self.assertEqual((actions._posted_text("paused"), actions._posted_text("Paused")), ("paused", "Paused"))
+        self.assertEqual(
+            (actions._posted_text(5), actions._posted_text(["paused"]), actions._posted_text({"s": 1}),
+             actions._posted_text(True), actions._posted_text(None)), (None, None, None, None, None))  # fmt: skip
+        self.assertEqual(actions._posted_revision({"revision": 4}, {"revision": 9}), 4)
+        self.assertEqual(actions._posted_revision({}, {"revision": 9}), 9)
+        self.assertEqual(actions._posted_revision({"revision": "4"}, {"revision": 9}), 9)
+        self.assertEqual(actions._posted_revision({"revision": None}, {"revision": 9}), 9)
+        self.assertEqual(actions._posted_revision({"revision": True}, {"revision": "9"}), None)
+        self.assertEqual(actions._posted_object({"executable": ["contribution"]}), {"executable": ["contribution"]})
+        self.assertEqual(
+            (actions._posted_object("install_slopbot"), actions._posted_object(5),
+             actions._posted_object(["headline"]), actions._posted_object(None)), (None, None, None, None))  # fmt: skip
+        self.signin()
+        self.a_project()
+        project = {**manifest(), "revision": "4", "status": 5}
+        setup = {**SETUP_STATUS, "state": ["action_required"], "nextAction": "install_slopbot"}
+        self.slop.route("PUT", PUT, {"project": project, "setup": setup, "changes": "headline", "revision": 7})
+        out = self.quiet(actions.post_job, self.edit({"headline": "build the gate"}), None, True)
+        self.assertEqual((out["posted"], out["revision"], out["signed_in_as"]), (PROJECT, 7, "teenydroid"))
+        self.assertEqual((out["status"], out["changes"], out["setup_state"], out["next_action"]), (None, None, None, None))
+
     def test_no_reason_sends_none(self):
         self.signin()
         self.a_project()

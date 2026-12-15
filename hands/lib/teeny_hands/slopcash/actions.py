@@ -142,6 +142,30 @@ def _base(pid: str) -> tuple[Json, int]:
     return dict(got["project"]), revision
 
 
+def _posted_text(value: Any) -> str | None:
+    """A status or setup state in slop.cash's posted answer, read exactly:
+    text, or None. Sent as a number, a list or an object, it reached the
+    operator as a status it is not."""
+    return value if isinstance(value, str) else None
+
+
+def _posted_revision(project: Mapping[str, Any], answer: Mapping[str, Any]) -> int | None:
+    """The revision the listing now stands at: the project's, else the
+    answer's, each read as `_base` reads one (an integer, never a bool).
+    A project revision sent as text or null hid the answer's own."""
+    for value in (project.get("revision"), answer.get("revision")):
+        if isinstance(value, int) and not isinstance(value, bool):
+            return value
+    return None
+
+
+def _posted_object(value: Any) -> Json | None:
+    """The changes or the next action in the posted answer: the object
+    slop.cash sent, or None. A bare word named no change and no action,
+    yet reached the operator as both."""
+    return dict(value) if isinstance(value, Mapping) else None
+
+
 def post_job(path: str, reason: str | None, confirm: bool) -> Json:
     pid = client.project_id(None)
     edit = _checked(_load(path))
@@ -177,11 +201,11 @@ def post_job(path: str, reason: str | None, confirm: bool) -> Json:
     setup = answer.get("setup") if isinstance(answer.get("setup"), Mapping) else {}
     return {
         "posted": pid,
-        "revision": project.get("revision", answer.get("revision")),
-        "status": project.get("status"),
-        "changes": answer.get("changes"),
-        "setup_state": setup.get("state"),
-        "next_action": setup.get("nextAction"),
+        "revision": _posted_revision(project, answer),
+        "status": _posted_text(project.get("status")),
+        "changes": _posted_object(answer.get("changes")),
+        "setup_state": _posted_text(setup.get("state")),
+        "next_action": _posted_object(setup.get("nextAction")),
         "signed_in_as": session.login,
     }
 
