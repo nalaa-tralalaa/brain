@@ -57,6 +57,14 @@ def _int(value: Any) -> int | None:
         # int(inf) and int(nan) raise; a non-finite karma is left out like
         # every other malformed field here.
         return None
+    if isinstance(value, float) and not value.is_integer():
+        # Karma is a count, so a fractional one (0.9, -2.9) is malformed,
+        # not a smaller count: int() truncated it toward zero, and the
+        # fabricated 0 passed _account's gate and overwrote the stored
+        # karma through the upsert's coalesce, moving checked_at with it.
+        # Left out like the rest; an integral float (131.0) is the count
+        # it names, and the string path already refuses "2.9".
+        return None
     if isinstance(value, (int, float)):
         cleaned = int(value)
     elif isinstance(value, str) and value.strip().lstrip("-").isdigit():

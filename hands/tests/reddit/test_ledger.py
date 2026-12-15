@@ -257,6 +257,41 @@ class SettleTest(Scratch):
             conn.close()
         self.assertEqual((row["karma_post"], row["karma_comment"]), (2**63 - 1, -(2**63)))
 
+    def test_a_fractional_karma_field_is_left_out_not_truncated(self):
+        # Karma is a count: _int() truncated a fractional float toward
+        # zero, so 0.9 fabricated a 0 that passed the gate and overwrote
+        # the stored karma through the upsert's coalesce, and -0.5 did
+        # the same. A fractional field is malformed, like the text "2.9"
+        # the string path already refuses; an integral float is the
+        # count it names.
+        from teeny_hands.reddit import rules
+
+        self.at(T0 + 5 * DAY)
+        out = actions.comment({"thread": "https://www.reddit.com/r/AI_Agents/comments/abc160/how_do_you_retry_tool_calls/",
+                               "body": "a comment"})
+        settled = self.finish(out["task_id"], reddit={"handle": "teenydroid",
+                                                      "karma": {"post": 0.9, "comment": -0.5}})
+        self.assertEqual(settled["reddit"]["status"], "done")
+        self.assertNotIn("account", settled["reddit"])
+        out = actions.comment({"thread": "https://www.reddit.com/r/AI_Agents/comments/abc161/how_do_you_retry_tool_calls/",
+                               "body": "a comment"})
+        settled = self.finish(out["task_id"], reddit={"handle": "brandnew",
+                                                      "karma": {"post": 2.9, "comment": -2.9}})
+        self.assertNotIn("account", settled["reddit"])
+        out = actions.comment({"thread": "https://www.reddit.com/r/AI_Agents/comments/abc162/how_do_you_retry_tool_calls/",
+                               "body": "a comment"})
+        settled = self.finish(out["task_id"], reddit={"handle": "teenydroid",
+                                                      "karma": {"post": 2.9, "comment": 131.0}})
+        self.assertTrue(settled["reddit"]["account"])
+        conn = rules.db()
+        try:
+            self.assertIsNone(conn.execute("SELECT * FROM reddit_account WHERE handle = 'brandnew'").fetchone())
+            row = dict(conn.execute("SELECT * FROM reddit_account WHERE handle = 'teenydroid'").fetchone())
+        finally:
+            conn.close()
+        self.assertEqual((row["karma_post"], row["karma_comment"]), (5, 131),
+                         "the fractional field is left out, the integral float lands")
+
     def test_an_old_account_table_gains_age_checked_at_backfilled(self):
         # A database written before age_checked_at existed gains the column
         # on open, backfilled from checked_at, so the stored age keeps
