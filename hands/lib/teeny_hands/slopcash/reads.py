@@ -186,6 +186,22 @@ def jobs(steward: str | None) -> Json:
     return {"steward": who, "jobs": found}
 
 
+def _revision_text(value: Any) -> str | None:
+    """A revision entry's field read exactly: the text slop.cash sent, or
+    None. An entry already counts only for this project, but its own
+    fields still reached the operator raw, so a creation time sent as a
+    number or a manifest hash sent as a list was reported as the time
+    and hash they are not."""
+    return value if isinstance(value, str) else None
+
+
+def _revision_number(value: Any) -> int | None:
+    """The revision an entry stands at: a non-negative integer, never a
+    bool, or None. The sort already refused to order by anything else,
+    but the answer still reported it as the revision."""
+    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
+
+
 def revisions(pid: str | None) -> Json:
     pid = client.project_id(pid)
 
@@ -199,6 +215,8 @@ def revisions(pid: str | None) -> Json:
         ]  # fmt: skip
 
     rows = CACHE.cached("revisions", (pid,), fetch_all)
+    rows = [{"revision": _revision_number(r["revision"]), "created_at": _revision_text(r["created_at"]),
+             "reason": _revision_text(r["reason"]), "manifest_sha256": _revision_text(r["manifest_sha256"])} for r in rows]  # fmt: skip
     rows.sort(key=lambda r: r["revision"] if isinstance(r["revision"], int) else -1, reverse=True)
     return {"project": pid, "revisions": rows}
 

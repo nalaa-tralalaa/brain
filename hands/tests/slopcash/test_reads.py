@@ -98,6 +98,35 @@ class JobsTest(Scratch):
 
 
 class RevisionsTest(Scratch):
+    def test_a_revision_field_that_is_not_its_shape_reads_as_absent(self):
+        # An entry counts only for this project, but its own fields
+        # reached the operator raw: a revision sent as text or a bool,
+        # a creation time sent as a number, a reason sent as an
+        # object, or a manifest hash sent as a list was reported as
+        # the revision, time, reason and hash they are not. The sort
+        # already refused to order by a non-integer revision; the
+        # answer now refuses to report one. Well-formed entries read
+        # as before (below), empty text included.
+        self.assertEqual((reads._revision_text("t"), reads._revision_text("")), ("t", ""))
+        self.assertEqual(
+            (reads._revision_text(5), reads._revision_text(["t"]), reads._revision_text(True)),
+            (None, None, None))  # fmt: skip
+        self.assertEqual((reads._revision_number(3), reads._revision_number(0)), (3, 0))
+        self.assertEqual(
+            (reads._revision_number("3"), reads._revision_number(True), reads._revision_number(3.0), reads._revision_number(-1)),
+            (None, None, None, None))  # fmt: skip
+        self.slop.route("GET", "/api/v1/project-revisions", {"schemaVersion": "1", "revisions": [
+            {"projectId": PROJECT, "revision": "3", "manifestSha256": ["c"], "reason": {"r": 1}, "createdAt": 5},
+            {"projectId": PROJECT, "revision": True, "manifestSha256": 9, "reason": False, "createdAt": ["t"]},
+            {"projectId": PROJECT, "revision": 2, "manifestSha256": "b", "reason": "edit", "createdAt": "t2"},
+        ]})  # fmt: skip
+        out = reads.revisions(None)
+        self.assertEqual(out["revisions"], [
+            {"revision": 2, "created_at": "t2", "reason": "edit", "manifest_sha256": "b"},
+            {"revision": None, "created_at": None, "reason": None, "manifest_sha256": None},
+            {"revision": None, "created_at": None, "reason": None, "manifest_sha256": None},
+        ])  # fmt: skip
+
     def test_only_this_projects_revisions_newest_first_without_manifests(self):
         self.slop.route("GET", "/api/v1/project-revisions", {"schemaVersion": "1", "revisions": [
             {"projectId": "asi", "revision": 1, "manifest": {}, "manifestSha256": "x", "reason": "r", "createdAt": "t"},
