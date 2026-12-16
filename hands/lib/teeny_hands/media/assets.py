@@ -616,6 +616,21 @@ def _data_uri(path: Path) -> str:
     return f"data:{mime};base64," + base64.b64encode(data).decode()
 
 
+def _artifact_of(answer: Any) -> str:
+    """The artifact a finished job's answer names, or "" when it names
+    none in the shape it was asked for: `results` a list whose first
+    entry is an object naming its url as text. An answer in any other
+    shape (an object, a string or a number where the list belongs, an
+    entry that is no object, or a url named as no text) is no artifact,
+    never a crash out of the clip: the next model is tried, as for an
+    answer with no artifact. A shot's landing reads its answer the
+    same way (shots.land)."""
+    results = answer.get("results") if isinstance(answer, dict) else None
+    item = results[0] if isinstance(results, list) and results else None
+    url = item.get("url") if isinstance(item, dict) else None
+    return url if isinstance(url, str) else ""
+
+
 def generate_video(body: Any, api: Surplus | None = None, sleep=time.sleep) -> Json:
     """A still from `image_prompt` (else `prompt`), then animated as `prompt`
     describes. Waits for the job (MEDIA_VIDEO_WAIT_SECONDS, 900)."""
@@ -671,14 +686,14 @@ def generate_video(body: Any, api: Surplus | None = None, sleep=time.sleep) -> J
                     )
                 result = _await(api, job_id, wait, sleep)
                 if result.get("status") != "succeeded":
-                    error = result.get("error") or {}
+                    error = result.get("error") if isinstance(result.get("error"), dict) else {}
                     tried.append(f"{model}: {result.get('status')} ({error.get('type', 'unknown')})")
                     with hand.transaction(conn):
                         conn.execute("UPDATE media_assets SET cost_micro = 0 WHERE id = ?", (video_id,))
                     if error.get("retryable", error.get("type") != "invalid_request"):
                         continue
                     break
-                url = ((result.get("results") or [{}])[0]).get("url")
+                url = _artifact_of(result)
                 if not url:
                     tried.append(f"{model}: no artifact")
                     continue
@@ -708,7 +723,10 @@ def _await(api: Surplus, job_id: str, wait: int, sleep) -> Json:
     deadline = time.monotonic() + wait
     while True:
         status = api.call("GET", f"/v1/video/generations/{job_id}", timeout=30)
-        if status.get("status") in ("succeeded", "failed", "canceled", "expired"):
+        # An answer that is no object names no status: the job is not
+        # done, so it is asked again until the wait runs out.
+        word = status.get("status") if isinstance(status, dict) else None
+        if word in ("succeeded", "failed", "canceled", "expired"):
             return status
         if time.monotonic() >= deadline:
             try:

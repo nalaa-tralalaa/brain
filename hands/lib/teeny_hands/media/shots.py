@@ -366,7 +366,7 @@ def land(api: Surplus, conn, parent_id: int, shot: _Shot, status: Json, plan: Pl
             again = None
         if isinstance(again, dict) and again.get("status") == "succeeded":
             status = again
-    url = ((status.get("results") or [{}])[0] or {}).get("url") if isinstance(status.get("results"), list) else None
+    url = assets._artifact_of(status)
     actual = _micros((status.get("usage") or {}).get("buyer_cost_usdc")) if isinstance(status.get("usage"), dict) else None
     cost = actual if actual is not None else shot.cost
     if not url:

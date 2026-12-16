@@ -82,7 +82,8 @@ class FakeSurplus:
             status = polls.pop(0) if len(polls) > 1 else polls[0]
             out = {"id": job, "status": status}
             if status == "succeeded":
-                out["results"] = [{"url": f"https://api.surplusintelligence.ai/v1/media/artifacts/{job}/0"}]
+                named = getattr(self, "results", None)
+                out["results"] = named if named is not None else [{"url": f"https://api.surplusintelligence.ai/v1/media/artifacts/{job}/0"}]
                 seen = self._asked_done[job] = self._asked_done.get(job, 0) + 1
                 late = model in self.late_usage and seen == 1
                 if model not in self.no_usage and not late:

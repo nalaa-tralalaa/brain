@@ -364,6 +364,27 @@ class RemakeTest(Fixture):
         self.assertEqual(sorted(k["cost_micro"] for k in self.rows("key")), [60000, 100000, 100000])
         self.assertIn("1440x720, not 9:16", " ".join(str(k["error"]) for k in self.rows("key")))
 
+    def test_a_keyframe_answer_in_another_shape_is_paid_for_and_the_next_model_asked(self):
+        # The first edit model answers shot 2's keyframe in a shape it
+        # was not asked for (`data` a list whose entry is no object):
+        # that is no image in the answer, booked as bought with the
+        # next model asked, instead of a raw AttributeError out of the
+        # keys stopping every shot with the bought answer unbooked.
+        self.api.edit_rule = lambda body: {"data": ["x"]} if body["model"] == EDIT1 and "shot 2" in body["prompt"] else None
+        out = self.keys()
+        self.assertEqual([k["model"] for k in out["keys"]], [EDIT1, EDIT2])
+        self.assertEqual(sorted(k["cost_micro"] for k in self.rows("key")), [60000, 100000, 100000])
+        self.assertIn("no image in the answer", " ".join(str(k["error"]) for k in self.rows("key")))
+        # Every other unwritten shape reads the same way.
+        for bad in ({"data": [5]}, {"data": [{"b64_json": 5}]}, {"data": [{"url": 5}]},
+                    {"data": []}, {"data": "x"}, {}, [], "x", None):
+            self.assertEqual(remakes._picture(self.api, bad), (None, None, "no image in the answer"), bad)
+        self.assertEqual(self.api.downloads, 0)
+        self.assertEqual(remakes._picture(self.api, {"data": [{"b64_json": base64.b64encode(PNG).decode()}]}),
+                         (PNG, "png", None))
+        self.assertEqual(remakes._picture(self.api, {"data": [{"b64_json": "a"}]}),
+                         (None, None, "an image that could not be read"))
+
     def test_a_keyframe_whose_size_cannot_be_read_is_taken(self):
         self.assertIsNone(remakes.size_of(PNG))
         self.assertEqual(remakes.size_of(png(768, 1362)), (768, 1362))
@@ -598,6 +619,23 @@ class RemakeTest(Fixture):
         self.assertTrue(all(t == shots.DOWNLOAD_TIMEOUT for t in self.api.timeouts))
         self.assertLessEqual(self.clock[0], 600 + shots.DOWNLOAD_TIMEOUT)
         self.assertGreater(self.api.downloads, 2)
+
+    def test_a_succeeded_job_naming_no_artifact_keeps_its_cost(self):
+        # A shot's job succeeds naming its artifact in a shape it was
+        # not asked for (`results` a list whose entry is no object):
+        # the shot is unknown at its billed cost, as one whose file
+        # never came, instead of a raw AttributeError out of the render
+        # leaving the billed cost off the ledger.
+        self.api.results = ["x"]
+        made = self.keys()
+        with self.assertRaises(hand.HandError) as caught:
+            self.remake({"remake_id": made["remake_id"], "sound": SOUND, "wait_seconds": 600})
+        self.assertIn("no artifact", str(caught.exception))
+        unknown = [s for s in self.rows("shot") if s["status"] == "unknown"]
+        self.assertTrue(unknown)
+        self.assertTrue(all(s["cost_micro"] == 450000 for s in unknown))
+        self.assertEqual(self.spent(), 200000 + 450000 * len(unknown))
+        self.assertEqual(self.api.downloads, 0)
 
     # --- lengths ------------------------------------------------------------------------------
 

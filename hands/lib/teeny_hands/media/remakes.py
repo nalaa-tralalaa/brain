@@ -618,14 +618,20 @@ def shaped(data: bytes, aspect: str) -> bool:
 
 def _picture(api: Surplus, answer: Any) -> tuple[bytes | None, str | None, str | None]:
     """(data, extension, None) for a PNG or JPEG keyframe (a WebP is
-    converted to PNG), else (None, None, why)."""
-    item = ((answer.get("data") or [{}])[0] or {}) if isinstance(answer, dict) and isinstance(
-        answer.get("data"), list) else {}
+    converted to PNG), else (None, None, why). An answer carrying no
+    picture in the shape it was asked for (`data` a list whose first
+    entry names its picture as base64 text or a url's text) is no
+    image in the answer, booked as bought with the next model asked,
+    never a crash out of the keys."""
+    entries = answer.get("data") if isinstance(answer, dict) else None
+    item = entries[0] if isinstance(entries, list) and entries else None
+    named = item.get("b64_json") if isinstance(item, dict) else None
+    url = item.get("url") if isinstance(item, dict) else None
     try:
-        if item.get("b64_json"):
-            data = base64.b64decode(item["b64_json"], validate=True)
-        elif item.get("url"):
-            data = api.download(item["url"], assets.IMAGE_MAX_BYTES)
+        if isinstance(named, str) and named:
+            data = base64.b64decode(named, validate=True)
+        elif isinstance(url, str) and url:
+            data = api.download(url, assets.IMAGE_MAX_BYTES)
         else:
             return None, None, "no image in the answer"
     except (binascii.Error, ValueError):

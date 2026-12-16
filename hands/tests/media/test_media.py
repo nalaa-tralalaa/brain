@@ -63,6 +63,9 @@ class FakeSurplus:
             return {"id": job, "status": "queued", "estimated_cost_usdc": str(self.quotes.get(model, 63000))}
         if path.startswith("/v1/video/generations/") and method == "GET":
             job = path.rsplit("/", 1)[1]
+            raw = getattr(self, "poll_answers", {}).get(job)
+            if raw is not None:
+                return raw.pop(0) if len(raw) > 1 else raw[0]
             status = self._polls[job].pop(0) if len(self._polls[job]) > 1 else self._polls[job][0]
             out = {"id": job, "status": status}
             if status == "succeeded":
@@ -491,6 +494,47 @@ class MediaTest(unittest.TestCase):
         videos = assets.listing("video", 5)["assets"]
         self.assertEqual(videos[0]["status"], "failed")
         self.assertEqual(videos[0]["cost_usd"], 0)
+
+    def test_a_poll_answer_in_another_shape_is_no_artifact_not_a_crash(self):
+        # The first model's job succeeds naming its artifact in a shape
+        # it was not asked for (`results` an object, not the list of
+        # objects): that is no artifact from that model, so the next
+        # model makes the clip, instead of a raw KeyError out of
+        # generate_video leaving the run stopped mid-clip with its row
+        # still pending.
+        self.api.poll_answers = {"job-longcat-distilled-image-to-video": [
+            {"id": "job-longcat-distilled-image-to-video", "status": "succeeded",
+             "results": {"url": "https://api.surplusintelligence.ai/v1/media/artifacts/x/0"},
+             "usage": {"buyer_cost_usdc": "72000"}}]}
+        out = self.video()
+        self.assertEqual(out["asset"]["model"], "pixverse-c1-image-to-video")
+        self.assertEqual(self.api.models("/v1/video/generations"),
+                         ["longcat-distilled-image-to-video", "pixverse-c1-image-to-video"])
+        # Every other unwritten shape reads the same way: no artifact.
+        for bad in ({"results": "x"}, {"results": 5}, {"results": ["x"]}, {"results": [5]},
+                    {"results": []}, {"results": [{"url": 5}]}, {"results": [{"url": ""}]}, {}, [], "x", None):
+            self.assertEqual(assets._artifact_of(bad), "", bad)
+        self.assertEqual(assets._artifact_of({"results": [{"url": "https://example.invalid/clip.mp4"}]}),
+                         "https://example.invalid/clip.mp4")
+
+    def test_a_failed_job_naming_no_error_object_falls_to_the_next_model(self):
+        # A failed job whose error is a string, not the object it was
+        # asked for, is unknown and retryable: the next model is tried,
+        # instead of a raw AttributeError out of generate_video.
+        self.api.poll_answers = {"job-longcat-distilled-image-to-video": [
+            {"id": "job-longcat-distilled-image-to-video", "status": "failed", "error": "boom"}]}
+        out = self.video()
+        self.assertEqual(out["asset"]["model"], "pixverse-c1-image-to-video")
+
+    def test_a_poll_answer_that_is_no_object_is_asked_again(self):
+        # A poll answer that is no object names no status: the job is
+        # asked again, and its success lands on the same model.
+        self.api.poll_answers = {"job-longcat-distilled-image-to-video": [
+            [], {"id": "job-longcat-distilled-image-to-video", "status": "succeeded",
+                 "results": [{"url": "https://api.surplusintelligence.ai/v1/media/artifacts/x/0"}],
+                 "usage": {"buyer_cost_usdc": "72000"}}]}
+        out = self.video()
+        self.assertEqual(out["asset"]["model"], "longcat-distilled-image-to-video")
 
 
 if __name__ == "__main__":
