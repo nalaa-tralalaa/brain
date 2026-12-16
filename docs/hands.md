@@ -1562,7 +1562,9 @@ optional, only raises GitHub's read rate limit, and is sent only to
 
 **Signing in.** Each operator verb signs in by itself, in process. The hand
 starts a flow at `SLOPCASH_IDENTITY_BASE`, prints only the GitHub
-authorization link on stderr, and polls no faster than asked until the
+authorization link on stderr — shown only as a plain https link a browser
+opens as read, so a %-encoded or backslashed host, or a port no browser
+accepts, is no usable link — and polls no faster than asked until the
 operator has signed in (as the steward) or `SLOPCASH_SIGNIN_TIMEOUT_SECONDS`
 (300) pass. It then joins slop.cash for its hour-long `__Host-slop_points`
 cookie, sent with slop.cash's Origin on every write. The flow id, the poll

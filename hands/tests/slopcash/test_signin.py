@@ -115,6 +115,20 @@ class SignInTest(Scratch):
             with self.assertRaises(hand.HandError, msg=bad):
                 signin._shown(bad)
 
+    def test_an_authorization_link_a_browser_cannot_open_as_read_is_never_shown(self):
+        # _shown promises a plain https link to show, but urlsplit and a
+        # browser read some spellings differently: a %-encoded host
+        # decodes to another host or to none a browser accepts, a
+        # backslash ends the host, and a port past 65535 or spelled in
+        # letters is refused. Those links were shown as usable.
+        for bad in ("https://slop.cash%40evil.example/auth", "https://slop.cash%2e.evil.example/auth",
+                    "https://identity.slop.cash:99999/auth", "https://identity.slop.cash:abc/auth",
+                    "https://identity.slop.cash\\evil.example/auth"):
+            with self.assertRaises(hand.HandError, msg=bad):
+                signin._shown(bad)
+        for good in (AUTHORIZATION_URL, "https://identity.slop.cash:443/auth", "http://127.0.0.1:8080/auth"):
+            self.assertEqual(signin._shown(good), good)
+
     def test_nothing_secret_is_written_to_disk(self):
         self.signin()
         self.sign_in()

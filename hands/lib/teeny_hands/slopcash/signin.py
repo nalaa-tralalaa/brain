@@ -66,11 +66,19 @@ class Session:
 
 def _shown(url: Any) -> str:
     """The authorization URL, only if it is a plain https link to show."""
-    if isinstance(url, str) and not any(c.isspace() or ord(c) < 32 or 0x7F <= ord(c) <= 0x9F or unicodedata.category(c) in ("Cf", "Zl", "Zp") for c in url):
+    if isinstance(url, str) and "\\" not in url and not any(c.isspace() or ord(c) < 32 or 0x7F <= ord(c) <= 0x9F or unicodedata.category(c) in ("Cf", "Zl", "Zp") for c in url):
         parts = urllib.parse.urlsplit(url)
         host = (parts.hostname or "").lower()
         ok_scheme = parts.scheme == "https" or (parts.scheme == "http" and host in _LOCAL)
-        if ok_scheme and host and parts.username is None and parts.password is None:
+        # A browser reads some spellings differently from urlsplit: a
+        # %-encoded host decodes to another host (or to no host a browser
+        # accepts), a backslash ends the host, and a port past 65535 or
+        # spelled in letters is refused. None of those is a plain link.
+        try:
+            port_ok = parts.port is None or 0 <= parts.port <= 65535
+        except ValueError:
+            port_ok = False
+        if ok_scheme and host and "%" not in host and port_ok and parts.username is None and parts.password is None:
             return url
     raise hand.HandError("slop.cash identity sent no usable sign-in link")
 
