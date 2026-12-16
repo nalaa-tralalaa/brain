@@ -79,6 +79,8 @@ class FakeSurplus:
 
     def download(self, url, limit, timeout=120.0):
         self.downloads.append(url)
+        if url in getattr(self, "download_fail", ()):
+            raise SurplusError("Surplus answered 404: no such artifact", 404)
         return MP4
 
     def models(self, path):
@@ -407,6 +409,37 @@ class MediaTest(unittest.TestCase):
         # An undecodable base64 name falls through to the same item's url
         # instead of discarding the picture that model did send.
         self.assertEqual(assets._picture_of({"data": [{"b64_json": "a", "url": "https://example.invalid/picture.png"}]}, self.api), MP4)
+        # Base64 that decodes to nothing without raising ("!!!!", blanks)
+        # falls through the same way; alone it is still no picture.
+        self.assertEqual(assets._picture_of({"data": [{"b64_json": "!!!!", "url": "https://example.invalid/picture.png"}]}, self.api), MP4)
+        self.assertEqual(assets._picture_of({"data": [{"b64_json": "  ", "url": "https://example.invalid/picture.png"}]}, self.api), MP4)
+        self.assertEqual(assets._picture_of({"data": [{"b64_json": "!!!!"}]}, self.api), b"")
+
+    def test_a_failed_download_falls_to_the_next_model_and_records_the_attempt(self):
+        # The first model answers by url and the download fails: that is an
+        # answered generation with no usable picture, so its estimate is
+        # recorded and the next model draws, instead of the run stopping
+        # with the row pending and earlier estimates unrecorded.
+        self.api.image_answers = {"gpt-image-2-5-flare-edit": {"data": [{"url": "https://example.invalid/gone.png"}]}}
+        self.api.download_fail = {"https://example.invalid/gone.png"}
+        out = self.image()["asset"]
+        self.assertEqual(out["model"], "qwen-edit-uncensored")
+        self.assertEqual(out["cost_usd"], 0.032)
+        self.assertEqual(self.api.downloads, ["https://example.invalid/gone.png"])
+
+    def test_fallback_purchases_stop_when_the_budget_no_longer_fits(self):
+        # Every model answers without a picture at 0.016 a generation, on a
+        # 0.03 day: the first purchase fits, the second would take the day
+        # to 0.032, so no further purchase starts and the failed row keeps
+        # only what was actually bought.
+        self.env(MEDIA_MAX_USD_PER_DAY="0.03")
+        self.api.image_answers = {model: {"data": {"b64_json": base64.b64encode(PNG).decode()}}
+                                  for model in assets.IMAGE_MODELS.split(",")}
+        with self.assertRaises(hand.HandError):
+            self.image()
+        self.assertEqual(self.api.models("/v1/images/edits"), ["gpt-image-2-5-flare-edit"])
+        row = assets.listing("image", 5)["assets"][0]
+        self.assertEqual((row["status"], row["cost_usd"]), ("failed", 0.016))
 
     def test_every_model_answering_without_a_picture_records_what_it_cost(self):
         # Both models answer their edits in a shape carrying no picture:
@@ -527,6 +560,19 @@ class MediaTest(unittest.TestCase):
             self.video()
         self.assertEqual(caught.exception.detail["rule"], "budget")
         self.assertEqual(self.api.calls, [])
+
+    def test_a_video_rechecks_the_budget_after_its_still_is_bought(self):
+        # The entry check reserves the clip's 0.20 cap on a 0.21 day, the
+        # still then costs 0.016, and 0.216 no longer fits: the clip is
+        # refused before any job is submitted, and the paid still stays on
+        # the ledger as a finished picture.
+        self.env(MEDIA_MAX_USD_PER_DAY="0.21")
+        with self.assertRaises(hand.Refused) as caught:
+            self.video()
+        self.assertEqual(caught.exception.detail["rule"], "budget")
+        self.assertEqual(self.api.models("/v1/video/generations"), [])
+        still = assets.listing("image", 5)["assets"][0]
+        self.assertEqual((still["status"], still["cost_usd"]), ("done", 0.016))
 
     def test_every_model_failing_is_an_error_and_records_nothing_spent(self):
         for model in assets.VIDEO_MODELS.split(","):

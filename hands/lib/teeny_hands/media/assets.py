@@ -408,26 +408,39 @@ def _picture_of(answer: Any, api: Surplus) -> bytes:
     named = item.get("b64_json")
     if isinstance(named, str) and named:
         try:
-            return base64.b64decode(named)
+            decoded = base64.b64decode(named)
         except ValueError:
-            pass  # an undecodable base64 name falls through to the url
+            decoded = b""
+        if decoded:
+            return decoded
+        # Base64 that does not decode, or decodes to nothing ("!!!!" and
+        # whitespace decode to b"" without raising), falls through to the url.
     url = item.get("url")
     return api.download(url, IMAGE_MAX_BYTES) if isinstance(url, str) and url else b""
 
 
 def _walk(api: Surplus, body_of, tried: list[str], label: str = "",
           refused: list[str] | None = None,
-          answered: list[int] | None = None) -> tuple[str, int, bytes, str] | None:
+          answered: list[int] | None = None,
+          fits=None) -> tuple[str, int, bytes, str] | None:
     """Each model in turn asked for BODY_OF(model): the first picture back as
     (model, estimate, bytes, extension), or None when every model passed it
     on (each reason in TRIED, after LABEL; each model that refused it for
     content in REFUSED). A model that answered the edit but whose answer
     carries no usable picture was still a completed generation, so its
     estimate is appended to ANSWERED for the caller to record on the row:
-    another purchase is never authorized on a ledger that omits it. A
-    failure no other model would answer differently raises _Failed."""
+    another purchase is never authorized on a ledger that omits it. FITS,
+    when given, is asked before each further purchase once an attempt has
+    answered unusably: whether ANSWERED's total plus that model's estimate
+    still fits what is left of today's budget. A purchase that does not
+    fit is skipped, with ANSWERED kept for the caller to record; the walk's
+    first purchase stays under the caller's entry cap check. A failure no
+    other model would answer differently raises _Failed."""
     for model in _models("MEDIA_IMAGE_MODELS", IMAGE_MODELS):
         estimate = _image_estimate(api, model)
+        if fits is not None and answered and not fits(sum(answered) + estimate):
+            tried.append(f"{label}{model}: today's media budget no longer fits another purchase")
+            continue
         try:
             answer = api.call("POST", "/v1/images/edits", body_of(model), timeout=240)
         except SurplusError as exc:
@@ -443,7 +456,17 @@ def _walk(api: Surplus, body_of, tried: list[str], label: str = "",
             if exc.status in FALLBACK_STATUSES or exc.status in (400, 422) or exc.status is None:
                 continue
             raise _Failed(model, exc) from None
-        data = _picture_of(answer, api)
+        try:
+            data = _picture_of(answer, api)
+        except SurplusError as exc:
+            # The answer named its picture by url and the download failed:
+            # an answered generation with no usable picture, like an answer
+            # with no image. Record its estimate and try the next model,
+            # instead of stopping the run with earlier estimates unrecorded.
+            tried.append(f"{label}{model}: {exc}")
+            if answered is not None:
+                answered.append(estimate)
+            continue
         if not data:
             tried.append(f"{label}{model}: no image in the answer")
             if answered is not None:
@@ -487,7 +510,8 @@ def _stylise(conn, api: Surplus, portraits: list[Json]) -> list[Json]:
             answered: list[int] = []
             try:
                 got = _walk(api, lambda model: {"model": model, "prompt": STYLISE, "image": _data_uri(found["path"]),
-                                                "response_format": "b64_json"}, tried, answered=answered)
+                                                "response_format": "b64_json"}, tried, answered=answered,
+                            fits=lambda extra: _spent_today(conn) + extra <= _usd("MEDIA_MAX_USD_PER_DAY", "1.00"))
             except _Failed as failed:
                 got, tried = None, [*tried, f"{failed.model}: {failed.exc}"]
             if got is None:
@@ -532,11 +556,20 @@ def _make_image(conn, api: Surplus, prompt: str, source_of: str | None, alt: str
     paid = 0
     chain = _models("MEDIA_IMAGE_MODELS", IMAGE_MODELS)
     refused: list[str] = []
+    budget = _usd("MEDIA_MAX_USD_PER_DAY", "1.00")
+
+    def fits(extra: int) -> bool:
+        # The row's answered-but-unusable attempts so far (EXTRA carries
+        # them plus the next estimate) count against today's budget before
+        # another purchase starts; the likeness pass's scene cost is on the
+        # row by then, so _spent_today already holds it.
+        return _spent_today(conn) + extra <= budget
+
     try:
-        got = _walk(api, lambda model: _edit_body(model, prompt, reference, portraits), tried, refused=refused, answered=answered)
+        got = _walk(api, lambda model: _edit_body(model, prompt, reference, portraits), tried, refused=refused, answered=answered, fits=fits)
         if got is None and portraits and chain and refused == chain:
             tried = [f"the portraits with the scene: every model refused them for content ({', '.join(refused)})"]
-            got = _walk(api, lambda model: _edit_body(model, prompt, reference, []), tried, "scene pass, ", answered=answered)
+            got = _walk(api, lambda model: _edit_body(model, prompt, reference, []), tried, "scene pass, ", answered=answered, fits=fits)
             if got is not None:
                 scene_model, scene_estimate, scene, _ = got
                 paid = scene_estimate + sum(answered)
@@ -544,14 +577,13 @@ def _make_image(conn, api: Surplus, prompt: str, source_of: str | None, alt: str
                 # The scene is paid for: its cost holds today's budget while
                 # the likeness pass runs, and stays if that pass fails.
                 _finish(conn, asset_id, status="pending", model=scene_model, cost_micro=paid, done_at=None)
-                budget = _usd("MEDIA_MAX_USD_PER_DAY", "1.00")
                 spent = _spent_today(conn)
                 if spent + _image_estimate(api, chain[0]) > budget:
                     why = f"the likeness pass would take today's media spend past ${budget / 1e6:.2f}"
                     _finish(conn, asset_id, status="failed", error="; ".join([*tried, why])[:1000])
                     raise hand.Refused(why, rule="budget", spent_usd=round(spent / 1e6, 4), budget_usd=budget / 1e6)
                 likeness: list[str] = []
-                got = _walk(api, lambda model: _likeness_body(model, scene, portraits), likeness, "likeness pass, ", answered=answered)
+                got = _walk(api, lambda model: _likeness_body(model, scene, portraits), likeness, "likeness pass, ", answered=answered, fits=fits)
                 tried += likeness
                 if got is None:
                     _finish(conn, asset_id, status="failed", cost_micro=paid + sum(answered), estimated=1, error="; ".join(tried)[:1000])
@@ -672,6 +704,14 @@ def generate_video(body: Any, api: Surplus | None = None, sleep=time.sleep) -> J
         try:
             _check_caps(conn, "video", per_job)
             still = _make_image(conn, api, still_prompt, "video")
+            # The still is bought and on the ledger, unusable attempts and
+            # all: the clip starts only if its allowance still fits what is
+            # left of today's budget. The paid still stays recorded either way.
+            budget = _usd("MEDIA_MAX_USD_PER_DAY", "1.00")
+            spent = _spent_today(conn)
+            if spent + per_job > budget:
+                why = f"the clip would take today's media spend past ${budget / 1e6:.2f}"
+                raise hand.Refused(why, rule="budget", spent_usd=round(spent / 1e6, 4), budget_usd=budget / 1e6)
             video_id = _insert(conn, "video", prompt, still["id"])
             frame = _data_uri(hand.root() / still["path"])
             tried: list[str] = []
