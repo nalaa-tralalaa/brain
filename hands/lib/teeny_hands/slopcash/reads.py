@@ -313,14 +313,15 @@ def _files(repo: str, number: int) -> tuple[list[Json], bool]:
     files: list[Json] = []
     for page in range(1, FILE_PAGES + 1):
         got = client.github_get(f"/repos/{repo}/pulls/{number}/files", [("per_page", "100"), ("page", str(page))])
-        batch = [f for f in got or [] if isinstance(f, Mapping)]
+        rows = got if isinstance(got, list) else []
+        batch = [f for f in rows if isinstance(f, Mapping)]
         for f in batch:
             row = {"path": f.get("filename"), "status": f.get("status"),
                    "additions": f.get("additions") or 0, "deletions": f.get("deletions") or 0}  # fmt: skip
             if f.get("previous_filename"):
                 row["previous_path"] = f["previous_filename"]
             files.append(row)
-        if len(batch) < 100:
+        if len(rows) < 100:
             return files, False
     return files, True
 

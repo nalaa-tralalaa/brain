@@ -162,6 +162,28 @@ class SubmissionsTest(Scratch):
         self.assertEqual({s.authorization for s in self.gh.seen}, {f"Bearer {GITHUB_TOKEN}"})
         self.assertNotIn(GITHUB_TOKEN, "".join(s.headers.get("authorization", "") for s in self.slop.seen))
 
+    def test_a_full_files_page_reads_as_full_even_with_an_entry_i_cannot_read(self):
+        # A files page is full at the hundred entries GitHub sent, not
+        # at the entries that read as files: fullness was judged on the
+        # filtered batch, so a full page holding one entry that is not
+        # an object stopped the paging, reported the listing complete,
+        # and silently dropped every later file from the gate facts. A
+        # page sent as a number is no page at all, and a short page
+        # still ends the listing as before (the submission tests).
+        self.gh.route("GET", f"/repos/{REPO}/pulls/7/files", 5)
+        self.assertEqual(reads._files(REPO, 7), ([], False))
+        page_one = [{"filename": f"f{i}", "status": "added", "additions": 1, "deletions": 0} for i in range(99)]
+        page_one.append("not a file")
+        self.gh.route("GET", f"/repos/{REPO}/pulls/7/files", page_one)
+        self.gh.route("GET", f"/repos/{REPO}/pulls/7/files", [
+            {"filename": "docs/last.md", "status": "added", "additions": 2, "deletions": 0},
+        ], when=lambda s: s.query.get("page") == "2")  # fmt: skip
+        files, truncated = reads._files(REPO, 7)
+        self.assertEqual((len(files), truncated), (100, False))
+        self.assertEqual(files[-1], {"path": "docs/last.md", "status": "added", "additions": 2, "deletions": 0})
+        pages = [s.query.get("page") for s in self.gh.requests("GET", f"/repos/{REPO}/pulls/7/files")]
+        self.assertIn("2", pages)
+
     def test_the_token_never_goes_to_a_github_base_that_is_not_githubs(self):
         self.configure(GITHUB_TOKEN=GITHUB_TOKEN, GITHUB_API_BASE="https://ghproxy.example")
         self.assertIsNone(reads.client.github_token())
