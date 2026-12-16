@@ -164,7 +164,13 @@ def _billed(header: str | None) -> int | None:
     text = header.strip()
     if not text or not all("0" <= char <= "9" for char in text):
         return None
-    return int(text)
+    try:
+        return int(text)
+    except ValueError:
+        # A digit run past Python's conversion limit is no cost
+        # reported either: raising here would lose a successful
+        # answer's body and mask an HTTP error's SurplusError.
+        return None
 
 
 def _multipart(boundary: str, fields: dict[str, str], file: tuple[str, bytes, str] | None) -> bytes:

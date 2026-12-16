@@ -439,6 +439,7 @@ class MediaTest(unittest.TestCase):
         self.assertIsNone(_billed("12.5"))
         self.assertIsNone(_billed("5e3"))
         self.assertIsNone(_billed("abc"))
+        self.assertIsNone(_billed("9" * 5000))
 
     def test_a_failed_image_costs_nothing_against_the_budget(self):
         for model in assets.IMAGE_MODELS.split(","):
