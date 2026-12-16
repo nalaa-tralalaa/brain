@@ -571,6 +571,17 @@ class MediaTest(unittest.TestCase):
         out = self.video()
         self.assertEqual(out["asset"]["model"], "longcat-distilled-image-to-video")
 
+    def test_three_poll_answers_naming_no_status_cancel_the_job_and_move_on(self):
+        # Poll answers that keep naming no status are a broken answer,
+        # not a slow job: after three in a row the job is cancelled and
+        # the next model makes the clip, instead of the wait (and the
+        # media lock) running to its deadline.
+        self.api.poll_answers = {"job-longcat-distilled-image-to-video": [
+            [], "x", {"id": "job-longcat-distilled-image-to-video"}]}
+        out = self.video()
+        self.assertEqual(out["asset"]["model"], "pixverse-c1-image-to-video")
+        self.assertIn(("DELETE", "/v1/video/generations/job-longcat-distilled-image-to-video", None), self.api.calls)
+
 
 if __name__ == "__main__":
     unittest.main()

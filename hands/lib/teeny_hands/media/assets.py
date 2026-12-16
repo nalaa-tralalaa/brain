@@ -757,13 +757,27 @@ def generate_video(body: Any, api: Surplus | None = None, sleep=time.sleep) -> J
 
 def _await(api: Surplus, job_id: str, wait: int, sleep) -> Json:
     deadline = time.monotonic() + wait
+    malformed = 0
     while True:
         status = api.call("GET", f"/v1/video/generations/{job_id}", timeout=30)
         # An answer that is no object names no status: the job is not
-        # done, so it is asked again until the wait runs out.
+        # done, so it is asked again. Three in a row naming no status at
+        # all is a broken answer, not a slow job: the job is cancelled
+        # and the next model tried, instead of holding the media lock
+        # (and every other media command behind it) until the wait ends.
         word = status.get("status") if isinstance(status, dict) else None
         if word in ("succeeded", "failed", "canceled", "expired"):
             return status
+        if isinstance(word, str) and word:
+            malformed = 0
+        else:
+            malformed += 1
+            if malformed >= 3:
+                try:
+                    api.call("DELETE", f"/v1/video/generations/{job_id}", timeout=30)
+                except SurplusError:
+                    pass
+                return {"status": "failed", "error": {"type": "malformed_poll", "retryable": True}}
         if time.monotonic() >= deadline:
             try:
                 api.call("DELETE", f"/v1/video/generations/{job_id}", timeout=30)

@@ -414,6 +414,20 @@ class SkitTest(unittest.TestCase):
         self.assertEqual(len(self.api.deleted()), 2)
         self.assertTrue(all(s["status"] == "failed" and s["cost_micro"] == 0 for s in self.rows("shot")))
 
+    def test_a_skit_whose_shots_name_no_artifact_reports_the_billed_spend(self):
+        # Every job succeeds naming its artifact in a shape carrying
+        # none: the shots are billed and kept unknown on the ledger, the
+        # skit fails, and the failure's spent_usd reports those bills,
+        # not only shots that landed a file.
+        self.api.results = {"url": "https://api.surplusintelligence.ai/v1/media/artifacts/x/0"}
+        with self.assertRaises(hand.HandError) as caught:
+            self.skit()
+        unknown = [s for s in self.rows("shot") if s["status"] == "unknown"]
+        self.assertTrue(unknown)
+        billed = sum(s["cost_micro"] for s in self.rows("shot") if s["status"] in ("done", "unknown"))
+        self.assertGreater(billed, 0)
+        self.assertEqual(caught.exception.detail["spent_usd"], round(billed / 1e6, 4))
+
     def test_a_cut_that_fails_keeps_what_the_shots_cost(self):
         self.reel.fail = "ffmpeg could not cut it"
         with self.assertRaises(hand.HandError) as caught:

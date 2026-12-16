@@ -772,6 +772,10 @@ class RemakeTest(Fixture):
         self.assertEqual(sorted((k["status"], k["cost_micro"]) for k in keys),
                          [("done", 60000)] * 2 + [("unknown", 100000)] * 2)
         self.assertEqual(self.take_row()["cost_micro"], 2 * 1200000 - 2 * 160000)
+        # cost_usd is the usable keys; booked_usd is everything keying
+        # booked, the two unanswered edits included, so the spend
+        # reconciles with what the reservation gave back.
+        self.assertEqual((out["cost_usd"], out["booked_usd"]), (0.12, 0.32))
 
     def test_no_edit_starts_without_its_whole_timeout_left(self):
         def slow_refusal(body):

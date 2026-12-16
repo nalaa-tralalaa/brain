@@ -586,8 +586,16 @@ def generate_skit(body: Any, api: Surplus | None = None, reel: Any = None, sleep
             why = "; ".join(f"{'the one take' if s is take else f'shot {s.n}'}: {s.failed or 'not made'}"
                             for s in failed)[:1000]
             assets._finish(conn, skit_id, status="failed", cost_micro=0, error=why)
+            # What the failure cost is what the committed shot rows carry:
+            # a billed shot whose file never came is unknown on the
+            # ledger with its cost kept, and the receipt reports it too,
+            # not only the shots that landed a file.
+            marks = ", ".join("?" for _ in shots)
+            spent = conn.execute(
+                f"SELECT COALESCE(SUM(cost_micro), 0) AS n FROM media_assets WHERE id IN ({marks})"
+                " AND status IN ('done', 'unknown')", [s.row for s in shots]).fetchone()["n"]
             raise hand.HandError(f"the skit was not made: {why}", asset_id=skit_id,
-                                 spent_usd=round(sum(s.cost for s in shots if s.path) / 1e6, 4))
+                                 spent_usd=round(spent / 1e6, 4))
         # Every shot is in (or the one take): the cut, with its label, on
         # the reel service. One clip is cut as it is, label burned in.
         cut_job: Json = {"clips": [reels._service_path(reels.resolve(s.path, "a shot")) for s in shots],
