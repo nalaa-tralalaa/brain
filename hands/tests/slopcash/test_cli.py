@@ -59,6 +59,17 @@ class CliTest(Scratch):
         self.assertEqual((code, out["would_check"], out["request_scan"]), (0, PROJECT, True))
         self.assertEqual(self.idp.seen, [])
 
+    def test_a_steward_that_is_not_a_github_login_is_an_error(self):
+        # A GitHub login never ends with a hyphen and never holds two
+        # in a row: those name no account, so jobs refuses them
+        # locally instead of asking GitHub about a steward that
+        # cannot exist.
+        for steward in ("teenydroid-", "teeny--droid"):
+            code, out, _ = self.run_hand("jobs", "--steward", steward)
+            self.assertEqual(code, 1)
+            self.assertIn("must be a GitHub login", out["error"])
+        self.assertEqual((self.slop.seen, self.idp.seen), ([], []))
+
     def test_a_refusal_exits_2_and_errors_exit_1(self):
         code, out, _ = self.run_hand("post-job", "--file", self.edit({"status": "active"}), "--confirm")
         self.assertEqual((code, out["refused"], out["fields"]), (2, "owner_field_restricted", ["status"]))
