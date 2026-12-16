@@ -239,7 +239,9 @@ class MediaTest(unittest.TestCase):
         # AttributeError instead of refusing the figure; an item id in
         # another script's digits (Q٥) was sent to Wikidata as an id;
         # and a cache note whose time is not a time crashed every later
-        # lookup of that name.
+        # lookup of that name. A claim id sent as a list or an object
+        # crashed the kind set with TypeError, and a cache note with a
+        # non-text title or why was read as a photo hit.
         from teeny_hands.media import figures
 
         seen = []
@@ -260,7 +262,9 @@ class MediaTest(unittest.TestCase):
         human = {"entities": {"Q1": {"claims": {"P31": [{"mainsnak": {"datavalue": {"value": {"id": "Q5"}}}}]}}}}
         for entity in ([], {"entities": {"Q1": "human"}}, {"entities": {"Q1": {"claims": {"P31": 5}}}},
                        {"entities": {"Q1": {"claims": {"P31": [{"mainsnak": "Q5"}]}}}},
-                       {"entities": {"Q1": {"claims": {"P31": [{"mainsnak": {"datavalue": {"value": "Q5"}}}]}}}}):
+                       {"entities": {"Q1": {"claims": {"P31": [{"mainsnak": {"datavalue": {"value": "Q5"}}}]}}}},
+                       {"entities": {"Q1": {"claims": {"P31": [{"mainsnak": {"datavalue": {"value": {"id": []}}}}]}}}},
+                       {"entities": {"Q1": {"claims": {"P31": [{"mainsnak": {"datavalue": {"value": {"id": {}}}}}]}}}}):
             serve(entity)
             self.assertEqual(figures._look_up("X"), {"name": "X", "why": "is not a person"}, entity)
         serve(human, {"type": "standard", "title": "X", "wikibase_item": "Q1",
@@ -278,6 +282,24 @@ class MediaTest(unittest.TestCase):
             kept["at"] = bad_at
             note.write_text(json.dumps(kept))
             self.assertIn("path", figures.portrait("X"), bad_at)
+        # A note whose title or why is present but not the text this
+        # module writes is a shape it never writes: no cache, so the
+        # name is looked up again, never a photo hit read off a
+        # malformed note. A valid negative note still caches.
+        for corrupt in ({"title": []}, {"why": True}):
+            kept = json.loads(note.read_text())
+            kept.update(corrupt)
+            note.write_text(json.dumps(kept))
+            seen.clear()
+            found = figures.portrait("X")
+            self.assertIn("path", found, corrupt)
+            self.assertEqual(found["title"], "X", corrupt)
+            self.assertTrue(any(url.startswith(figures.SUMMARY) for url in seen), corrupt)
+        serve({"entities": {"Q1": {"claims": {"P31": []}}}})
+        self.assertEqual(figures.portrait("Y"), {"name": "Y", "why": "is not a person"})
+        seen.clear()
+        self.assertEqual(figures.portrait("Y"), {"name": "Y", "why": "is not a person"})
+        self.assertEqual(seen, [])
 
     def test_a_figure_is_looked_up_once(self):
         seen = self.wiki({"Sam Altman": ("Q1", ["Q5"], True)})

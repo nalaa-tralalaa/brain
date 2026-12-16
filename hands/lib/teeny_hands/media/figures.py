@@ -96,8 +96,8 @@ def _is_human(item: str) -> bool:
     out of the lookup."""
     entity = json.loads(_get(f"{ENTITY}{urllib.parse.quote(item)}.json", JSON_MAX_BYTES))
     p31 = _field(_field(_field(_field(entity, "entities"), item), "claims"), "P31")
-    kinds = {_field(_field(_field(_field(claim, "mainsnak"), "datavalue"), "value"), "id")
-             for claim in (p31 if isinstance(p31, list) else [])}
+    kinds = {kind for claim in (p31 if isinstance(p31, list) else [])
+             if isinstance(kind := _field(_field(_field(_field(claim, "mainsnak"), "datavalue"), "value"), "id"), str)}
     return HUMAN in kinds
 
 
@@ -161,12 +161,15 @@ def portrait(name: str) -> Json:
         at = kept.get("at") if isinstance(kept, dict) else None
         if isinstance(at, (int, float)) and not isinstance(at, bool) and 0 < at <= now and now - at < CACHE_DAYS * 86400:
             why = kept.get("why")
-            if isinstance(why, str) and why:
-                return {"name": name, "why": why}
-            file = kept.get("file")
-            if isinstance(file, str) and Path(file).name == file and (_folder() / file).is_file():
+            if "why" in kept:
+                if isinstance(why, str) and why:
+                    return {"name": name, "why": why}
+            else:
+                file = kept.get("file")
                 title = kept.get("title")
-                return {"name": name, "title": title if isinstance(title, str) and title else name, "path": _folder() / file}
+                if (isinstance(file, str) and Path(file).name == file and (_folder() / file).is_file()
+                        and ("title" not in kept or (isinstance(title, str) and title))):
+                    return {"name": name, "title": title if isinstance(title, str) and title else name, "path": _folder() / file}
     found = _look_up(name)
     if found.get("why"):
         if not found.get("retry"):
