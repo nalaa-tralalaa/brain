@@ -50,6 +50,40 @@ class SignInTest(Scratch):
         self.assertIn(AUTHORIZATION_URL, err)
         self.assert_no_secret(err, repr(session), str(session))
 
+    def test_a_login_not_sent_as_a_github_login_reads_as_unnamed(self):
+        # The join's actor.login is printed as who signed in and reported
+        # as signed_in_as; a number, a list or words with spaces in them
+        # are not a GitHub login and must not pose as the account.
+        from teeny_hands.slopcash import client
+
+        self.assertEqual(client.sent_login("teenydroid"), "teenydroid")
+        self.assertEqual(client.sent_login("a"), "a")
+        for bad in (5, True, ["ana"], {"login": "ana"}, None, "", "not a login", "teenydroid\n",
+                    "teenydroid ", "@teenydroid", "-teenydroid", "a" * 40, "teeny\x1b[31mdroid"):
+            self.assertIsNone(client.sent_login(bad), bad)
+        for bad in (5, True, ["ana"], "not a login", "teenydroid\nnot a login"):
+            self.signin(login=bad)
+            session, err = self.sign_in()
+            self.assertIsNone(session.login, bad)
+            self.assertIn("signed in as an unnamed account", err)
+            self.assertNotIn(str(bad), err)
+        self.signin()
+        self.slop.route("POST", "/api/v1/points/join", {"actor": "teenydroid", "public": True},
+                        headers={"set-cookie": f"__Host-slop_points={SESSION_TOKEN}; Path=/; Secure; HttpOnly"})
+        session, err = self.sign_in()
+        self.assertIsNone(session.login)
+        self.assertIn("signed in as an unnamed account", err)
+        self.signin()
+        self.slop.route("POST", "/api/v1/points/join", {"public": True},
+                        headers={"set-cookie": f"__Host-slop_points={SESSION_TOKEN}; Path=/; Secure; HttpOnly"})
+        session, err = self.sign_in()
+        self.assertIsNone(session.login)
+        self.assertIn("signed in as an unnamed account", err)
+        self.signin(login="teenydroid")
+        session, err = self.sign_in()
+        self.assertEqual(session.login, "teenydroid")
+        self.assertIn("signed in as teenydroid", err)
+
     def test_every_session_call_carries_the_cookie_and_the_origin(self):
         self.signin()
         self.slop.route("POST", "/api/v1/project-setup/x/check", {"setup": {}})

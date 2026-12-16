@@ -151,6 +151,7 @@ def sign_in() -> Session:
     token = _session_token(headers)
     if token is None:
         raise hand.HandError("slop.cash did not start a session (no session cookie)")
-    login = joined.get("actor", {}).get("login") if isinstance(joined, Mapping) and isinstance(joined.get("actor"), Mapping) else None
+    actor = joined.get("actor") if isinstance(joined, Mapping) else None
+    login = client.sent_login(actor.get("login")) if isinstance(actor, Mapping) else None
     print(f"hands/slopcash: signed in as {login or 'an unnamed account'}", file=sys.stderr, flush=True)
-    return Session(token, login if isinstance(login, str) else None)
+    return Session(token, login)

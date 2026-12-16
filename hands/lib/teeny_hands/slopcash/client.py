@@ -100,6 +100,14 @@ def login(value: str | None, what: str = "--steward") -> str:
     return name
 
 
+def sent_login(value: Any) -> str | None:
+    """A GitHub login an answer sent (the join's `actor.login`), only in
+    the shape GitHub sends one; anything else is no login. Unlike
+    `login()` this never raises and never falls back to a default: the
+    sign-in already succeeded, and the name is only reported."""
+    return value if isinstance(value, str) and _LOGIN.fullmatch(value) else None
+
+
 def repo(value: Any) -> str:
     if not isinstance(value, str) or not _REPO.match(value) or value.split("/")[1] in (".", ".."):
         raise hand.HandError(f"not a repository name: {value!r}")
