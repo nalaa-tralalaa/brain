@@ -170,6 +170,28 @@ class SubmissionsTest(Scratch):
 
 
 class SubmissionTest(Scratch):
+    def test_a_count_that_is_not_a_count_is_not_reported_as_one(self):
+        # The counts I report read exactly, the way the total already
+        # reads them: a count sent as true, a word, a float or a
+        # negative was reported as sent, beside a total that refused
+        # the same count and let the files answer. A changed-files
+        # count that is not a count falls back to the files read, the
+        # way a missing one does; a clean count reports as before.
+        self.assertEqual((reads._reported_count(230), reads._reported_count(0)), (230, 0))
+        for bogus in (True, False, "230", 230.0, -1, [230], None):
+            self.assertIsNone(reads._reported_count(bogus), bogus)
+        files = [{"additions": 30, "deletions": 0}, {"additions": 190, "deletions": 0}]
+        self.assertEqual(reads._changed_files({"changed_files": 5}, files), 5)
+        self.assertEqual(reads._changed_files({"changed_files": True}, files), 2)
+        self.assertEqual(reads._changed_files({}, files), 2)
+        sha = "a" * 40
+        self.gh.route("GET", f"/repos/{REPO}/pulls/7", pull(
+            7, "ana", "gate", "plain", sha=sha, additions=True, deletions="20", changed_files=True,
+            mergeable_state="clean"))  # fmt: skip
+        out = reads.submission(7, None)
+        self.assertEqual((out["additions"], out["deletions"], out["changed_files"]), (None, None, 3))
+        self.assertEqual(out["total_changed_lines"], 250)
+
     def setUp(self):
         super().setUp()
         self.a_project()

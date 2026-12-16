@@ -333,6 +333,23 @@ def _changed_lines(pr: Mapping[str, Any], files: list[Json]) -> int:
     return sum(f["additions"] + f["deletions"] for f in files)
 
 
+def _reported_count(value: Any) -> int | None:
+    """A pull request's own count as I report it, read exactly, or None:
+    a non-negative integer, never a bool. The answer reported the counts
+    raw, so a count sent as true, a word, a float or a negative was
+    reported as sent, beside a total that already refused the same
+    count and let the files answer instead."""
+    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
+
+
+def _changed_files(pr: Mapping[str, Any], files: list[Json]) -> int:
+    """GitHub's changed-files count read exactly, else the files read: a
+    count that is not a count falls back the way a missing one does,
+    instead of being reported as sent."""
+    count = _reported_count(pr.get("changed_files"))
+    return count if count is not None else len(files)
+
+
 def submission(number: int, repo: str | None) -> Json:
     if not isinstance(number, int) or number < 1:
         raise hand.HandError("NUMBER is a pull request number")
@@ -354,9 +371,9 @@ def submission(number: int, repo: str | None) -> Json:
             "mergeable_state": pr.get("mergeable_state"),
             "files": files,
             "files_truncated": truncated,
-            "changed_files": pr.get("changed_files", len(files)),
-            "additions": pr.get("additions"),
-            "deletions": pr.get("deletions"),
+            "changed_files": _changed_files(pr, files),
+            "additions": _reported_count(pr.get("additions")),
+            "deletions": _reported_count(pr.get("deletions")),
             "total_changed_lines": _changed_lines(pr, files),
             "touched_paths": sorted(paths),
             "checks": _checks(name, out["head_sha"]) if out["head_sha"] else {"state": "none"},
