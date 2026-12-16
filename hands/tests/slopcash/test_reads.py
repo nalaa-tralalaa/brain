@@ -213,3 +213,21 @@ class SubmissionTest(Scratch):
         sha = "a" * 40
         self.gh.route("GET", f"/repos/{REPO}/commits/{sha}/check-runs", {"total_count": 0, "check_runs": []})
         self.assertEqual(reads.submission(7, REPO)["checks"]["state"], "none")
+
+    def test_a_failing_run_past_the_first_hundred_is_not_read_as_success(self):
+        # GitHub pages check runs a hundred at a time: with only the
+        # first page read, a failing run at position 101 was invisible
+        # and the head read as success. Page on while a full page
+        # comes back; a short page still ends the read as before (the
+        # tests above).
+        sha = "a" * 40
+        page_one = [{"name": f"gate-{i}", "status": "completed", "conclusion": "success"} for i in range(100)]
+        self.gh.route("GET", f"/repos/{REPO}/commits/{sha}/check-runs", {"total_count": 101, "check_runs": page_one})
+        self.gh.route("GET", f"/repos/{REPO}/commits/{sha}/check-runs", {"total_count": 101, "check_runs": [
+            {"name": "spine", "status": "completed", "conclusion": "failure"},
+        ]}, when=lambda s: s.query.get("page") == "2")  # fmt: skip
+        checks = reads.submission(7, REPO)["checks"]
+        self.assertEqual(checks["state"], "failure")
+        self.assertEqual(len(checks["check_runs"]), 101)
+        pages = [s.query.get("page") for s in self.gh.requests("GET", f"/repos/{REPO}/commits/{sha}/check-runs")]
+        self.assertIn("2", pages)

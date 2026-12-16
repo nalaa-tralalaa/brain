@@ -32,6 +32,7 @@ CACHE = ReadCache(
 )
 
 STATES = ("open", "closed", "all")
+CHECK_PAGES = 10
 SLOPBOT_CHARS = 1500
 BODY_CHARS = 4000
 FILE_PAGES = 3
@@ -288,7 +289,20 @@ def submissions(state: str, max_results: int, repo: str | None = None) -> Json:
 
 def _checks(repo: str, sha: str) -> Json:
     status = client.github_get(f"/repos/{repo}/commits/{sha}/status")
-    runs = client.github_get(f"/repos/{repo}/commits/{sha}/check-runs", [("per_page", "100")])
+    # GitHub pages check runs a hundred at a time: read on while a full
+    # page comes back (fullness judged on the page as sent), bounded, so
+    # a failing or still-running run past the first hundred is not read
+    # as a head whose checks all passed. A page that is not a list of
+    # runs holds no runs and ends the read.
+    runs: Json = {"check_runs": []}
+    for page in range(1, CHECK_PAGES + 1):
+        got = client.github_get(f"/repos/{repo}/commits/{sha}/check-runs", [("per_page", "100"), ("page", str(page))])
+        batch = (got.get("check_runs") if isinstance(got, Mapping) else None) or []
+        if not isinstance(batch, list):
+            break
+        runs["check_runs"].extend(batch)
+        if len(batch) < 100:
+            break
     statuses = [
         {"context": s.get("context"), "state": s.get("state")}
         for s in (status.get("statuses") if isinstance(status, Mapping) else None) or [] if isinstance(s, Mapping)
