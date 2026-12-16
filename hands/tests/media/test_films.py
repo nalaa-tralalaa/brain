@@ -84,6 +84,8 @@ class FakeSurplus:
         if path == "/v1/images/edits":
             if body["model"] in getattr(self, "image_fail", {}):
                 raise self.image_fail[body["model"]]
+            if body["model"] in getattr(self, "image_answers", {}):
+                return self.image_answers[body["model"]]
             return {"data": [{"b64_json": base64.b64encode(self.picture).decode()}]}
         if path == "/v1/chat/completions":
             pictures = [part for part in body["messages"][0]["content"] if part["type"] == "image_url"]
@@ -240,6 +242,25 @@ class FilmTest(unittest.TestCase):
         self.make()
         edits = [b["model"] for m, p, b in self.api.calls if p == "/v1/images/edits"]
         self.assertEqual(edits, ["gpt-image-2-edit"] + ["nano-banana-pro-edit"] * 3)
+
+    def test_a_still_answer_in_another_shape_is_no_picture_not_a_crash(self):
+        # The first model answers its still in a shape it was not asked
+        # for (`data` an object, not the list of objects): that is no
+        # picture from that model, so the next model draws the still and
+        # the film ships, instead of a raw KeyError out of the plates
+        # step leaving the film stopped mid-run.
+        self.api.image_answers = {"gpt-image-2-edit": {"data": {"b64_json": base64.b64encode(PNG).decode()}}}
+        out = self.make()
+        self.assertEqual(out["status"], "done", out)
+        edits = [b["model"] for m, p, b in self.api.calls if p == "/v1/images/edits"]
+        self.assertEqual(edits, ["gpt-image-2-edit"] + ["nano-banana-pro-edit"] * 3)
+        # Every other unwritten shape reads the same way: no picture.
+        for bad in ({"data": "x"}, {"data": 5}, {"data": ["x"]}, {"data": [5]}, {"data": []},
+                    {"data": [{"b64_json": 5}]}, {"data": [{"b64_json": "a"}]},
+                    {"data": [{"b64_json": ""}]}, {"data": [{"url": 5}]}, {}, [], "x", None):
+            self.assertEqual(films._still_of(bad, self.api), b"", bad)
+        self.assertEqual(films._still_of({"data": [{"b64_json": base64.b64encode(PNG).decode()}]}, self.api), PNG)
+        self.assertEqual(films._still_of({"data": [{"url": "https://example.invalid/still.png"}]}, self.api), SHOT)
 
     def test_a_still_with_writing_in_it_is_drawn_once_more_and_told_why(self):
         """f123: a prop came back with a word lettered on it, though every

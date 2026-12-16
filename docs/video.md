@@ -452,7 +452,10 @@ clip is bought twice.
    model that drew it, so the film is one film. The viewer looks at each
    still: one with writing it can read, or with Teeny off model, is drawn once
    more and told why; a second miss is kept, since a film never fails on a
-   still. Not built: starting a beat from the last clip's last frame. It needs
+   still. An image answer carrying no picture in the shape it was asked for
+   (`data` a list whose first entry names its picture as base64 or a url)
+   counts as no picture from that model, and the next model is tried.
+   Not built: starting a beat from the last clip's last frame. It needs
    a frame taken by the reel service (the spine has no ffmpeg) and the clips
    rendered one after another, which doubles the wait.
 5. **Clips.** One image-to-video job per beat, through `shots.submit`, `poll`

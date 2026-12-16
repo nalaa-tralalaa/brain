@@ -309,6 +309,28 @@ def _plate_body(model: str, film: Json, beat: Json, portraits: list[Json], ancho
     return body
 
 
+def _still_of(answer: Any, api: Surplus) -> bytes:
+    """The picture an image answer carries, or b"" when it carries none in
+    the shape it was asked for: `data` a list whose first entry is an
+    object naming its picture as base64 text or a url's text. An answer
+    in any other shape (a dict, a string or a number where the list
+    belongs, an entry that is no object, a picture named as no text, or
+    base64 that does not decode) is no picture, never a crash out of the
+    film: the next model is tried, as for a refusal."""
+    data = answer.get("data") if isinstance(answer, dict) else None
+    item = data[0] if isinstance(data, list) and data else None
+    if not isinstance(item, dict):
+        return b""
+    named = item.get("b64_json")
+    if isinstance(named, str) and named:
+        try:
+            return base64.b64decode(named)
+        except ValueError:
+            return b""
+    url = item.get("url")
+    return api.download(url, PLATE_MAX_BYTES) if isinstance(url, str) and url else b""
+
+
 def _draw(conn, manifest: Json, api: Surplus, beat: Json, portraits: list[Json], models: list[str],
           anchor: str | None, stem: str, fix: str = "") -> Json:
     """One still bought, on the first model that draws it: {file, model}."""
@@ -326,9 +348,7 @@ def _draw(conn, manifest: Json, api: Surplus, beat: Json, portraits: list[Json],
                 continue
             assets._finish(conn, row, status="failed", cost_micro=0, error="; ".join(tried)[:1000])
             raise hand.HandError(f"{beat['id']}'s still was not made: {exc}") from None
-        item = (answer.get("data") or [{}])[0] if isinstance(answer, dict) else {}
-        data = base64.b64decode(item["b64_json"]) if item.get("b64_json") else (
-            api.download(item["url"], PLATE_MAX_BYTES) if item.get("url") else b"")
+        data = _still_of(answer, api)
         ext = assets._extension(data)
         if ext not in ("png", "jpg", "webp"):
             tried.append(f"{model}: no picture in the answer")
