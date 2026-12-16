@@ -394,6 +394,9 @@ class MediaTest(unittest.TestCase):
         out = self.image()["asset"]
         self.assertEqual(out["model"], "qwen-edit-uncensored")
         self.assertEqual(self.api.models("/v1/images/edits"), ["gpt-image-2-5-flare-edit", "qwen-edit-uncensored"])
+        # The first model answered its edit, so its estimate is recorded
+        # with the winner's: the row carries both completed generations.
+        self.assertEqual(out["cost_usd"], 0.032)
         # Every other unwritten shape reads the same way: no picture.
         for bad in ({"data": "x"}, {"data": 5}, {"data": ["x"]}, {"data": [5]}, {"data": []},
                     {"data": [{"b64_json": 5}]}, {"data": [{"b64_json": "a"}]},
@@ -401,6 +404,28 @@ class MediaTest(unittest.TestCase):
             self.assertEqual(assets._picture_of(bad, self.api), b"", bad)
         self.assertEqual(assets._picture_of({"data": [{"b64_json": base64.b64encode(PNG).decode()}]}, self.api), PNG)
         self.assertEqual(assets._picture_of({"data": [{"url": "https://example.invalid/picture.png"}]}, self.api), MP4)
+        # An undecodable base64 name falls through to the same item's url
+        # instead of discarding the picture that model did send.
+        self.assertEqual(assets._picture_of({"data": [{"b64_json": "a", "url": "https://example.invalid/picture.png"}]}, self.api), MP4)
+
+    def test_every_model_answering_without_a_picture_records_what_it_cost(self):
+        # Both models answer their edits in a shape carrying no picture:
+        # the run fails, and the failed row keeps both estimates, so the
+        # spend counts toward the daily budget and the daily image limit
+        # instead of the attempts vanishing from the ledger.
+        self.api.image_answers = {model: {"data": {"b64_json": base64.b64encode(PNG).decode()}}
+                                  for model in assets.IMAGE_MODELS.split(",")}
+        with self.assertRaises(hand.HandError):
+            self.image()
+        row = assets.listing("image", 5)["assets"][0]
+        self.assertEqual(row["status"], "failed")
+        self.assertEqual(row["cost_usd"], 0.016 * len(assets.IMAGE_MODELS.split(",")))
+        self.assertEqual(assets.listing("image", 5)["spent_today_usd"], row["cost_usd"])
+        # The paid-but-failed row uses the daily image limit too: with
+        # the limit at 1, a resubmission is refused, not free.
+        self.env(MEDIA_IMAGE_MAX_PER_DAY="1")
+        with self.assertRaises(hand.Refused):
+            self.image()
 
     def test_a_model_that_turns_the_body_down_falls_to_the_next_model(self):
         # 2026-11-23 (media_assets 163, 166): flare refused a two-figure scene,

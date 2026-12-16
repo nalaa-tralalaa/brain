@@ -2087,7 +2087,10 @@ seedance-1-5-pro-image-to-video). Measured 2026-11-11: about $0.016 a picture
 and $0.07 a 5-second clip. An image answer carrying no picture in the shape
 it was asked for (`data` a list whose first entry names its picture as
 base64 or a url) counts as no picture from that model, and the next model
-is tried.
+is tried; an undecodable base64 name falls through to the same entry's
+url. A model that answered its edit without a usable picture was still a
+completed generation, so its estimate is recorded on the row and counts
+toward the daily budget and image limit before another model is bought.
 
 **Stylised portraits.** A picture never draws a public figure (`figures`)
 from the raw photo. Venice's filter goes for realistic faces: on 2026-11-23 a

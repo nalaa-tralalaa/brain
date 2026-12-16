@@ -28,8 +28,12 @@ The caps are code, in secrets/teeny.env (defaults in brackets):
   MEDIA_MAX_USD_PER_DAY [1.00]  every image and video today, estimates included
   MEDIA_VIDEO_MAX_USD_PER_JOB [0.20]  a video quoted above this is cancelled
 A failed generation costs nothing on Surplus and nothing here, except a
-two-pass picture's paid scene pass (_make_image). DRY_RUN (on by
-default) answers what would be generated and spends nothing.
+two-pass picture's paid scene pass (_make_image) and an edit a model
+answered without a usable picture: that answer was a completed
+generation, so its estimate is recorded on the row (and counts toward
+both caps, like a paid scene pass) before the next model is tried.
+DRY_RUN (on by default) answers what would be generated and spends
+nothing.
 """
 
 from __future__ import annotations
@@ -299,7 +303,7 @@ def _check_caps(conn, kind: str, extra_micro: int) -> None:
     release_stale(conn)
     limit = hand.number(f"MEDIA_{kind.upper()}_MAX_PER_DAY", 20 if kind == "image" else 2, 0, 100)
     used = conn.execute(
-        "SELECT COUNT(*) AS n FROM media_assets WHERE kind = ? AND status != 'failed' AND created_at >= ?"
+        "SELECT COUNT(*) AS n FROM media_assets WHERE kind = ? AND (status != 'failed' OR cost_micro > 0) AND created_at >= ?"
         + (" AND purpose = 'post'" if kind == "image" else ""),
         (kind, hand.day_start()),
     ).fetchone()["n"]
@@ -406,18 +410,22 @@ def _picture_of(answer: Any, api: Surplus) -> bytes:
         try:
             return base64.b64decode(named)
         except ValueError:
-            return b""
+            pass  # an undecodable base64 name falls through to the url
     url = item.get("url")
     return api.download(url, IMAGE_MAX_BYTES) if isinstance(url, str) and url else b""
 
 
 def _walk(api: Surplus, body_of, tried: list[str], label: str = "",
-          refused: list[str] | None = None) -> tuple[str, int, bytes, str] | None:
+          refused: list[str] | None = None,
+          answered: list[int] | None = None) -> tuple[str, int, bytes, str] | None:
     """Each model in turn asked for BODY_OF(model): the first picture back as
     (model, estimate, bytes, extension), or None when every model passed it
     on (each reason in TRIED, after LABEL; each model that refused it for
-    content in REFUSED). A failure no other model would answer differently
-    raises _Failed."""
+    content in REFUSED). A model that answered the edit but whose answer
+    carries no usable picture was still a completed generation, so its
+    estimate is appended to ANSWERED for the caller to record on the row:
+    another purchase is never authorized on a ledger that omits it. A
+    failure no other model would answer differently raises _Failed."""
     for model in _models("MEDIA_IMAGE_MODELS", IMAGE_MODELS):
         estimate = _image_estimate(api, model)
         try:
@@ -438,10 +446,14 @@ def _walk(api: Surplus, body_of, tried: list[str], label: str = "",
         data = _picture_of(answer, api)
         if not data:
             tried.append(f"{label}{model}: no image in the answer")
+            if answered is not None:
+                answered.append(estimate)
             continue
         ext = _extension(data)
         if ext not in ("png", "jpg", "webp"):
             tried.append(f"{label}{model}: the answer is not an image")
+            if answered is not None:
+                answered.append(estimate)
             continue
         return model, estimate, data, ext
     return None
@@ -472,20 +484,22 @@ def _stylise(conn, api: Surplus, portraits: list[Json]) -> list[Json]:
         if kept is None:
             row = _insert(conn, "image", f"{STYLISE} ({found['name']})", None, "portrait")
             tried: list[str] = []
+            answered: list[int] = []
             try:
                 got = _walk(api, lambda model: {"model": model, "prompt": STYLISE, "image": _data_uri(found["path"]),
-                                                "response_format": "b64_json"}, tried)
+                                                "response_format": "b64_json"}, tried, answered=answered)
             except _Failed as failed:
                 got, tried = None, [*tried, f"{failed.model}: {failed.exc}"]
             if got is None:
-                _finish(conn, row, status="failed", error=("; ".join(tried) or "no image model configured")[:1000])
+                _finish(conn, row, status="failed", cost_micro=sum(answered), estimated=1,
+                        error=("; ".join(tried) or "no image model configured")[:1000])
                 print(f"hands/image: no stylised portrait of {found['name']}; drawing from the photo", file=sys.stderr)
                 out.append(found)
                 continue
             model, estimate, data, _ = got
             kept = figures.keep_stylised(found["name"], data)
             _finish(conn, row, status="done", model=model, path=str(kept.relative_to(hand.root())),
-                    cost_micro=estimate, estimated=1)
+                    cost_micro=estimate + sum(answered), estimated=1)
         out.append({**found, "photo": found["path"], "path": kept})
     return out
 
@@ -513,17 +527,20 @@ def _make_image(conn, api: Surplus, prompt: str, source_of: str | None, alt: str
         raise hand.HandError(f"Teeny's reference image is missing ({REFERENCE})")
     reference = _data_uri(reference_path)
     tried: list[str] = []
+    answered: list[int] = []
     two_pass = None
     paid = 0
     chain = _models("MEDIA_IMAGE_MODELS", IMAGE_MODELS)
     refused: list[str] = []
     try:
-        got = _walk(api, lambda model: _edit_body(model, prompt, reference, portraits), tried, refused=refused)
+        got = _walk(api, lambda model: _edit_body(model, prompt, reference, portraits), tried, refused=refused, answered=answered)
         if got is None and portraits and chain and refused == chain:
             tried = [f"the portraits with the scene: every model refused them for content ({', '.join(refused)})"]
-            got = _walk(api, lambda model: _edit_body(model, prompt, reference, []), tried, "scene pass, ")
+            got = _walk(api, lambda model: _edit_body(model, prompt, reference, []), tried, "scene pass, ", answered=answered)
             if got is not None:
-                scene_model, paid, scene, _ = got
+                scene_model, scene_estimate, scene, _ = got
+                paid = scene_estimate + sum(answered)
+                answered = []
                 # The scene is paid for: its cost holds today's budget while
                 # the likeness pass runs, and stays if that pass fails.
                 _finish(conn, asset_id, status="pending", model=scene_model, cost_micro=paid, done_at=None)
@@ -534,17 +551,17 @@ def _make_image(conn, api: Surplus, prompt: str, source_of: str | None, alt: str
                     _finish(conn, asset_id, status="failed", error="; ".join([*tried, why])[:1000])
                     raise hand.Refused(why, rule="budget", spent_usd=round(spent / 1e6, 4), budget_usd=budget / 1e6)
                 likeness: list[str] = []
-                got = _walk(api, lambda model: _likeness_body(model, scene, portraits), likeness, "likeness pass, ")
+                got = _walk(api, lambda model: _likeness_body(model, scene, portraits), likeness, "likeness pass, ", answered=answered)
                 tried += likeness
                 if got is None:
-                    _finish(conn, asset_id, status="failed", error="; ".join(tried)[:1000])
+                    _finish(conn, asset_id, status="failed", cost_micro=paid + sum(answered), estimated=1, error="; ".join(tried)[:1000])
                     raise hand.HandError("no image model could take the likeness pass: " + "; ".join(likeness)[:500])
                 two_pass = {"scene": scene_model, "likeness": got[0]}
     except _Failed as failed:
-        _finish(conn, asset_id, status="failed", model=failed.model, error=str(failed.exc))
+        _finish(conn, asset_id, status="failed", model=failed.model, cost_micro=paid + sum(answered), estimated=1, error=str(failed.exc))
         raise hand.HandError(f"image generation failed: {failed.exc}") from None
     if got is None:
-        _finish(conn, asset_id, status="failed", error="; ".join(tried)[:1000] or "no image model configured")
+        _finish(conn, asset_id, status="failed", cost_micro=paid + sum(answered), estimated=1, error="; ".join(tried)[:1000] or "no image model configured")
         raise hand.HandError("no image model could take it: " + ("; ".join(tried)[:500] or "none configured"))
     model, estimate, data, ext = got
     # The picture is paid for: a failure to shrink it is recorded on the
@@ -567,7 +584,7 @@ def _make_image(conn, api: Surplus, prompt: str, source_of: str | None, alt: str
         status="done",
         model=model,
         path=str(path.relative_to(hand.root())),
-        cost_micro=paid + estimate,
+        cost_micro=paid + estimate + sum(answered),
         estimated=1,
         detail=detail,
     )
