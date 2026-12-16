@@ -37,6 +37,7 @@ BODY_CHARS = 4000
 FILE_PAGES = 3
 FOOTER = re.compile(r"made via @slopdotcash", re.IGNORECASE)
 _HEADLINE = re.compile(r"^\s*\*\*(.+?)\*\*\s*$", re.MULTILINE)
+_MERGED_AT = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})")
 
 Json = dict[str, Any]
 
@@ -242,6 +243,7 @@ def _slopbot_comments(repo: str, number: int) -> list[Json]:
 
 
 def _summary(repo: str, pr: Mapping[str, Any]) -> Json:
+    merged_at = pr.get("merged_at")
     body = pr.get("body") if isinstance(pr.get("body"), str) else ""
     return {
         "repo": repo,
@@ -250,8 +252,8 @@ def _summary(repo: str, pr: Mapping[str, Any]) -> Json:
         "author": _dig(pr, "user", "login"),
         "url": pr.get("html_url"),
         "state": pr.get("state"),
-        "draft": bool(pr.get("draft")),
-        "merged": bool(pr.get("merged")) or pr.get("merged_at") is not None,
+        "draft": pr.get("draft") is True,
+        "merged": pr.get("merged") is True or (isinstance(merged_at, str) and _MERGED_AT.fullmatch(merged_at) is not None),
         "created_at": pr.get("created_at"),
         "updated_at": pr.get("updated_at"),
         "head_sha": _dig(pr, "head", "sha"),

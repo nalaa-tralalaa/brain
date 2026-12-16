@@ -168,6 +168,18 @@ class SubmissionsTest(Scratch):
         self.configure(GITHUB_TOKEN=GITHUB_TOKEN, GITHUB_API_BASE="https://api.github.com")
         self.assertEqual(reads.client.github_token(), GITHUB_TOKEN)
 
+    def test_draft_and_merged_read_only_as_github_sends_them(self):
+        base = pull(9, "ana", "a fix", "plain")
+        for bogus in ("false", "true", 1, 0, [], {}, None):
+            row = reads._summary(REPO, {**base, "draft": bogus, "merged": bogus})
+            self.assertEqual((row["draft"], row["merged"]), (False, False), bogus)
+        for bogus in (False, 0, "", "false", "2026-11-11", [], {}):
+            self.assertFalse(reads._summary(REPO, {**base, "merged_at": bogus})["merged"], bogus)
+        self.assertTrue(reads._summary(REPO, {**base, "draft": True})["draft"])
+        self.assertTrue(reads._summary(REPO, {**base, "merged": True})["merged"])
+        for stamp in ("2026-11-11T15:00:00Z", "2026-11-11T15:00:00+00:00", "2026-11-11T15:00:00.5Z"):
+            self.assertTrue(reads._summary(REPO, {**base, "merged_at": stamp})["merged"], stamp)
+
 
 class SubmissionTest(Scratch):
     def setUp(self):
