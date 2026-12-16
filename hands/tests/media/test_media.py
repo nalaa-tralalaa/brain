@@ -431,6 +431,9 @@ class MediaTest(unittest.TestCase):
         self.assertEqual(_billed("5000"), 5000)
         self.assertEqual(_billed("0"), 0)
         self.assertEqual(_billed(" 12 "), 12)
+        self.assertEqual(_billed("\t12\t"), 12)
+        self.assertEqual(_billed("00012"), 12)
+        self.assertEqual(_billed("9223372036854775807"), 9223372036854775807)
         self.assertIsNone(_billed(None))
         self.assertIsNone(_billed(""))
         self.assertIsNone(_billed("-5000"))
@@ -439,7 +442,16 @@ class MediaTest(unittest.TestCase):
         self.assertIsNone(_billed("12.5"))
         self.assertIsNone(_billed("5e3"))
         self.assertIsNone(_billed("abc"))
+        # Padding that is not HTTP padding is not a cost.
+        self.assertIsNone(_billed("\x0c12\x0c"))
+        self.assertIsNone(_billed("\x1c12"))
+        self.assertIsNone(_billed("\xa012\xa0"))
+        # A count too long to read, or past the ledger's range, is
+        # no cost reported: the digit count is checked before any
+        # conversion, so these hold whatever int limit is set.
         self.assertIsNone(_billed("9" * 5000))
+        self.assertIsNone(_billed("9" * 20))
+        self.assertIsNone(_billed("9223372036854775808"))
 
     def test_a_failed_image_costs_nothing_against_the_budget(self):
         for model in assets.IMAGE_MODELS.split(","):

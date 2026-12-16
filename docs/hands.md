@@ -2087,10 +2087,13 @@ seedance-1-5-pro-image-to-video). Measured 2026-11-11: about $0.016 a picture
 and $0.07 a 5-second clip. A picture's cost is the market estimate read
 before the edit call, booked as an estimate; a clip records
 `usage.buyer_cost_usdc` from the finished job's answer, or its quote when
-the answer names none. Surplus's cost header is read only on the buys that
-answer bytes (the narration audio path): there a whole non-negative count
-of micro-USD is the billed cost exactly, and a header in any other shape
-(a negative, a decimal, a count too long to read) is no cost reported,
+the answer names none. Surplus's cost header is read on every buy that
+goes through `send`: the narration audio, the film score and sound
+effects, and speech-to-text transcription, whose answer is JSON words
+rather than bytes. There the header, trimmed of its HTTP padding, must
+be ASCII digits only (a leading `+` is not a digit) naming a count of
+micro-USD that fits the ledger, and a header in any other shape (a
+negative, a decimal, a count too long to read) is no cost reported,
 never a credit against the budget.
 
 **Stylised portraits.** A picture never draws a public figure (`figures`)

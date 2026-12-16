@@ -154,23 +154,30 @@ class Surplus:
 
 def _billed(header: str | None) -> int | None:
     """What Surplus billed, in micro-USD, from its cost header: a whole
-    non-negative count of ASCII digits, or None when the header does
-    not say one. A cost that is not a cost (a negative, a decimal, a
-    signed or underscored number) is no cost reported, never a credit
-    against the budget: `int` alone would book "-5000" as money back
-    and read "1_000" as a thousand."""
+    non-negative count of ASCII digits that fits the ledger, or None
+    when the header does not say one. A cost that is not a cost (a
+    negative, a decimal, a signed or underscored number) is no cost
+    reported, never a credit against the budget: `int` alone would
+    book "-5000" as money back and read "1_000" as a thousand. Only
+    the header's HTTP padding (space and tab) is trimmed: any other
+    whitespace or control separator around the digits makes it not a
+    cost. A count past the ledger's INTEGER range is not a cost
+    either: booked as-is it would raise at settlement, after the
+    answer was already written."""
     if header is None:
         return None
-    text = header.strip()
+    text = header.strip(" \t")
     if not text or not all("0" <= char <= "9" for char in text):
         return None
-    try:
-        return int(text)
-    except ValueError:
-        # A digit run past Python's conversion limit is no cost
-        # reported either: raising here would lose a successful
-        # answer's body and mask an HTTP error's SurplusError.
+    # Count significant digits first: converting a longer run could
+    # raise past Python's int conversion limit (losing a successful
+    # answer's body, or masking an HTTP error's SurplusError), and
+    # no count with more digits fits the ledger anyway.
+    digits = text.lstrip("0") or "0"
+    if len(digits) > 19:
         return None
+    billed = int(digits)
+    return billed if billed <= 9_223_372_036_854_775_807 else None
 
 
 def _multipart(boundary: str, fields: dict[str, str], file: tuple[str, bytes, str] | None) -> bytes:
