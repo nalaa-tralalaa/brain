@@ -110,6 +110,25 @@ class RevisionsTest(Scratch):
         self.assertEqual([r["revision"] for r in out["revisions"]], [3, 2, 1])
         self.assertEqual(out["revisions"][0], {"revision": 3, "created_at": "t3", "reason": "vault", "manifest_sha256": "c"})
 
+    def test_a_listing_sent_as_a_number_holds_no_entries(self):
+        # A list in slop.cash's answer counts only as the list it is: sent
+        # as a number or true, the projects, revisions or repositories
+        # listing held no entries, but `value or []` kept the number and
+        # iterating it crashed the read. Sent as an object, a word or
+        # null it already read as no entries, and a real list reads as
+        # before (above).
+        self.assertEqual(reads._rows([{"id": PROJECT}]), [{"id": PROJECT}])
+        for sent in (5, True, 5.5, {"id": PROJECT}, "paused", None):
+            self.assertEqual(reads._rows(sent), [])
+        self.slop.route("GET", "/api/v1/projects", {"schemaVersion": "1", "projects": 5})
+        self.assertEqual(reads.jobs(None)["jobs"], [])
+        self.slop.route("GET", "/api/v1/project-revisions", {"schemaVersion": "1", "revisions": True})
+        self.assertEqual(reads.revisions(None)["revisions"], [])
+        live = manifest()
+        live["repositories"] = 5
+        self.a_project(live)
+        self.assertEqual(reads.project(PROJECT)["repositories"], [])
+
 
 class SubmissionsTest(Scratch):
     def setUp(self):

@@ -74,9 +74,16 @@ def _cached_project(pid: str) -> Json:
     return CACHE.cached("project", (pid,), lambda: fetch(pid))
 
 
+def _rows(value: Any) -> list[Any]:
+    """A list in slop.cash's answer read exactly: the list it sent, or no
+    entries. A listing sent as a number or true holds no entries either,
+    but `value or []` kept it and iterating it crashed the read."""
+    return value if isinstance(value, list) else []
+
+
 def _repositories(manifest: Mapping[str, Any]) -> list[Json]:
     out = []
-    for entry in manifest.get("repositories") or []:
+    for entry in _rows(manifest.get("repositories")):
         if isinstance(entry, Mapping) and isinstance(entry.get("id"), str):
             out.append({"repo": entry["id"], "branch": entry.get("integrationBranch"), "url": entry.get("githubUrl")})
     return out
@@ -176,7 +183,7 @@ def jobs(steward: str | None) -> Json:
     got = CACHE.cached("projects", (), lambda: _get("/api/v1/projects"))
     listed = got.get("projects") if isinstance(got, Mapping) else None
     found = []
-    for entry in listed or []:
+    for entry in _rows(listed):
         if not isinstance(entry, Mapping):
             continue
         login = _dig(entry, "steward", "github", "login")
@@ -195,7 +202,7 @@ def revisions(pid: str | None) -> Json:
         return [
             {"revision": r.get("revision"), "created_at": r.get("createdAt"), "reason": r.get("reason"),
              "manifest_sha256": r.get("manifestSha256")}
-            for r in rows or [] if isinstance(r, Mapping) and r.get("projectId") == pid
+            for r in _rows(rows) if isinstance(r, Mapping) and r.get("projectId") == pid
         ]  # fmt: skip
 
     rows = CACHE.cached("revisions", (pid,), fetch_all)
