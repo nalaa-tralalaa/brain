@@ -152,6 +152,33 @@ class SubmissionsTest(Scratch):
     def test_max_caps_the_list(self):
         self.assertEqual([s["number"] for s in reads.submissions("open", 1)["submissions"]], [7])
 
+    def test_a_github_listing_sent_as_a_number_holds_no_entries(self):
+        # A list in GitHub's answer counts only as the list it is: the
+        # pulls, Slopbot's comments, the statuses and the check runs
+        # each read with `value or []`, so a listing sent as a number
+        # or true was kept and iterating it crashed the read. Sent as
+        # an object, a word or null it already read as no entries, and
+        # a real list reads as before (above).
+        self.assertEqual(reads._github_rows([{"number": 7}]), [{"number": 7}])
+        for sent in (5, True, 5.5, {"number": 7}, "open", None):
+            self.assertEqual(reads._github_rows(sent), [])
+        self.gh.route("GET", f"/repos/{REPO}/pulls", 5)
+        self.assertEqual(reads.submissions("all", 10)["submissions"], [])
+        sha = "a" * 40
+        self.gh.route("GET", f"/repos/{REPO}/pulls/7", pull(
+            7, "ana", "gate", "body", sha=sha, additions=30, deletions=0, changed_files=1,
+            merged=False, mergeable_state="clean"))  # fmt: skip
+        self.gh.route("GET", f"/repos/{REPO}/pulls/7/files", [
+            {"filename": "bin/evolve", "status": "added", "additions": 30, "deletions": 0},
+        ])  # fmt: skip
+        self.gh.route("GET", f"/repos/{REPO}/commits/{sha}/status", {"state": "success", "statuses": 5})
+        self.gh.route("GET", f"/repos/{REPO}/commits/{sha}/check-runs", {"total_count": 1, "check_runs": True})
+        self.gh.route("GET", f"/repos/{REPO}/issues/7/comments", True)
+        out = reads.submission(7, None)
+        self.assertEqual(out["slopbot"], [])
+        self.assertEqual(out["checks"], {"state": "none", "statuses": [], "check_runs": []})
+        self.assertEqual(out["files"], [{"path": "bin/evolve", "status": "added", "additions": 30, "deletions": 0}])
+
     def test_no_token_sends_no_authorization(self):
         reads.submissions("open", 5)
         self.assertEqual({s.authorization for s in self.gh.seen}, {""})

@@ -206,6 +206,13 @@ def revisions(pid: str | None) -> Json:
 # --- the submissions ----------------------------------------------------------------------
 
 
+def _github_rows(value: Any) -> list[Any]:
+    """A list in GitHub's answer read exactly: the list it sent, or no
+    entries. A listing sent as a number or true holds no entries either,
+    but `value or []` kept it and iterating it crashed the read."""
+    return value if isinstance(value, list) else []
+
+
 def _project_repos(pid: str, only: str | None) -> list[str]:
     # A repository reaches a GitHub path only once it reads as OWNER/REPO.
     repos = [client.repo(r["repo"]) for r in _repositories(_cached_project(pid)["project"])]
@@ -236,7 +243,7 @@ def _slopbot(entry: Mapping[str, Any]) -> Json:
 def _slopbot_comments(repo: str, number: int) -> list[Json]:
     got = client.github_get(f"/repos/{repo}/issues/{number}/comments", [("per_page", "100")])
     return [
-        _slopbot(c) for c in got or []
+        _slopbot(c) for c in _github_rows(got)
         if isinstance(c, Mapping) and _dig(c, "user", "login") == client.SLOPBOT_LOGIN
     ]  # fmt: skip
 
@@ -269,7 +276,7 @@ def submissions(state: str, max_results: int, repo: str | None = None) -> Json:
         found = []
         for repo in repos:
             query = [("state", state), ("per_page", str(max_results)), ("sort", "updated"), ("direction", "desc")]
-            for pr in client.github_get(f"/repos/{repo}/pulls", query) or []:
+            for pr in _github_rows(client.github_get(f"/repos/{repo}/pulls", query)):
                 if isinstance(pr, Mapping) and isinstance(pr.get("number"), int):
                     found.append((repo, pr))
         found.sort(key=lambda item: str(item[1].get("updated_at") or ""), reverse=True)
@@ -291,11 +298,11 @@ def _checks(repo: str, sha: str) -> Json:
     runs = client.github_get(f"/repos/{repo}/commits/{sha}/check-runs", [("per_page", "100")])
     statuses = [
         {"context": s.get("context"), "state": s.get("state")}
-        for s in (status.get("statuses") if isinstance(status, Mapping) else None) or [] if isinstance(s, Mapping)
+        for s in _github_rows(status.get("statuses") if isinstance(status, Mapping) else None) if isinstance(s, Mapping)
     ]  # fmt: skip
     check_runs = [
         {"name": r.get("name"), "status": r.get("status"), "conclusion": r.get("conclusion")}
-        for r in (runs.get("check_runs") if isinstance(runs, Mapping) else None) or [] if isinstance(r, Mapping)
+        for r in _github_rows(runs.get("check_runs") if isinstance(runs, Mapping) else None) if isinstance(r, Mapping)
     ]  # fmt: skip
     bad = ("failure", "timed_out", "cancelled", "action_required", "startup_failure")
     if any(s["state"] in ("failure", "error") for s in statuses) or any(r["conclusion"] in bad for r in check_runs):
