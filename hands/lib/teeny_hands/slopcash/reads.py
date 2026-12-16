@@ -300,7 +300,9 @@ def _checks(repo: str, sha: str) -> Json:
     bad = ("failure", "timed_out", "cancelled", "action_required", "startup_failure")
     if any(s["state"] in ("failure", "error") for s in statuses) or any(r["conclusion"] in bad for r in check_runs):
         overall = "failure"
-    elif any(s["state"] == "pending" for s in statuses) or any(r["status"] != "completed" for r in check_runs):
+    elif any(s["state"] != "success" for s in statuses) or any(
+        r["status"] != "completed" or r["conclusion"] not in ("success", "neutral", "skipped") for r in check_runs
+    ):
         overall = "pending"
     elif statuses or check_runs:
         overall = "success"

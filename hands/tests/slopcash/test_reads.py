@@ -191,6 +191,29 @@ class SubmissionTest(Scratch):
             comment(1, SLOPBOT, "**Slopbot review started**"), comment(2, "ana", "hi"), comment(3, SLOPBOT, SLOPBOT_REVIEW),
         ])  # fmt: skip
 
+    def test_checks_read_success_only_when_every_gate_says_so(self):
+        sha = "a" * 40
+
+        def gate(statuses, runs):
+            self.gh.route("GET", f"/repos/{REPO}/commits/{sha}/status", {"state": "success", "statuses": statuses})
+            self.gh.route("GET", f"/repos/{REPO}/commits/{sha}/check-runs", {"total_count": len(runs), "check_runs": runs})
+            return reads._checks(REPO, sha)["state"]
+
+        ok_run = {"name": "scripts", "status": "completed", "conclusion": "success"}
+        self.assertEqual(gate([{"context": "ci", "state": "success"}], [ok_run]), "success")
+        self.assertEqual(gate([], [{"name": "docs", "status": "completed", "conclusion": "skipped"}]), "success")
+        self.assertEqual(gate([], [{"name": "docs", "status": "completed", "conclusion": "neutral"}]), "success")
+        for bogus in ("failure ", ["failure"], "failed", None, "stale", True):
+            run = {"name": "scripts", "status": "completed", "conclusion": bogus}
+            self.assertEqual(gate([], [run]), "pending", bogus)
+        for bogus in ("error ", "unknown", None, 1):
+            self.assertEqual(gate([{"context": "ci", "state": bogus}], []), "pending", bogus)
+        self.assertEqual(gate([{"context": "ci", "state": "pending"}], []), "pending")
+        self.assertEqual(gate([], [{"name": "x", "status": "in_progress", "conclusion": None}]), "pending")
+        self.assertEqual(gate([], [{"name": "x", "status": "completed", "conclusion": "failure"}]), "failure")
+        self.assertEqual(gate([{"context": "ci", "state": "error"}], []), "failure")
+        self.assertEqual(gate([], []), "none")
+
     def test_one_pull_request_in_full_with_the_gate_facts(self):
         out = reads.submission(7, None)
         self.assertEqual((out["number"], out["repo"], out["author"]), (7, REPO, "ana"))
