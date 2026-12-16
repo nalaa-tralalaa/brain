@@ -583,12 +583,24 @@ class MediaTest(unittest.TestCase):
         # media lock) running to its deadline.
         self.api.poll_answers = {"job-longcat-distilled-image-to-video": [
             [], "x", {"id": "job-longcat-distilled-image-to-video"}]}
+        self.api.cancel_answers = {"job-longcat-distilled-image-to-video": {"status": "canceled"}}
         out = self.video()
         self.assertEqual(out["asset"]["model"], "pixverse-c1-image-to-video")
         self.assertIn(("DELETE", "/v1/video/generations/job-longcat-distilled-image-to-video", None), self.api.calls)
         # The cancel was confirmed, so the stopped job's quote is given
         # back: the clip carries the second job's bill alone.
         self.assertEqual((out["asset"]["cost_usd"], out["asset"]["cost_estimated"]), (0.072, False))
+
+    def test_a_status_less_cancel_answer_keeps_the_attempts_quote_counted(self):
+        # The same three status-less polls, but the DELETE answers
+        # naming no status (the fake's {}): cancellation is
+        # best-effort, so that proves no stop, and the first job's
+        # $0.063 quote stays counted beside the second job's bill.
+        self.api.poll_answers = {"job-longcat-distilled-image-to-video": [
+            [], "x", {"id": "job-longcat-distilled-image-to-video"}]}
+        out = self.video()
+        self.assertEqual(out["asset"]["model"], "pixverse-c1-image-to-video")
+        self.assertEqual((out["asset"]["cost_usd"], out["asset"]["cost_estimated"]), (0.135, True))
 
 
     def test_a_clip_attempt_is_checked_against_what_the_still_already_spent(self):
@@ -645,10 +657,28 @@ class MediaTest(unittest.TestCase):
                     return {"id": "job-x", "status": "running"}
                 return []
 
+        class StatusLess:
+            def call(self, method, path, body=None, timeout=60.0, headers=None):
+                if method == "DELETE":
+                    return {}
+                return []
+
+        class Terminal:
+            def call(self, method, path, body=None, timeout=60.0, headers=None):
+                if method == "DELETE":
+                    return {"id": "job-x", "status": "canceled"}
+                return []
+
         expired = assets._await(Refused(), "job-x", 0, lambda _: None)
         self.assertEqual((expired["status"], expired["cancel_confirmed"]), ("expired", False))
         malformed = assets._await(StillRunning(), "job-x", 60, lambda _: None)
         self.assertEqual((malformed["status"], malformed["cancel_confirmed"]), ("failed", False))
+        # A status-less answer confirms nothing; only a named
+        # terminal status releases the quote.
+        status_less = assets._await(StatusLess(), "job-x", 60, lambda _: None)
+        self.assertEqual((status_less["status"], status_less["cancel_confirmed"]), ("failed", False))
+        terminal = assets._await(Terminal(), "job-x", 60, lambda _: None)
+        self.assertEqual((terminal["status"], terminal["cancel_confirmed"]), ("failed", True))
 
 
 if __name__ == "__main__":

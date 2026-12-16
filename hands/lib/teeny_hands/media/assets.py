@@ -771,17 +771,19 @@ def generate_video(body: Any, api: Surplus | None = None, sleep=time.sleep) -> J
 
 
 def _cancel(api: Surplus, job_id: str) -> bool:
-    """Ask Surplus to stop a job: True when the stop is confirmed. A
-    DELETE that fails, or answers naming a job still live (or already
-    succeeded, so billed), confirms nothing: the job may yet bill, and
-    its quote must stay counted. An answer naming no status is
-    Surplus's acknowledgement of the stop."""
+    """Ask Surplus to stop a job: True only when the answer names a
+    terminal status. Cancellation is best-effort, so a DELETE that
+    fails, answers naming a job still live (or already succeeded, so
+    billed), or answers naming no status at all confirms nothing:
+    the job may yet bill, and its quote must stay counted. A stop
+    confirmed without a named status keeps its quote until the day
+    rolls over, which over-counts the budget but cannot exceed it."""
     try:
         answer = api.call("DELETE", f"/v1/video/generations/{job_id}", timeout=30)
     except SurplusError:
         return False
     word = answer.get("status") if isinstance(answer, dict) else None
-    return not (isinstance(word, str) and word and word not in ("canceled", "cancelled", "failed", "expired"))
+    return isinstance(word, str) and word in ("canceled", "cancelled", "failed", "expired")
 
 
 def _await(api: Surplus, job_id: str, wait: int, sleep) -> Json:
