@@ -51,6 +51,19 @@ class ProjectTest(Scratch):
             reads.project("no-such-project")
         self.assertIn("404", str(error.exception))
 
+    def test_a_restricted_answer_whose_body_is_not_an_object_still_refuses(self):
+        # The transport parses any JSON the service sends, so a 410 body
+        # can be a list, a word or a number, not only the object carrying
+        # the message. Reading the message off such a body raised
+        # AttributeError instead of refusing the restricted project.
+        for body, message in ((["restricted"], ""), ("restricted", ""), (410, ""), (True, ""),
+                              ({"message": ["quarantined"]}, ""), ({"message": "quarantined"}, "quarantined")):  # fmt: skip
+            self.slop.route("GET", f"/api/v1/projects/{PROJECT}", body, status=410)
+            with self.assertRaises(hand.Refused) as caught:
+                reads.fetch(PROJECT)
+            self.assertEqual(caught.exception.reason, "restricted")
+            self.assertEqual(caught.exception.detail, {"project": PROJECT, "message": message})
+
     def test_a_project_id_cannot_reach_another_path(self):
         with self.assertRaises(hand.HandError):
             reads.project("../points/me")

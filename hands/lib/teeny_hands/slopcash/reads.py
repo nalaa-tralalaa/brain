@@ -61,7 +61,7 @@ def fetch(pid: str) -> Json:
         got = _get(f"/api/v1/projects/{quote(pid)}")
     except RestError as error:
         if error.status == 410:
-            raise hand.Refused("restricted", project=pid, message=_clip(error.body and error.body.get("message"), 300)) from None
+            raise hand.Refused("restricted", project=pid, message=_clip(error.body.get("message") if isinstance(error.body, Mapping) else None, 300)) from None
         if error.status == 404:
             raise hand.HandError(f"slop.cash answered 404: no project {pid}") from None
         raise
