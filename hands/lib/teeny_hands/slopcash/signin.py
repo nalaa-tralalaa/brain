@@ -105,7 +105,10 @@ def _poll(flow: str, capability: str, first_wait: float, timeout: int) -> str:
         got = got if isinstance(got, Mapping) else {}
         if got.get("status") == "complete":
             assertion = got.get("assertion")
-            if not isinstance(assertion, str) or not _ASSERTION.match(assertion):
+            # Read whole: the pattern's $ also matches before a final
+            # newline, so match() waved an assertion carrying one through
+            # to the join, to be refused there as a sign-in refusal.
+            if not isinstance(assertion, str) or not _ASSERTION.fullmatch(assertion):
                 raise hand.HandError("slop.cash identity sent no usable assertion")
             return assertion
         if got.get("status") != "pending":

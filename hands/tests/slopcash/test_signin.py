@@ -83,6 +83,16 @@ class SignInTest(Scratch):
         self.assertIn("expired", self.failed())
         self.assertEqual(self.slop.requests("POST", "/api/v1/points/join"), [])
 
+    def test_an_assertion_with_a_trailing_newline_is_no_assertion(self):
+        # The assertion is read whole, as the token it is: the pattern's
+        # $ also matches before a final newline, so an assertion carrying
+        # one reached the join and was refused there as a sign-in refusal
+        # instead of here as the unusable assertion it is.
+        self.signin()
+        self.idp.route("POST", "/v1/oauth/poll", {"status": "complete", "assertion": ASSERTION + "\n"})
+        self.assertIn("no usable assertion", self.failed())
+        self.assertEqual(self.slop.requests("POST", "/api/v1/points/join"), [])
+
     def test_join_refusals_are_errors(self):
         self.signin()
         self.slop.route("POST", "/api/v1/points/join", {"error": "identity_expired"}, status=401)

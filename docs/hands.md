@@ -1564,7 +1564,9 @@ optional, only raises GitHub's read rate limit, and is sent only to
 starts a flow at `SLOPCASH_IDENTITY_BASE`, prints only the GitHub
 authorization link on stderr, and polls no faster than asked until the
 operator has signed in (as the steward) or `SLOPCASH_SIGNIN_TIMEOUT_SECONDS`
-(300) pass. It then joins slop.cash for its hour-long `__Host-slop_points`
+(300) pass. The assertion the poll answers is read whole, as the token it
+is: one carrying a trailing newline is no usable assertion, refused here
+rather than sent to the join to be refused there. It then joins slop.cash for its hour-long `__Host-slop_points`
 cookie, sent with slop.cash's Origin on every write. The flow id, the poll
 capability, the assertion and the session token stay in process memory, never
 in argv, the environment, a file, stdout, a log or an error. That is why these
