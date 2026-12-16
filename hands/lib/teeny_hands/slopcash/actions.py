@@ -137,7 +137,7 @@ def apply(current: Mapping[str, Any], edit: Json) -> tuple[Json, list[Json]]:
 def _base(pid: str) -> tuple[Json, int]:
     got = reads.fetch(pid)
     revision = got.get("revision")
-    if not isinstance(revision, int) or isinstance(revision, bool):
+    if not isinstance(revision, int) or isinstance(revision, bool) or revision < 0:
         raise hand.HandError("slop.cash did not say which revision the project is at")
     return dict(got["project"]), revision
 

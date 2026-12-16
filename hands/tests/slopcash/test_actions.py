@@ -72,6 +72,19 @@ class PostJobTest(Scratch, Quiet):
         self.assertEqual(self.idp.seen, [])
         self.assertEqual(self.slop.writes(), [])
 
+    def test_a_negative_revision_is_no_revision_to_edit_against(self):
+        # A revision counts the project's edits, so it is never below
+        # zero. A negative one was trusted as the base: the preview
+        # reported it and a confirmed run would PUT it back as the
+        # expected revision. Zero is a fresh project's revision and
+        # still reads as one.
+        self.a_project(revision=-1)
+        error = self.raises(hand.HandError, actions.post_job, self.edit({"headline": "x"}), None, False)
+        self.assertIn("did not say which revision", str(error))
+        self.a_project(revision=0)
+        out = self.quiet(actions.post_job, self.edit({"headline": "x"}), None, False)
+        self.assertEqual(out["revision"], 0)
+
     def test_a_presentation_edit_does_not_pause(self):
         self.a_project()
         out = self.quiet(actions.post_job, self.edit({"eyebrow": "a gate", "links": {"repository": "https://github.com/teenydroid/brain"}}), None, False)
