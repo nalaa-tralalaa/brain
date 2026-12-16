@@ -109,10 +109,21 @@ def _link_url(value: Any) -> bool:
         return False
     if any(c.isspace() or ord(c) < 32 or 0x7F <= ord(c) <= 0x9F or unicodedata.category(c) in ("Cf", "Zl", "Zp") for c in value):
         return False
-    parts = urllib.parse.urlsplit(value)
-    if parts.scheme in ("http", "https"):
-        return bool(parts.hostname) and parts.username is None and parts.password is None
-    return parts.scheme == "mailto" and "@" in parts.path
+    try:
+        parts = urllib.parse.urlsplit(value)
+        if parts.scheme in ("http", "https"):
+            # Reading .port refuses an out-of-range or non-numeric port
+            # ("https://example.com:99999/x") that .hostname alone lets
+            # through; urlsplit and .hostname raise ValueError on a
+            # malformed bracketed host ("https://[::1").
+            _ = parts.port
+            return bool(parts.hostname) and parts.username is None and parts.password is None
+        if parts.scheme == "mailto" and not parts.netloc:
+            local, sep, domain = parts.path.partition("@")
+            return bool(sep and local and domain)
+    except ValueError:
+        return False
+    return False
 
 
 def _checked(edit: Json) -> Json:

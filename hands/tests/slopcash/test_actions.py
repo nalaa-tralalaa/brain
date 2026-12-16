@@ -195,9 +195,16 @@ class PostJobTest(Scratch, Quiet):
         for links in ({"repository": ""}, {"repository": "not a url"}, {"repository": "github.com/teenydroid/brain"},
                       {"repository": "https://"}, {"": "https://github.com/teenydroid/brain"},
                       {"repository": "https://github.com/teenydroid/brain "},
-                      {"repository": "https://user@github.com/teenydroid/brain"}):  # fmt: skip
+                      {"repository": "https://user@github.com/teenydroid/brain"},
+                      {"repository": "https://["}, {"repository": "https://[::1"},
+                      {"repository": "https://example.com:99999/x"},
+                      {"mail": "mailto:@"}, {"mail": "mailto:user@"},
+                      {"mail": "mailto:@example.com"},
+                      {"mail": "mailto://user:pass@example.com/path@x"}):  # fmt: skip
             self.raises(hand.HandError, actions.post_job, self.edit({"links": links}), None, False)
         self.assertEqual(self.slop.seen, [])
+        out = self.quiet(actions.post_job, self.edit({"links": {"mail": "mailto:owner@example.com"}}), None, False)
+        self.assertEqual([c["field"] for c in out["changes"]], ["links"])
 
 
 class CheckTest(Scratch, Quiet):
