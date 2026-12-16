@@ -132,14 +132,18 @@ class SignInTest(Scratch):
     def test_a_non_canonical_numeric_host_is_never_shown(self):
         # A browser normalizes the numeric host spellings it accepts
         # (hex, octal, short, and single-integer forms, leading-zero
-        # octets) to a dotted-quad urlsplit does not report, so the
-        # shown link is not the plain host it appears to be. Only a
-        # canonical hostname, dotted-quad, or IPv6 is plain.
+        # octets, a bare 0x read as 0) to a dotted-quad urlsplit does
+        # not report, so the shown link is not the plain host it
+        # appears to be. Only a canonical hostname, dotted-quad, or
+        # IPv6 is plain; a bracketed host that is no IPv6, and a link
+        # urlsplit itself refuses, are no link either.
         for bad in ("https://0x7f.1/auth", "https://2130706433/auth", "https://127.1/auth",
                     "https://0177.0.0.1/auth", "https://127.0.0.01/auth", "https://0x7f000001/auth",
                     "https://3232235521/auth", "https://256.256.256.256/auth", "https://127.0.0.1./auth",
                     "https://example.123/auth", "https://[0:0:0:0:0:0:0:1]/auth",
-                    "https://[::ffff:127.0.0.1]/auth", "https://[2001:0db8::1]/auth"):
+                    "https://[::ffff:127.0.0.1]/auth", "https://[2001:0db8::1]/auth",
+                    "https://0x/auth", "https://1.0x/auth", "https://example.0x/auth",
+                    "https://[v1.fe]/auth", "https://[::1/auth"):
             with self.assertRaises(hand.HandError, msg=bad):
                 signin._shown(bad)
         for good in ("https://127.0.0.1/auth", "https://192.168.0.1/auth", "http://[::1]:8080/auth",
