@@ -3115,7 +3115,10 @@ must name USDC in, the exact amount, $TINY out to Teeny's own address, and a
 Solana RPC (`simulateTransaction`, `sigVerify: false`): it must succeed,
 take no more USDC from Teeny's accounts than the amount, and give at least
 the minimum to any $TINY account Teeny already holds, or the row is `failed`
-(`simulate`). Then `web3_swap_execute {quoteId, confirmed: true}`. A
+(`simulate`). The token amounts in the RPC answers behind both numbers —
+the transaction balances `earned` is counted from and the simulated
+accounts — are read only as the u64 decimal strings Solana sends; a balance
+in any other shape is unreadable and nothing is signed. Then `web3_swap_execute {quoteId, confirmed: true}`. A
 signature makes the row `bought`; anything else after the execute was sent
 is `in_doubt`, which counts against every cap and is never retried.
 

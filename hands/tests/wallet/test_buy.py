@@ -502,6 +502,39 @@ class BuyTest(Scratch):
         self.sim = lambda params: {"value": {"err": None, "accounts": [parsed(1000 * 10**6 - amount, USDC_MAINNET), parsed(6, TINY)]}}
         self.refused("simulate")
 
+    def test_a_simulated_balance_that_is_not_a_u64_is_never_signed(self):
+        # A simulated balance past a u64, or spelled with underscores, is a
+        # balance the chain cannot hold: read loosely, the first made the
+        # swap look as if it took no USDC and the second as if it gave
+        # plenty of $TINY. Both are unreadable instead, and nothing signs.
+        def account(amount, mint):
+            return {"data": {"parsed": {"info": {"mint": mint, "owner": OWN, "tokenAmount": {"amount": amount}}}}}
+
+        self.sim = lambda params: {"value": {"err": None, "accounts": [account(str(2**64), USDC_MAINNET)]}}
+        self.refused("simulate")
+        self.tiny = {TINY_ACCOUNT: 5}
+        amount = 10 * 10**6
+        self.sim = lambda params: {"value": {"err": None, "accounts": [parsed(1000 * 10**6 - amount, USDC_MAINNET), account("30_000_000_005", TINY)]}}
+        self.refused("simulate")
+        self.sim = lambda params: {"value": {"err": None, "accounts": [parsed(1000 * 10**6 - amount, USDC_MAINNET), account(30_000_000_005.0, TINY)]}}
+        self.refused("simulate")
+
+    def test_a_transaction_balance_that_is_not_a_u64_is_unreadable(self):
+        # What Teeny earned is counted from transaction balances. A negative
+        # pre-balance read loosely counted as earnings, and a post-balance
+        # past a u64 (or written as a float) as a fortune: the read fails
+        # instead, and nothing is bought on either.
+        entry, tx = inflow("bad-1", T0 - HOUR, 0)
+        self.give((entry, tx))
+        own_pre = tx["meta"]["preTokenBalances"][1]["uiTokenAmount"]
+        own_post = tx["meta"]["postTokenBalances"][1]["uiTokenAmount"]
+        for pre, post in (("-30000000", "0"), ("0", str(2**64)), ("0", 30_000_000.0)):
+            with self.subTest(pre=pre, post=post):
+                own_pre["amount"], own_post["amount"] = pre, post
+                with self.assertRaises(hand.HandError):
+                    buy.buy_tiny()
+        self.assertEqual(self.swapped(), [])
+
     def test_an_execute_that_does_not_come_back_is_in_doubt_and_counted(self):
         self.core.answers["openhuman.web3_swap_execute"] = Failure("timeout")
         with self.assertRaises(hand.HandError) as caught:

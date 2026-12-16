@@ -184,6 +184,23 @@ def _signers(tx: Mapping[str, Any]) -> set[str]:
     return out
 
 
+def _token_amount(value: Any) -> int:
+    """One token amount from a Solana RPC answer, in atomic units.
+
+    Solana sends a token amount as a u64 in plain decimal digits. Anything
+    else — a negative, a fraction, a bool, an underscored or padded
+    spelling, a count past a u64 — is a balance the chain cannot hold, so
+    ValueError and the caller turns it into its HandError. Read loosely, a
+    negative pre-balance counted as USDC Teeny earned, and a simulated
+    balance past a u64 let a swap that gave too little look generous."""
+    if not isinstance(value, str) or not value.isascii() or not value.isdigit() or len(value) > 20:
+        raise ValueError("token amount is not a u64 in plain digits")
+    amount = int(value)
+    if amount > 2**64 - 1:
+        raise ValueError("token amount is past a u64")
+    return amount
+
+
 def _deltas(tx: Mapping[str, Any], mint: str) -> dict[str, int]:
     """{owner: post - pre} of one mint across a transaction's token balances."""
     meta = tx.get("meta") or {}
@@ -193,7 +210,7 @@ def _deltas(tx: Mapping[str, Any], mint: str) -> dict[str, int]:
             if not isinstance(row, Mapping) or row.get("mint") != mint:
                 continue
             try:
-                amount = int(row["uiTokenAmount"]["amount"])
+                amount = _token_amount(row["uiTokenAmount"]["amount"])
             except (KeyError, TypeError, ValueError):
                 raise hand.HandError("Solana RPC sent a token balance it could not read") from None
             owner = str(row.get("owner"))
@@ -557,7 +574,7 @@ def _parsed_amount(account: Any) -> int:
     if account is None:
         return 0
     try:
-        return int(account["data"]["parsed"]["info"]["tokenAmount"]["amount"])
+        return _token_amount(account["data"]["parsed"]["info"]["tokenAmount"]["amount"])
     except (KeyError, TypeError, ValueError):
         raise hand.HandError("the simulation sent a token account it could not read") from None
 
