@@ -35,7 +35,10 @@ STATES = ("open", "closed", "all")
 SLOPBOT_CHARS = 1500
 BODY_CHARS = 4000
 FILE_PAGES = 3
-FOOTER = re.compile(r"made via @slopdotcash", re.IGNORECASE)
+# The footer read exactly: the words as words and the handle whole.
+# A bare substring read "@slopdotcash2" and "@slopdotcash-fans" (other
+# accounts) and the "made" inside "remade" as this footer.
+FOOTER = re.compile(r"\bmade via @slopdotcash(?![A-Za-z0-9\-\[])", re.IGNORECASE)
 _HEADLINE = re.compile(r"^\s*\*\*(.+?)\*\*\s*$", re.MULTILINE)
 
 Json = dict[str, Any]

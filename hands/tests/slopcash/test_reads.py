@@ -127,6 +127,24 @@ class SubmissionsTest(Scratch):
         ])  # fmt: skip
         self.gh.route("GET", f"/repos/{REPO}/issues/5/comments", [comment(4, "bo", "ping")])
 
+    def test_the_footer_reads_only_as_the_footer(self):
+        # made_via_slopcash says the body carries the "Made via
+        # @slopdotcash" footer, so the handle must be whole and the
+        # words must be words: a longer handle names another account,
+        # and the "made" inside "remade" is no footer.
+        def via(body):
+            return reads._summary(REPO, pull(7, "ana", "a fix", body))["made_via_slopcash"]
+
+        for body in ("Made via @slopdotcash2", "Made via @slopdotcash-fans",
+                     "Made via @slopdotcash[bot]", "remade via @slopdotcash",
+                     "handmade via @slopdotcash"):
+            self.assertFalse(via(body), body)
+        for body in ("Made via @slopdotcash", "made via @slopdotcash",
+                     "does the thing\n\n---\nMade via @slopdotcash\nProvider: unavailable",
+                     "Made via @slopdotcash.", "MADE VIA @SLOPDOTCASH"):
+            self.assertTrue(via(body), body)
+        self.assertFalse(via("plain"))
+
     def test_each_pull_request_with_slopbots_latest_review(self):
         out = reads.submissions("all", 10)
         self.assertEqual(out["project"], PROJECT)
