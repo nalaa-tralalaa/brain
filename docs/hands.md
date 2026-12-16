@@ -2084,7 +2084,9 @@ a stylised portrait in place of the photo, it drew that refused scene and qwen
 still refused it; `MEDIA_VIDEO_MODELS`:
 longcat-distilled-image-to-video, pixverse-c1-image-to-video,
 seedance-1-5-pro-image-to-video). Measured 2026-11-11: about $0.016 a picture
-and $0.07 a 5-second clip.
+and $0.07 a 5-second clip. What a call billed is read from Surplus's cost
+header exactly (a whole non-negative count of micro-USD); a header in any
+other shape is no cost reported, never a credit against the budget.
 
 **Stylised portraits.** A picture never draws a public figure (`figures`)
 from the raw photo. Venice's filter goes for realistic faces: on 2026-11-23 a

@@ -16,7 +16,7 @@ sys.path.insert(0, str(HERE.parent.parent / "lib"))
 
 from teeny_hands import hand  # noqa: E402
 from teeny_hands.media import assets  # noqa: E402
-from teeny_hands.media.surplus import SurplusError  # noqa: E402
+from teeny_hands.media.surplus import SurplusError, _billed  # noqa: E402
 
 T0 = 1_789_369_200.0  # 2026-09-14T07:00:00Z
 PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 64
@@ -426,6 +426,19 @@ class MediaTest(unittest.TestCase):
         with self.assertRaises(hand.Refused) as caught:
             self.image()
         self.assertEqual(caught.exception.detail["rule"], "budget")
+
+    def test_a_billed_cost_header_that_is_not_a_cost_is_no_cost_reported(self):
+        self.assertEqual(_billed("5000"), 5000)
+        self.assertEqual(_billed("0"), 0)
+        self.assertEqual(_billed(" 12 "), 12)
+        self.assertIsNone(_billed(None))
+        self.assertIsNone(_billed(""))
+        self.assertIsNone(_billed("-5000"))
+        self.assertIsNone(_billed("+12"))
+        self.assertIsNone(_billed("1_000"))
+        self.assertIsNone(_billed("12.5"))
+        self.assertIsNone(_billed("5e3"))
+        self.assertIsNone(_billed("abc"))
 
     def test_a_failed_image_costs_nothing_against_the_budget(self):
         for model in assets.IMAGE_MODELS.split(","):

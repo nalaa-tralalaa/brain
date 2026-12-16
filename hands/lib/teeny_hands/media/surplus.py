@@ -153,10 +153,18 @@ class Surplus:
 
 
 def _billed(header: str | None) -> int | None:
-    try:
-        return int(header) if header is not None else None
-    except ValueError:
+    """What Surplus billed, in micro-USD, from its cost header: a whole
+    non-negative count of ASCII digits, or None when the header does
+    not say one. A cost that is not a cost (a negative, a decimal, a
+    signed or underscored number) is no cost reported, never a credit
+    against the budget: `int` alone would book "-5000" as money back
+    and read "1_000" as a thousand."""
+    if header is None:
         return None
+    text = header.strip()
+    if not text or not all("0" <= char <= "9" for char in text):
+        return None
+    return int(text)
 
 
 def _multipart(boundary: str, fields: dict[str, str], file: tuple[str, bytes, str] | None) -> bytes:
