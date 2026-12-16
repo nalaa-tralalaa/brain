@@ -39,12 +39,16 @@ class FakeSurplus:
         self.quotes = {}
         self.jobs = {}
         self.usage = {}
+        self.markets = {}
         self.downloads = []
         self._polls = {}
 
     def call(self, method, path, body=None, timeout=60.0, headers=None):
         self.calls.append((method, path, body))
         if path.startswith("/api/markets/"):
+            model = path.rsplit("/", 1)[1]
+            if model in self.markets:
+                return self.markets[model]
             return {"offers": [{"available": True, "media_unit_price": 16000, "media_unit": "image"}]}
         if path == "/v1/images/edits":
             if body["model"] in self.fail:
@@ -381,6 +385,35 @@ class MediaTest(unittest.TestCase):
         out = self.image()["asset"]
         self.assertEqual(out["model"], "qwen-edit-uncensored")
         self.assertEqual(self.api.models("/v1/images/edits"), ["gpt-image-2-5-flare-edit", "qwen-edit-uncensored"])
+
+    def test_a_market_answer_in_another_shape_is_no_estimate_not_a_crash(self):
+        # The estimate only prices the picture: a market answer in a
+        # shape it was not asked for is no estimate (0), as a failed
+        # market call is, never a raw AttributeError out of the walk
+        # leaving the picture's row pending and no model tried.
+        self.api.markets = {model: [] for model in assets.IMAGE_MODELS.split(",")}
+        out = self.image()["asset"]
+        self.assertEqual(out["model"], "gpt-image-2-5-flare-edit")
+        self.assertEqual(out["cost_micro"], 0)
+        # Every other unwritten shape reads the same way: no estimate.
+        for bad in ([], "x", None, 5, {}, {"offers": {}}, {"offers": "x"}, {"offers": 5},
+                    {"offers": ["x"]}, {"offers": [5]}, {"offers": [[]]},
+                    {"offers": [{"available": True, "media_unit_price": True}]},
+                    {"offers": [{"available": True, "media_unit_price": float("nan")}]},
+                    {"offers": [{"available": True, "media_unit_price": float("inf")}]},
+                    {"offers": [{"available": True, "media_unit_price": -5000}]},
+                    {"offers": [{"available": True, "media_unit_price": "16000"}]},
+                    {"offers": [{"available": False, "media_unit_price": 16000}]}):
+            self.api.markets = {"m": bad}
+            self.assertEqual(assets._image_estimate(self.api, "m"), 0, bad)
+        # A priced answer still prices: the cheapest available seller,
+        # an odd sibling offer skipped, a megapixel price doubled.
+        self.api.markets = {"m": {"offers": ["x", {"available": True, "media_unit_price": 20000},
+                                              {"available": True, "media_unit_price": 16000}]}}
+        self.assertEqual(assets._image_estimate(self.api, "m"), 16000)
+        self.api.markets = {"m": {"offers": [{"available": True, "media_unit_price": 8000,
+                                                "media_unit": "megapixel"}]}}
+        self.assertEqual(assets._image_estimate(self.api, "m"), 16000)
 
     def test_a_model_that_turns_the_body_down_falls_to_the_next_model(self):
         # 2026-11-23 (media_assets 163, 166): flare refused a two-figure scene,

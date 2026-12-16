@@ -36,6 +36,7 @@ from __future__ import annotations
 
 import base64
 import json
+import math
 import re
 import sqlite3
 import sys
@@ -335,17 +336,31 @@ def _extension(data: bytes) -> str | None:
 
 
 def _image_estimate(api: Surplus, model: str) -> int:
-    """What the cheapest available seller asks, in USDC micros; 0 if unknown."""
+    """What the cheapest available seller asks, in USDC micros; 0 if unknown.
+
+    The market's answer is read exactly: an object whose `offers` is a
+    list of objects naming a price that is a finite, non-negative
+    number. An answer in any other shape is no estimate, never a crash
+    out of the picture being priced: the estimate only prices work, so
+    an odd answer leaves the price unknown (0), as a failed market
+    call does."""
     try:
         market = api.call("GET", f"/api/markets/{model}", timeout=20)
     except SurplusError:
         return 0
-    offers = [o for o in market.get("offers", []) if o.get("available") and isinstance(o.get("media_unit_price"), (int, float))]
-    if not offers:
+    offers = market.get("offers") if isinstance(market, dict) else None
+    priced = []
+    for offer in offers if isinstance(offers, list) else []:
+        price = offer.get("media_unit_price") if isinstance(offer, dict) and offer.get("available") else None
+        if isinstance(price, bool) or not isinstance(price, (int, float)):
+            continue
+        price = float(price)
+        if math.isfinite(price) and price >= 0:
+            priced.append((price, offer.get("media_unit") == "megapixel"))
+    if not priced:
         return 0
-    best = min(offers, key=lambda o: o["media_unit_price"])
-    price = float(best["media_unit_price"])
-    if best.get("media_unit") == "megapixel":
+    price, megapixel = min(priced, key=lambda priced_offer: priced_offer[0])
+    if megapixel:
         return int(round(price * 2))  # an edit comes back around 2 MP
     return int(round(price))
 

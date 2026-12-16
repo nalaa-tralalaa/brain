@@ -2128,7 +2128,7 @@ stays in memory and is never an asset. Pass 1's cost is put on the row before
 pass 2 starts, and pass 2 is refused (`budget`) when its estimate would take
 the day past `MEDIA_MAX_USD_PER_DAY`. A refused or failed pass 2 leaves the
 row `failed` with pass 1's cost on it, and a failed row that carries a cost
-counts as spent today.
+counts as spent today. A picture's price estimate reads the market's answer exactly (an object whose `offers` list names a finite, non-negative price); an answer in any other shape is no estimate, never a crash out of the picture being priced.
 
 **Flavors.** `hands/video` is the one binary that makes video, and each kind
 of video it makes is a flavor (`teeny_hands/media/flavors/`, `REGISTRY`): a
