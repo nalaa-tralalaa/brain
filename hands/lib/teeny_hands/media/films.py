@@ -137,20 +137,32 @@ def save(manifest: Json) -> None:
 # --- money -------------------------------------------------------------------------------
 
 
+def _saturating_sum(conn, where: str, params: tuple) -> int:
+    """What matching rows cost, summed so it cannot overflow.
+
+    SQLite's integer SUM raises past its INTEGER max, so one
+    near-limit charge beside any positive row would make the budget
+    unreadable instead of merely spent. Summing in Python and
+    saturating at the max keeps every budget decision identical:
+    any total that large is over budget either way."""
+    total = 0
+    for row in conn.execute(f"SELECT cost_micro FROM media_assets WHERE {where}", params):
+        total += int(row["cost_micro"])
+        if total >= 9_223_372_036_854_775_807:
+            return 9_223_372_036_854_775_807
+    return total
+
+
 def _week_spent(conn) -> int:
     """What films took this week, reservations included: every film row and
     every row a film bought that did not fail."""
-    row = conn.execute(
-        f"SELECT COALESCE(SUM(cost_micro), 0) AS spent FROM media_assets WHERE status != 'failed' AND created_at >= ?"
-        f" AND {assets.FILM_OWNED}", (hand.now() - WEEK,)).fetchone()
-    return int(row["spent"])
+    return _saturating_sum(conn, f"status != 'failed' AND created_at >= ? AND {assets.FILM_OWNED}",
+                           (hand.now() - WEEK,))
 
 
 def _spent(conn, film_id: int) -> int:
     """What this film's purchases cost so far, reserved ceilings included."""
-    row = conn.execute("SELECT COALESCE(SUM(cost_micro), 0) AS spent FROM media_assets WHERE source_id = ?"
-                       " AND status != 'failed'", (film_id,)).fetchone()
-    return int(row["spent"])
+    return _saturating_sum(conn, "source_id = ? AND status != 'failed'", (film_id,))
 
 
 def _left(conn, film_id: int) -> int:

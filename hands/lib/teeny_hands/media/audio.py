@@ -108,8 +108,18 @@ def _model_fault(exc: SurplusError) -> bool:
 
 
 def _sum(total: int | None, more: int | None) -> int | None:
-    """Known charges added up; None only while none has been reported."""
-    return total if more is None else more if total is None else total + more
+    """Known charges added up; None only while none has been reported.
+
+    Saturates at the ledger's INTEGER max: two charges that each fit
+    the ledger can sum past what SQLite can bind, and an unbindable
+    total would fail settlement after the audio was already written.
+    Booking the max keeps the step completable and the budget
+    firmly spent."""
+    if more is None:
+        return total
+    if total is None:
+        return more
+    return min(total + more, 9_223_372_036_854_775_807)
 
 
 def _span(start: Any, end: Any) -> bool:

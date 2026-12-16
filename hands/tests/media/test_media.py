@@ -453,6 +453,38 @@ class MediaTest(unittest.TestCase):
         self.assertIsNone(_billed("9" * 20))
         self.assertIsNone(_billed("9223372036854775808"))
 
+    def test_charges_that_each_fit_the_ledger_cannot_sum_past_it(self):
+        # Two valid charges can sum past what SQLite can bind; the
+        # narration total saturates at the ledger max instead of
+        # failing settlement after the audio was written.
+        from teeny_hands.media import audio
+        self.assertIsNone(audio._sum(None, None))
+        self.assertEqual(audio._sum(None, 5), 5)
+        self.assertEqual(audio._sum(5, None), 5)
+        self.assertEqual(audio._sum(5, 7), 12)
+        self.assertEqual(audio._sum(9223372036854775807, 1), 9223372036854775807)
+        self.assertEqual(audio._sum(9223372036854775800, 100), 9223372036854775807)
+
+    def test_the_film_budget_reads_a_near_limit_charge_as_spent_not_broken(self):
+        # SQLite's integer SUM raises past its max; the weekly and
+        # per-film totals must saturate, so a near-limit charge
+        # beside a positive reservation reads as over budget.
+        import sqlite3
+        from teeny_hands.media import films
+        conn = sqlite3.connect(":memory:")
+        conn.row_factory = sqlite3.Row
+        conn.executescript(assets.SCHEMA)
+        conn.execute("INSERT INTO media_assets (id, kind, status, prompt, cost_micro, created_at)"
+                     " VALUES (1, 'film', 'pending', 'f', 9223372036854775807, ?)", (hand.now(),))
+        conn.execute("INSERT INTO media_assets (kind, status, prompt, source_id, cost_micro, created_at)"
+                     " VALUES ('audio', 'done', 'n', 1, 5000, ?)", (hand.now(),))
+        self.assertEqual(films._week_spent(conn), 9223372036854775807)
+        self.assertEqual(films._spent(conn, 1), 5000)
+        conn.execute("INSERT INTO media_assets (kind, status, prompt, source_id, cost_micro, created_at)"
+                     " VALUES ('audio', 'done', 'n2', 1, 9223372036854775807, ?)", (hand.now(),))
+        self.assertEqual(films._spent(conn, 1), 9223372036854775807)
+        conn.close()
+
     def test_a_failed_image_costs_nothing_against_the_budget(self):
         for model in assets.IMAGE_MODELS.split(","):
             self.api.fail[model] = SurplusError("Surplus answered 503", 503)
