@@ -9,7 +9,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from .support import AUTHORIZATION_URL, PROJECT, Scratch, manifest
+from .support import AUTHORIZATION_URL, PROJECT, REPO, Scratch, manifest
 
 SLOPCASH = Path(__file__).resolve().parents[2] / "slopcash"
 
@@ -40,6 +40,26 @@ class CliTest(Scratch):
         self.assertEqual((code, out["ok"], out["status"]), (0, True, "paused"))
         code, out, _ = self.run_hand("job", PROJECT)
         self.assertEqual((code, out["headline"]), (0, manifest()["headline"]))
+
+    def test_a_number_is_read_as_plain_digits_only(self):
+        # NUMBER and --max are plain digits: the spellings int()
+        # allows beyond them ("1_0", "+5", padding, another script's
+        # digits) name no pull request and no count, so they are
+        # local errors, and a value past Python's digit limit is
+        # refused without being echoed back whole.
+        for argv in (("submission", "1_0"), ("submission", "+5"), ("submission", "\u0665"),
+                     ("submissions", "--max", "1_0"), ("submissions", "--max", " 5")):
+            code, out, _ = self.run_hand(*argv)
+            self.assertEqual(code, 1, argv)
+            self.assertIn("bad arguments", out["error"])
+        code, out, err = self.run_hand("submission", "9" * 5000)
+        self.assertEqual(code, 1)
+        self.assertNotIn("9" * 100, err)
+        self.assertEqual((self.slop.seen, self.idp.seen), ([], []))
+        self.a_project()
+        self.gh.route("GET", f"/repos/{REPO}/pulls", [])
+        code, out, _ = self.run_hand("submissions", "--max", "007")
+        self.assertEqual((code, out["submissions"]), (0, []))
 
     def test_post_job_confirm_shows_only_the_link_and_prints_one_answer(self):
         self.signin()

@@ -1560,6 +1560,12 @@ optional, only raises GitHub's read rate limit, and is sent only to
 | `check [--scan] [--confirm]` | O | Signs in and runs slop.cash's setup checks (`requestScan` with `--scan`), which activate the project when they pass. Prints the state, the checks and the one next action. Without `--confirm`, or under `DRY_RUN`, says what it would do. |
 | `setup` | O | Signs in and lists the account's projects and stored applications. |
 
+**Numbers read exactly.** `NUMBER` and `--max` are plain digits: a value
+`int()` would spell another way (`1_0`, `+5`, padded, or in another
+script's digits) is a local error, and a value wider than the range is
+refused without being converted, so no over-long digit string is echoed
+back.
+
 **Signing in.** Each operator verb signs in by itself, in process. The hand
 starts a flow at `SLOPCASH_IDENTITY_BASE`, prints only the GitHub
 authorization link on stderr, and polls no faster than asked until the
