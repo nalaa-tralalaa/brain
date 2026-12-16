@@ -170,6 +170,35 @@ class PostJobTest(Scratch, Quiet):
         self.raises(hand.HandError, actions.post_job, self.edit({"headline": "x"}), "r" * 501, False)
         self.assertEqual(self.slop.seen, [])
 
+    def test_an_unreadable_edit_file_is_a_clean_error(self):
+        # Bytes that are not UTF-8, JSON nested past the interpreter's
+        # recursion limit, and an integer past its conversion limit are
+        # a file post-job cannot read, not a raw codec or parser error
+        # naming the interpreter's internals.
+        (self.root / "latin.json").write_bytes(b'{"headline": "caf\xe9"}')
+        error = self.raises(hand.HandError, actions.post_job, str(self.root / "latin.json"), None, False)
+        self.assertIn("cannot read --file", str(error))
+        (self.root / "deep.json").write_text("[" * 20000 + "]" * 20000)
+        error = self.raises(hand.HandError, actions.post_job, str(self.root / "deep.json"), None, False)
+        self.assertIn("nested too deeply", str(error))
+        (self.root / "long.json").write_text('{"headline": ' + "9" * 5000 + "}")
+        error = self.raises(hand.HandError, actions.post_job, str(self.root / "long.json"), None, False)
+        self.assertIn("too long to read", str(error))
+        self.assertEqual(self.slop.seen, [])
+
+    def test_links_must_be_names_to_urls(self):
+        # The local check promises names to URLs: an empty or blank
+        # name, and a value that is no URL (blank, words, a bare host,
+        # a scheme with no host, a URL padded with a space or carrying
+        # credentials), are errors here, not a PUT slop.cash must
+        # refuse after sign-in.
+        for links in ({"repository": ""}, {"repository": "not a url"}, {"repository": "github.com/teenydroid/brain"},
+                      {"repository": "https://"}, {"": "https://github.com/teenydroid/brain"},
+                      {"repository": "https://github.com/teenydroid/brain "},
+                      {"repository": "https://user@github.com/teenydroid/brain"}):  # fmt: skip
+            self.raises(hand.HandError, actions.post_job, self.edit({"links": links}), None, False)
+        self.assertEqual(self.slop.seen, [])
+
 
 class CheckTest(Scratch, Quiet):
     def test_without_confirm_it_says_what_it_would_do(self):

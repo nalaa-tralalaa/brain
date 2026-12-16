@@ -15,6 +15,8 @@ from __future__ import annotations
 
 import copy
 import json
+import unicodedata
+import urllib.parse
 from pathlib import Path
 from typing import Any, Mapping
 
@@ -75,15 +77,42 @@ def _call(session: signin.Session, method: str, path: str, body: Any = None) -> 
 def _load(path: str) -> Json:
     try:
         text = Path(path).read_text(encoding="utf-8")
+    except UnicodeDecodeError:
+        raise hand.HandError("cannot read --file: not UTF-8 text") from None
     except OSError as exc:
         raise hand.HandError(f"cannot read --file: {exc.strerror or type(exc).__name__}") from None
     try:
         edit = json.loads(text)
     except json.JSONDecodeError as exc:
         raise hand.HandError(f"--file is not JSON: {exc.msg}") from None
+    except RecursionError:
+        raise hand.HandError("--file is not JSON: nested too deeply") from None
+    except ValueError:
+        # json.loads also raises a plain ValueError when an integer in
+        # the file is longer than the interpreter's conversion limit
+        # (4300 digits): a bad file, not a raw error.
+        raise hand.HandError("--file is not JSON: an integer is too long to read") from None
     if not isinstance(edit, dict) or not edit:
         raise hand.HandError("--file must be a JSON object of the fields to change")
     return edit
+
+
+def _link_name(value: Any) -> bool:
+    return isinstance(value, str) and bool(value.strip())
+
+
+def _link_url(value: Any) -> bool:
+    """A link's URL: http(s) to a host (or a mailto: with an address),
+    spelled without whitespace, control or format characters, and
+    carrying no credentials."""
+    if not isinstance(value, str) or not value:
+        return False
+    if any(c.isspace() or ord(c) < 32 or 0x7F <= ord(c) <= 0x9F or unicodedata.category(c) in ("Cf", "Zl", "Zp") for c in value):
+        return False
+    parts = urllib.parse.urlsplit(value)
+    if parts.scheme in ("http", "https"):
+        return bool(parts.hostname) and parts.username is None and parts.password is None
+    return parts.scheme == "mailto" and "@" in parts.path
 
 
 def _checked(edit: Json) -> Json:
@@ -103,7 +132,7 @@ def _checked(edit: Json) -> Json:
             raise hand.HandError(f'"{field}" must be non-empty text')
     if "links" in edit:
         links = edit["links"]
-        if not isinstance(links, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in links.items()):
+        if not isinstance(links, dict) or not all(_link_name(k) and _link_url(v) for k, v in links.items()):
             raise hand.HandError('"links" must be an object of names to URLs')
     if "contribution" in edit:
         if not isinstance(contribution, dict) or not contribution:

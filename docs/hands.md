@@ -1571,6 +1571,11 @@ in argv, the environment, a file, stdout, a log or an error. That is why these
 verbs belong to the operator and never to an agent. Reads are cached in
 `slopcash_cache`.
 
+**The edit file.** `post-job` reads `--file` exactly: bytes that are not
+UTF-8, JSON nested too deeply or holding an integer too long to read, and
+`links` entries that are not names to URLs are local errors, not raw
+parser errors or a PUT slop.cash must refuse after sign-in.
+
 ## `mail`: the only holder of the AgentMail key
 
 Teeny's inbox (`AGENTMAIL_INBOX`) is on AgentMail (`https://api.agentmail.to/v0`,
