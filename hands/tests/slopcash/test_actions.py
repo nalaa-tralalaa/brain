@@ -210,3 +210,21 @@ class SetupTest(Scratch, Quiet):
         self.assertEqual(out["projects"][0]["id"], PROJECT)
         self.assertEqual((out["applications"], out["signed_in_as"]), ([], "teenydroid"))
         self.assertEqual(self.slop.requests("GET", "/api/v1/project-setup")[0].headers["cookie"], f"__Host-slop_points={SESSION_TOKEN}")
+
+    def test_a_listing_not_sent_as_a_list_of_objects_reads_as_absent(self):
+        # The setup listing is two lists of objects. Sent as anything else
+        # — an object, a word, a number, true, null — a listing is not the
+        # account's projects, and an entry that is not an object is not a
+        # project either: both reached the operator raw, where reading the
+        # first project's id crashed or read a character. Object entries
+        # keep every field slop.cash sent, and a well-formed listing reads
+        # as before (above).
+        kept = {"id": PROJECT, "status": "paused", "revision": 3, "extra": {"kept": True}}
+        self.assertEqual(actions._listing([kept]), [kept])
+        self.assertEqual(actions._listing([{"id": PROJECT}, "paused", 5, True, None, ["id"]]), [{"id": PROJECT}])
+        for sent in ({"id": PROJECT}, "paused", 5, True, None):
+            self.assertEqual(actions._listing(sent), [])
+        self.signin()
+        self.slop.route("GET", "/api/v1/project-setup", {"projects": "paused", "applications": [{"id": "a1"}, 7, None]})
+        out = self.quiet(actions.setup)
+        self.assertEqual((out["projects"], out["applications"]), ([], [{"id": "a1"}]))

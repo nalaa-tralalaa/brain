@@ -217,8 +217,20 @@ def check(scan: bool, confirm: bool) -> Json:
     return {"checked": pid, **_setup_summary(setup), "signed_in_as": session.login}
 
 
+def _listing(value: Any) -> list[Json]:
+    """One of the setup listing's lists read exactly: the objects slop.cash
+    lists, each kept whole. A listing sent as anything else — an object, a
+    word, a number, true — is not the account's projects or applications,
+    and an entry that is not an object is not one of them either; both
+    read as absent instead of reaching the operator as the listing they
+    are not."""
+    if not isinstance(value, list):
+        return []
+    return [dict(entry) for entry in value if isinstance(entry, Mapping)]
+
+
 def setup() -> Json:
     session = signin.sign_in()
     answer = _call(session, "GET", "/api/v1/project-setup")
     answer = answer if isinstance(answer, Mapping) else {}
-    return {"projects": answer.get("projects", []), "applications": answer.get("applications", []), "signed_in_as": session.login}
+    return {"projects": _listing(answer.get("projects")), "applications": _listing(answer.get("applications")), "signed_in_as": session.login}
