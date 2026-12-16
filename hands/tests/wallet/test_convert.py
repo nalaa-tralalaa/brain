@@ -216,6 +216,12 @@ class DeBridgeConvertTest(Scratch):
             self.core.answers["openhuman.web3_swap_quote"] = answer
             self.refused("swap", {"chain": "base", "from": "ETH", "to": "USDC", "amount": "0.01"}, "quote")
 
+    def test_a_minimum_output_past_what_the_destination_can_hold_is_refused(self):
+        # USDC out is valued at par, so a minimum past uint256 would pass
+        # the loss check on its face alone.
+        self.core.answers["openhuman.web3_swap_quote"] = lambda p: swap_quote(p, out_raw=str(2**256), min_raw=str(2**256))
+        self.assertIn("more than the chain can hold", self.refused("swap", {"chain": "base", "from": "ETH", "to": "USDC", "amount": "0.01"}, "quote").reason)
+
     def test_a_flat_fee_counts_as_a_loss(self):
         # 0.002 ETH ($8 at the fixed price) on a $40 bridge
         self.core.answers["openhuman.web3_bridge_quote"] = lambda p: bridge_quote(p, fix_fee="2000000000000000")
@@ -524,6 +530,47 @@ class LifiTest(LifiBase):
         self.lifi("bridge", recorded("sol_usdc_to_base_usdc"))
         self.simulate(15_000, usdc_taken=21 * 10**6)
         self.assertIn("more USDC", self.refused("bridge", self.SOL_USDC_TO_BASE, "quote").reason)
+
+    def test_a_simulation_reporting_more_usdc_than_the_chain_can_hold_is_refused(self):
+        # A simulated balance past u64 makes the USDC taken look negative,
+        # so "takes no more than the amount" would pass on a transaction
+        # that takes everything.
+        def answer(params):
+            out = []
+            for address in params[1]["accounts"]["addresses"]:
+                if address == OWN:
+                    out.append({"lamports": SOL_PRE - 15_000, "data": ["", "base64"], "owner": chains.SOL_NATIVE})
+                else:
+                    out.append({"lamports": 2039280, "data": {"parsed": {"info": {
+                        "mint": USDC_MAINNET, "owner": OWN, "tokenAmount": {"amount": str(2**64), "decimals": 6}}}}})
+            return {"context": {"slot": 1}, "value": {"err": None, "accounts": out, "logs": []}}
+        self.lifi("bridge", recorded("sol_usdc_to_base_usdc"))
+        self.chain.answers["simulateTransaction"] = answer
+        self.assertIn("more than the chain can hold", self.refused("bridge", self.SOL_USDC_TO_BASE, "quote").reason)
+
+    def test_a_simulation_reporting_more_sol_than_the_chain_can_hold_is_refused(self):
+        # A simulated balance past u64 makes the SOL debit negative, so the
+        # SOL the transaction takes beyond the input would count as no loss.
+        def answer(params):
+            out = [{"lamports": 2**64, "data": ["", "base64"], "owner": chains.SOL_NATIVE}
+                   for _ in params[1]["accounts"]["addresses"]]
+            return {"context": {"slot": 1}, "value": {"err": None, "accounts": out, "logs": []}}
+        self.lifi("bridge", recorded("sol_to_base_usdc"))
+        self.chain.answers["simulateTransaction"] = answer
+        self.assertIn("more than the chain can hold", self.refused("bridge", self.SOL_TO_BASE, "quote").reason)
+
+    def test_a_minimum_output_past_what_the_destination_can_hold_is_refused(self):
+        # USDC out is valued at par, so a minimum past the destination's
+        # own bound would pass the loss check on its face alone.
+        raw = recorded("base_usdc_to_arbitrum")
+        raw["estimate"].update(toAmount=str(2**256), toAmountMin=str(2**256))
+        self.lifi("bridge", raw)
+        self.assertIn("more than the chain can hold", self.refused("bridge", self.BASE_TO_ARB, "quote").reason)
+        raw = recorded("sol_to_usdc_swap")
+        raw["estimate"].update(toAmount=str(2**64), toAmountMin=str(2**64))
+        self.lifi("swap", raw)
+        self.simulate(100_000_000 + 179_997)
+        self.assertIn("more than the chain can hold", self.refused("swap", self.SOL_SWAP, "quote").reason)
 
     def test_a_solana_transaction_teeny_does_not_pay_for_or_another_must_still_sign_is_refused(self):
         raw = recorded("sol_usdc_to_base_usdc")

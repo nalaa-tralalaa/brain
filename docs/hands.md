@@ -2910,6 +2910,11 @@ this output token, and its EVM transaction goes only to a pinned deBridge
 contract (DlnSource or the deBridge router). deBridge's flat fee counts as a
 loss. Small bridges fail this on the flat fee alone, which is the point.
 
+For both providers, the amounts these checks are decided by — the output
+and its minimum, and on Solana the simulated SOL and USDC balances — are
+read only within what the chain can hold (a u64 on Solana, a uint256 on an
+EVM network). A quote or a simulation reporting more is not usable.
+
 An ERC-20 input (USDC on an EVM network) is approved first: exactly the input
 amount, to the checked spender (deBridge's `tx.to`, or LI.FI's diamond),
 through `web3_dapp_call`/`web3_dapp_execute`, then `wallet_tx_status` until it

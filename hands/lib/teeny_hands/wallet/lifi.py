@@ -98,6 +98,36 @@ def _int(value: Any, what: str) -> int:
     return number
 
 
+#: The most an EVM amount can be: a uint256.
+U256_MAX = 2**256 - 1
+
+
+def _bounded(value: Any, what: str, cap: int) -> int:
+    """An amount the chain itself bounds, read only as the chain sends it:
+    a whole number, or its plain decimal digits, no more than `cap`. More
+    than the chain can hold is not a larger amount; it is an answer that
+    cannot be true, and the checks below are decided by these numbers."""
+    if isinstance(value, bool):
+        raise bad(f"{what} is not a whole number")
+    if isinstance(value, int):
+        number = value
+    elif isinstance(value, str) and value and all("0" <= ch <= "9" for ch in value) and len(value) <= len(str(cap)):
+        number = int(value)
+    else:
+        raise bad(f"{what} is not a whole number")
+    if number < 0:
+        raise bad(f"{what} is negative")
+    if number > cap:
+        raise bad(f"{what} is more than the chain can hold")
+    return number
+
+
+def _out_cap(chain: str) -> int:
+    """The most the destination chain can pay out: a u64 on Solana, a
+    uint256 on an EVM network."""
+    return caps.U64_MAX if chain == chains.SOLANA else U256_MAX
+
+
 def _decimal(value: Any, what: str) -> Decimal:
     if isinstance(value, bool) or not isinstance(value, (int, float, str)):
         raise bad(f"it gives no {what}")
@@ -173,8 +203,8 @@ def check(c: Any, q: Any, cluster: str, the_caps: caps.Caps, src_own: str, dst_o
         raise bad("it is not from Teeny's own address")
     if not chains.same_address(c.to_chain, action.get("toAddress"), dst_own):
         raise bad(f"its recipient is not Teeny's own address on {c.to_chain}")
-    expected = _int(estimate.get("toAmount"), "the output amount")
-    min_raw = _int(estimate.get("toAmountMin"), "the minimum output")
+    expected = _bounded(estimate.get("toAmount"), "the output amount", _out_cap(c.to_chain))
+    min_raw = _bounded(estimate.get("toAmountMin"), "the minimum output", _out_cap(c.to_chain))
     if min_raw <= 0 or min_raw > expected:
         raise bad("its minimum output is zero or above its estimate")
 
@@ -250,7 +280,7 @@ def _check_solana(c: Any, tx: Mapping[str, Any], cluster: str, own: str, dst_own
 
     usdc = solana.token_accounts(cluster, own, caps.USDC_MINTS[cluster]) if c.from_asset == "USDC" else {}
     before = solana.rpc(cluster, "getBalance", [own, {"commitment": "confirmed"}])
-    lamports_before = _int(_mapping(before).get("value"), "the SOL balance")
+    lamports_before = _bounded(_mapping(before).get("value"), "the SOL balance", caps.U64_MAX)
     addresses = [own, *sorted(usdc)]
     result = solana.rpc(cluster, "simulateTransaction", [
         base64.b64encode(wire).decode(),
@@ -267,11 +297,11 @@ def _check_solana(c: Any, tx: Mapping[str, Any], cluster: str, own: str, dst_own
         raise bad("the simulation did not report Teeny's accounts")
     if usdc:
         try:
-            left = sum(int(a["data"]["parsed"]["info"]["tokenAmount"]["amount"]) for a in after[1:])
+            left = sum(_bounded(a["data"]["parsed"]["info"]["tokenAmount"]["amount"], "a simulated token balance", caps.U64_MAX) for a in after[1:])
         except (KeyError, TypeError, ValueError):
             raise bad("the simulation sent a token account it could not read") from None
         if sum(usdc.values()) - left > c.raw:
             raise bad("its simulation takes more USDC than the amount")
-    debit = lamports_before - _int(after[0].get("lamports"), "the simulated SOL balance")
+    debit = lamports_before - _bounded(after[0].get("lamports"), "the simulated SOL balance", caps.U64_MAX)
     back = expected if c.to_asset == "SOL" and c.to_chain == chains.SOLANA else 0
     return debit + back - (c.raw if c.from_asset == "SOL" else 0)

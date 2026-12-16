@@ -217,6 +217,36 @@ def _int(value: Any, what: str) -> int:
     return number
 
 
+#: The most an EVM amount can be: a uint256.
+U256_MAX = 2**256 - 1
+
+
+def _bounded(value: Any, what: str, cap: int) -> int:
+    """An amount the chain itself bounds, read only as the chain sends it:
+    a whole number, or its plain decimal digits, no more than `cap`. More
+    than the chain can hold is not a larger amount; it is an answer that
+    cannot be true, and the checks below are decided by these numbers."""
+    if isinstance(value, bool):
+        raise _bad(f"{what} is not a whole number")
+    if isinstance(value, int):
+        number = value
+    elif isinstance(value, str) and value and all("0" <= ch <= "9" for ch in value) and len(value) <= len(str(cap)):
+        number = int(value)
+    else:
+        raise _bad(f"{what} is not a whole number")
+    if number < 0:
+        raise _bad(f"{what} is negative")
+    if number > cap:
+        raise _bad(f"{what} is more than the chain can hold")
+    return number
+
+
+def _out_cap(chain: str) -> int:
+    """The most the destination chain can pay out: a u64 on Solana, a
+    uint256 on an EVM network."""
+    return caps.U64_MAX if chain == chains.SOLANA else U256_MAX
+
+
 def _usd(value: Any, what: str) -> int:
     """deBridge's approximateUsdValue (a JSON number) as micro-dollars."""
     if isinstance(value, bool) or not isinstance(value, (int, float, str)):
@@ -294,11 +324,11 @@ def _check_debridge(
         raise _bad("its input amount is not the amount asked for")
     if not chains.same_address(c.to_chain, token_out.get("address"), _token(c, "out", cluster)):
         raise _bad(f"its output is not {c.to_asset} on {c.to_chain}")
-    expected = _int(token_out.get("amount"), "the output amount")
+    expected = _bounded(token_out.get("amount"), "the output amount", _out_cap(c.to_chain))
     if c.kind == "swap":
-        min_raw = _int(token_out.get("minAmount", token_out.get("amount")), "the minimum output")
+        min_raw = _bounded(token_out.get("minAmount", token_out.get("amount")), "the minimum output", _out_cap(c.to_chain))
     else:
-        min_raw = _int(token_out.get("recommendedAmount", token_out.get("amount")), "the recommended output")
+        min_raw = _bounded(token_out.get("recommendedAmount", token_out.get("amount")), "the recommended output", _out_cap(c.to_chain))
     if min_raw <= 0:
         raise _bad("its output is zero")
 
