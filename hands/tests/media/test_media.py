@@ -49,6 +49,8 @@ class FakeSurplus:
         if path == "/v1/images/edits":
             if body["model"] in self.fail:
                 raise self.fail[body["model"]]
+            if body["model"] in getattr(self, "image_answers", {}):
+                return self.image_answers[body["model"]]
             refused = self.fail_if(body)
             if refused:
                 raise refused
@@ -381,6 +383,24 @@ class MediaTest(unittest.TestCase):
         out = self.image()["asset"]
         self.assertEqual(out["model"], "qwen-edit-uncensored")
         self.assertEqual(self.api.models("/v1/images/edits"), ["gpt-image-2-5-flare-edit", "qwen-edit-uncensored"])
+
+    def test_an_image_answer_in_another_shape_is_no_picture_not_a_crash(self):
+        # The first model answers its picture in a shape it was not asked
+        # for (`data` an object, not the list of objects): that is no
+        # picture from that model, so the next model draws the picture,
+        # instead of a raw KeyError out of _walk leaving the run stopped
+        # mid-picture with its row still pending.
+        self.api.image_answers = {"gpt-image-2-5-flare-edit": {"data": {"b64_json": base64.b64encode(PNG).decode()}}}
+        out = self.image()["asset"]
+        self.assertEqual(out["model"], "qwen-edit-uncensored")
+        self.assertEqual(self.api.models("/v1/images/edits"), ["gpt-image-2-5-flare-edit", "qwen-edit-uncensored"])
+        # Every other unwritten shape reads the same way: no picture.
+        for bad in ({"data": "x"}, {"data": 5}, {"data": ["x"]}, {"data": [5]}, {"data": []},
+                    {"data": [{"b64_json": 5}]}, {"data": [{"b64_json": "a"}]},
+                    {"data": [{"b64_json": ""}]}, {"data": [{"url": 5}]}, {}, [], "x", None):
+            self.assertEqual(assets._picture_of(bad, self.api), b"", bad)
+        self.assertEqual(assets._picture_of({"data": [{"b64_json": base64.b64encode(PNG).decode()}]}, self.api), PNG)
+        self.assertEqual(assets._picture_of({"data": [{"url": "https://example.invalid/picture.png"}]}, self.api), MP4)
 
     def test_a_model_that_turns_the_body_down_falls_to_the_next_model(self):
         # 2026-11-23 (media_assets 163, 166): flare refused a two-figure scene,

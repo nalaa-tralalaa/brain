@@ -389,6 +389,28 @@ class _Failed(Exception):
         self.model, self.exc = model, exc
 
 
+def _picture_of(answer: Any, api: Surplus) -> bytes:
+    """The picture an image answer carries, or b"" when it carries none in
+    the shape it was asked for: `data` a list whose first entry is an
+    object naming its picture as base64 text or a url's text. An answer
+    in any other shape (a dict, a string or a number where the list
+    belongs, an entry that is no object, a picture named as no text, or
+    base64 that does not decode) is no picture, never a crash out of the
+    picture: the next model is tried, as for an answer with no image."""
+    data = answer.get("data") if isinstance(answer, dict) else None
+    item = data[0] if isinstance(data, list) and data else None
+    if not isinstance(item, dict):
+        return b""
+    named = item.get("b64_json")
+    if isinstance(named, str) and named:
+        try:
+            return base64.b64decode(named)
+        except ValueError:
+            return b""
+    url = item.get("url")
+    return api.download(url, IMAGE_MAX_BYTES) if isinstance(url, str) and url else b""
+
+
 def _walk(api: Surplus, body_of, tried: list[str], label: str = "",
           refused: list[str] | None = None) -> tuple[str, int, bytes, str] | None:
     """Each model in turn asked for BODY_OF(model): the first picture back as
@@ -413,12 +435,8 @@ def _walk(api: Surplus, body_of, tried: list[str], label: str = "",
             if exc.status in FALLBACK_STATUSES or exc.status in (400, 422) or exc.status is None:
                 continue
             raise _Failed(model, exc) from None
-        item = (answer.get("data") or [{}])[0]
-        if item.get("b64_json"):
-            data = base64.b64decode(item["b64_json"])
-        elif item.get("url"):
-            data = api.download(item["url"], IMAGE_MAX_BYTES)
-        else:
+        data = _picture_of(answer, api)
+        if not data:
             tried.append(f"{label}{model}: no image in the answer")
             continue
         ext = _extension(data)
