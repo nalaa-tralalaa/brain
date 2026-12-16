@@ -655,7 +655,17 @@ def generate_video(body: Any, api: Surplus | None = None, sleep=time.sleep) -> J
             video_id = _insert(conn, "video", prompt, still["id"])
             frame = _data_uri(hand.root() / still["path"])
             tried: list[str] = []
+            # What succeeded attempts were billed, kept on the row while the
+            # next model is tried: a job that succeeded but named no usable
+            # artifact was still paid for, and no later attempt or failure
+            # finish may write that spend away.
+            billed = 0
+            billed_estimated = False
+            budget = _usd("MEDIA_MAX_USD_PER_DAY", "1.00")
             for model in _models("MEDIA_VIDEO_MODELS", VIDEO_MODELS):
+                if billed and _spent_today(conn) + per_job > budget:
+                    tried.append(f"{model}: today's media budget no longer fits another clip attempt")
+                    break
                 try:
                     job = api.call(
                         "POST",
@@ -668,7 +678,8 @@ def generate_video(body: Any, api: Surplus | None = None, sleep=time.sleep) -> J
                     tried.append(f"{model}: {exc}")
                     if exc.status in FALLBACK_STATUSES or exc.status is None:
                         continue
-                    _finish(conn, video_id, status="failed", model=model, error=str(exc))
+                    _finish(conn, video_id, status="failed", model=model, cost_micro=billed,
+                            estimated=1 if billed_estimated else 0, error=str(exc))
                     raise hand.HandError(f"video generation failed: {exc}") from None
                 job_id = str(job.get("id") or "")
                 estimate = int(job.get("estimated_cost_usdc") or 0)
@@ -682,38 +693,63 @@ def generate_video(body: Any, api: Surplus | None = None, sleep=time.sleep) -> J
                 with hand.transaction(conn):
                     conn.execute(
                         "UPDATE media_assets SET model = ?, job_id = ?, cost_micro = ? WHERE id = ?",
-                        (model, job_id, estimate, video_id),
+                        (model, job_id, billed + estimate, video_id),
                     )
                 result = _await(api, job_id, wait, sleep)
                 if result.get("status") != "succeeded":
                     error = result.get("error") if isinstance(result.get("error"), dict) else {}
                     tried.append(f"{model}: {result.get('status')} ({error.get('type', 'unknown')})")
+                    # A job that did not succeed costs nothing itself; what
+                    # earlier succeeded attempts were billed stays.
                     with hand.transaction(conn):
-                        conn.execute("UPDATE media_assets SET cost_micro = 0 WHERE id = ?", (video_id,))
+                        conn.execute("UPDATE media_assets SET cost_micro = ? WHERE id = ?", (billed, video_id))
                     if error.get("retryable", error.get("type") != "invalid_request"):
                         continue
                     break
+                usage = result.get("usage") if isinstance(result.get("usage"), dict) else {}
+                try:
+                    charge = int(usage.get("buyer_cost_usdc"))
+                    charge_estimated = False
+                except (TypeError, ValueError):
+                    charge, charge_estimated = estimate, True
                 url = _artifact_of(result)
                 if not url:
                     tried.append(f"{model}: no artifact")
+                    billed += charge
+                    billed_estimated = billed_estimated or charge_estimated
+                    with hand.transaction(conn):
+                        conn.execute("UPDATE media_assets SET cost_micro = ? WHERE id = ?", (billed, video_id))
                     continue
-                data = api.download(url, VIDEO_MAX_BYTES)
+                try:
+                    data = api.download(url, VIDEO_MAX_BYTES)
+                except SurplusError as exc:
+                    tried.append(f"{model}: {exc}")
+                    billed += charge
+                    billed_estimated = billed_estimated or charge_estimated
+                    with hand.transaction(conn):
+                        conn.execute("UPDATE media_assets SET cost_micro = ? WHERE id = ?", (billed, video_id))
+                    continue
                 if _extension(data) != "mp4":
                     tried.append(f"{model}: the artifact is not an mp4")
+                    billed += charge
+                    billed_estimated = billed_estimated or charge_estimated
+                    with hand.transaction(conn):
+                        conn.execute("UPDATE media_assets SET cost_micro = ? WHERE id = ?", (billed, video_id))
                     continue
                 path = _media_dir() / f"video-{video_id}.mp4"
                 path.write_bytes(data)
-                actual = (result.get("usage") or {}).get("buyer_cost_usdc")
                 _finish(
                     conn,
                     video_id,
                     status="done",
                     path=str(path.relative_to(hand.root())),
-                    cost_micro=int(actual) if actual is not None else estimate,
-                    estimated=0 if actual is not None else 1,
+                    cost_micro=billed + charge,
+                    estimated=1 if (billed_estimated or charge_estimated) else 0,
                 )
                 return {"asset": _public(conn.execute("SELECT * FROM media_assets WHERE id = ?", (video_id,)).fetchone()), "still": still}
-            _finish(conn, video_id, status="failed", cost_micro=0, error="; ".join(tried)[:1000] or "no video model configured")
+            _finish(conn, video_id, status="failed", cost_micro=billed,
+                    estimated=1 if billed_estimated else 0,
+                    error="; ".join(tried)[:1000] or "no video model configured")
             raise hand.HandError("no video model could take it: " + ("; ".join(tried)[:500] or "none configured"))
         finally:
             conn.close()

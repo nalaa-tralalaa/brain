@@ -510,12 +510,47 @@ class MediaTest(unittest.TestCase):
         self.assertEqual(out["asset"]["model"], "pixverse-c1-image-to-video")
         self.assertEqual(self.api.models("/v1/video/generations"),
                          ["longcat-distilled-image-to-video", "pixverse-c1-image-to-video"])
+        # The first job succeeded and was billed 0.072 even though its
+        # artifact was unusable: the clip's row carries both jobs' bills.
+        self.assertEqual(out["asset"]["cost_usd"], 0.144)
+        self.assertFalse(out["asset"]["cost_estimated"])
         # Every other unwritten shape reads the same way: no artifact.
         for bad in ({"results": "x"}, {"results": 5}, {"results": ["x"]}, {"results": [5]},
                     {"results": []}, {"results": [{"url": 5}]}, {"results": [{"url": ""}]}, {}, [], "x", None):
             self.assertEqual(assets._artifact_of(bad), "", bad)
         self.assertEqual(assets._artifact_of({"results": [{"url": "https://example.invalid/clip.mp4"}]}),
                          "https://example.invalid/clip.mp4")
+
+    def test_every_job_succeeding_without_an_artifact_records_what_it_cost(self):
+        # Both jobs succeed naming artifacts in shapes carrying none: the
+        # clip fails, and the failed row keeps both bills, so the spend
+        # counts toward the daily budget instead of finishing at zero.
+        malformed = lambda job: [{"id": job, "status": "succeeded",
+                                  "results": {"url": "https://api.surplusintelligence.ai/v1/media/artifacts/x/0"},
+                                  "usage": {"buyer_cost_usdc": "72000"}}]
+        self.api.poll_answers = {f"job-{model}": malformed(f"job-{model}")
+                                 for model in assets.VIDEO_MODELS.split(",")}
+        with self.assertRaises(hand.HandError):
+            self.video()
+        row = assets.listing("video", 5)["assets"][0]
+        self.assertEqual(row["status"], "failed")
+        self.assertEqual(row["cost_usd"], 0.072 * len(assets.VIDEO_MODELS.split(",")))
+
+    def test_a_billed_attempt_stops_the_next_clip_attempt_at_the_budget(self):
+        # The first job succeeds without an artifact and bills 0.072; with
+        # the still's 0.016 the day is at 0.088, and another attempt's
+        # 0.20 allowance no longer fits a 0.25 day, so no second job is
+        # submitted and the failed row keeps the first bill.
+        self.env(MEDIA_MAX_USD_PER_DAY="0.25")
+        self.api.poll_answers = {"job-longcat-distilled-image-to-video": [
+            {"id": "job-longcat-distilled-image-to-video", "status": "succeeded",
+             "results": {"url": "https://api.surplusintelligence.ai/v1/media/artifacts/x/0"},
+             "usage": {"buyer_cost_usdc": "72000"}}]}
+        with self.assertRaises(hand.HandError):
+            self.video()
+        self.assertEqual(self.api.models("/v1/video/generations"), ["longcat-distilled-image-to-video"])
+        row = assets.listing("video", 5)["assets"][0]
+        self.assertEqual((row["status"], row["cost_usd"]), ("failed", 0.072))
 
     def test_a_failed_job_naming_no_error_object_falls_to_the_next_model(self):
         # A failed job whose error is a string, not the object it was
