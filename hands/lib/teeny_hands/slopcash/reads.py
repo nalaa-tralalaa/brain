@@ -220,9 +220,29 @@ def _project_repos(pid: str, only: str | None) -> list[str]:
     raise hand.HandError(f"project {pid} does not list {wanted}")
 
 
+def _submission_text(value: Any) -> str | None:
+    """A submission field read exactly: the text GitHub sent, or None. The
+    summary and Slopbot's review are what a reader steers by, so a title
+    sent as a number, an author sent as a list, a state sent as a bool or
+    a base sent as an object reached the reader as the title, author,
+    state and base they are not."""
+    return value if isinstance(value, str) else None
+
+
+def _comment_id(value: Any) -> int | None:
+    """A comment id read exactly, or None: a positive integer, never a
+    bool. A bool or a word in the id's place was reported as the comment
+    Slopbot left, as if it named one."""
+    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 1 else None
+
+
 def _slopbot(entry: Mapping[str, Any]) -> Json:
     body = entry.get("body") if isinstance(entry.get("body"), str) else ""
     headline = _HEADLINE.search(body)
+    entry = {**entry, "id": _comment_id(entry.get("id")),
+             "created_at": _submission_text(entry.get("created_at")),
+             "updated_at": _submission_text(entry.get("updated_at")),
+             "html_url": _submission_text(entry.get("html_url"))}  # fmt: skip
     return {
         "id": entry.get("id"),
         "created_at": entry.get("created_at"),
@@ -243,6 +263,13 @@ def _slopbot_comments(repo: str, number: int) -> list[Json]:
 
 def _summary(repo: str, pr: Mapping[str, Any]) -> Json:
     body = pr.get("body") if isinstance(pr.get("body"), str) else ""
+    user = pr.get("user") if isinstance(pr.get("user"), Mapping) else {}
+    pr = {**pr, "title": _submission_text(pr.get("title")),
+          "html_url": _submission_text(pr.get("html_url")),
+          "state": _submission_text(pr.get("state")),
+          "created_at": _submission_text(pr.get("created_at")),
+          "updated_at": _submission_text(pr.get("updated_at")),
+          "user": {**user, "login": _submission_text(user.get("login"))}}  # fmt: skip
     return {
         "repo": repo,
         "number": pr.get("number"),
@@ -344,6 +371,9 @@ def submission(number: int, repo: str | None) -> Json:
         if not isinstance(pr, Mapping):
             raise hand.HandError("GitHub sent no pull request")
         out = _summary(name, pr)
+        base = pr.get("base") if isinstance(pr.get("base"), Mapping) else {}
+        pr = {**pr, "mergeable_state": _submission_text(pr.get("mergeable_state")),
+              "base": {**base, "ref": _submission_text(base.get("ref"))}}  # fmt: skip
         files, truncated = _files(name, number)
         paths = set()
         for f in files:

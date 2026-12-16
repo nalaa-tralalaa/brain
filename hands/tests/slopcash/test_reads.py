@@ -156,6 +156,32 @@ class SubmissionsTest(Scratch):
         reads.submissions("open", 5)
         self.assertEqual({s.authorization for s in self.gh.seen}, {""})
 
+    def test_a_submission_field_not_sent_as_text_reads_as_absent(self):
+        # A submission's own fields read exactly: a title GitHub sent as a
+        # number, an author sent as a list, a state sent as a bool and a
+        # Slopbot comment whose id is a word were reported raw as the
+        # title, author, state and comment they are not. Text GitHub sent
+        # reads as before, and a missing field still reads as absent.
+        self.assertEqual((reads._submission_text("open"), reads._submission_text(5), reads._submission_text(True)),
+                         ("open", None, None))  # fmt: skip
+        self.assertEqual((reads._comment_id(3), reads._comment_id(True), reads._comment_id("3"), reads._comment_id(0)),
+                         (3, None, None, None))  # fmt: skip
+        doctored = pull(9, "ana", "a fix", "plain")
+        doctored.update({"title": 5, "user": {"login": ["ana"]}, "state": True,
+                         "created_at": 20261111, "updated_at": None, "html_url": {"href": "x"}})  # fmt: skip
+        self.gh.route("GET", f"/repos/{REPO}/pulls", [doctored, pull(7, "ana", "gate: refuse symlinks", "plain")])
+        self.gh.route("GET", f"/repos/{REPO}/issues/9/comments", [
+            {**comment(3, SLOPBOT, SLOPBOT_REVIEW), "id": "3", "created_at": 5, "html_url": True}])  # fmt: skip
+        self.gh.route("GET", f"/repos/{REPO}/issues/7/comments", [])
+        out = reads.submissions("all", 10)
+        nine = next(s for s in out["submissions"] if s["number"] == 9)
+        self.assertEqual((nine["title"], nine["author"], nine["state"], nine["url"]), (None, None, None, None))
+        self.assertEqual((nine["created_at"], nine["updated_at"]), (None, None))
+        self.assertEqual((nine["slopbot"]["id"], nine["slopbot"]["created_at"], nine["slopbot"]["url"]), (None, None, None))
+        self.assertEqual(nine["slopbot"]["headline"], "Slopbot review complete — no finding")
+        seven = next(s for s in out["submissions"] if s["number"] == 7)
+        self.assertEqual((seven["title"], seven["author"], seven["state"]), ("gate: refuse symlinks", "ana", "open"))
+
     def test_the_github_token_raises_the_rate_limit(self):
         self.configure(GITHUB_TOKEN=GITHUB_TOKEN)
         reads.submissions("open", 5)
