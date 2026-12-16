@@ -209,6 +209,26 @@ class SubmissionTest(Scratch):
             reads.submission(7, "someone/else")
         self.assertEqual(self.gh.seen, [])
 
+    def test_a_head_commit_not_sent_as_a_hash_reads_as_absent(self):
+        # The head sha read exactly: GitHub sends 40 hex characters, and
+        # the sha is both reported as the submission's head and built
+        # into the checks paths. A sha sent as a number, a list or words
+        # with a slash in them was reported as the head and sent the
+        # checks read to a path GitHub never named; it reads as absent
+        # now, and no checks read is made for it.
+        sha = "a" * 40
+        self.assertEqual((reads._head_sha(sha), reads._head_sha(f"{7:040d}")), (sha, f"{7:040d}"))
+        for bogus in (7, True, [sha], "abc", "a" * 39, "a" * 41, "g" * 40, "A" * 40, sha + "\n", "", None):
+            self.assertIsNone(reads._head_sha(bogus))
+            self.assertIsNone(reads._summary(REPO, {**pull(7, "ana", "gate", "plain"), "head": {"sha": bogus}})["head_sha"])
+        self.assertEqual(reads._summary(REPO, pull(7, "ana", "gate", "plain", sha=sha))["head_sha"], sha)
+        self.gh.route("GET", f"/repos/{REPO}/pulls/7", pull(
+            7, "ana", "gate", "plain", sha="x/../../pulls/7", additions=1, deletions=1, changed_files=1))  # fmt: skip
+        out = reads.submission(7, None)
+        self.assertIsNone(out["head_sha"])
+        self.assertEqual(out["checks"], {"state": "none"})
+        self.assertEqual([s for s in self.gh.seen if "/commits/" in s.path], [])
+
     def test_checks_with_nothing_reported_are_none(self):
         sha = "a" * 40
         self.gh.route("GET", f"/repos/{REPO}/commits/{sha}/check-runs", {"total_count": 0, "check_runs": []})

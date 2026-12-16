@@ -254,9 +254,18 @@ def _summary(repo: str, pr: Mapping[str, Any]) -> Json:
         "merged": bool(pr.get("merged")) or pr.get("merged_at") is not None,
         "created_at": pr.get("created_at"),
         "updated_at": pr.get("updated_at"),
-        "head_sha": _dig(pr, "head", "sha"),
+        "head_sha": _head_sha(_dig(pr, "head", "sha")),
         "made_via_slopcash": bool(FOOTER.search(body)),
     }
+
+
+def _head_sha(value: Any) -> str | None:
+    """A head commit read exactly, or None: the 40-character hex GitHub
+    sends. The sha is reported as the submission's head and builds the
+    checks paths, so a sha sent as a number, a list or words with a
+    slash in them reached the reader as the head it is not and sent
+    the checks read to a path GitHub never named."""
+    return value if isinstance(value, str) and re.fullmatch(r"[0-9a-f]{40}", value) else None
 
 
 def submissions(state: str, max_results: int, repo: str | None = None) -> Json:
