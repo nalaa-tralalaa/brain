@@ -127,6 +127,25 @@ class SubmissionsTest(Scratch):
         ])  # fmt: skip
         self.gh.route("GET", f"/repos/{REPO}/issues/5/comments", [comment(4, "bo", "ping")])
 
+    def test_slopbots_latest_review_past_the_first_hundred_comments(self):
+        # GitHub lists comments oldest first, a hundred to a page: on
+        # a thread longer than one page the latest review sat past the
+        # page I read, so an older review was reported as Slopbot's
+        # latest and the count stopped at the page. Page on while a
+        # full page comes back; a short page still ends the thread as
+        # before (the tests above).
+        page_one = [comment(1, SLOPBOT, "**Slopbot review started**")]
+        page_one += [comment(i, "ana", "still looking") for i in range(2, 101)]
+        self.gh.route("GET", f"/repos/{REPO}/issues/7/comments", page_one)
+        self.gh.route("GET", f"/repos/{REPO}/issues/7/comments", [
+            comment(101, SLOPBOT, SLOPBOT_REVIEW),
+        ], when=lambda s: s.query.get("page") == "2")  # fmt: skip
+        first = reads.submissions("all", 10)["submissions"][0]
+        self.assertEqual(first["slopbot"]["id"], 101)
+        self.assertEqual(first["slopbot_comments"], 2)
+        pages = [s.query.get("page") for s in self.gh.requests("GET", f"/repos/{REPO}/issues/7/comments")]
+        self.assertIn("2", pages)
+
     def test_each_pull_request_with_slopbots_latest_review(self):
         out = reads.submissions("all", 10)
         self.assertEqual(out["project"], PROJECT)

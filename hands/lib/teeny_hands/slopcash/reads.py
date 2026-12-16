@@ -35,6 +35,7 @@ STATES = ("open", "closed", "all")
 SLOPBOT_CHARS = 1500
 BODY_CHARS = 4000
 FILE_PAGES = 3
+COMMENT_PAGES = 10
 FOOTER = re.compile(r"made via @slopdotcash", re.IGNORECASE)
 _HEADLINE = re.compile(r"^\s*\*\*(.+?)\*\*\s*$", re.MULTILINE)
 
@@ -234,7 +235,19 @@ def _slopbot(entry: Mapping[str, Any]) -> Json:
 
 
 def _slopbot_comments(repo: str, number: int) -> list[Json]:
-    got = client.github_get(f"/repos/{repo}/issues/{number}/comments", [("per_page", "100")])
+    # GitHub lists a thread's comments oldest first, a hundred to a
+    # page, so one page holds only the first hundred: on a longer
+    # thread Slopbot's latest review sat past the page I read, and the
+    # submissions read reported an older review as its latest. Page
+    # on while GitHub sends a full page, bounded like the files read;
+    # a page that is not a list holds no comments and ends the thread.
+    got: list[Any] = []
+    for page in range(1, COMMENT_PAGES + 1):
+        rows = client.github_get(f"/repos/{repo}/issues/{number}/comments", [("per_page", "100"), ("page", str(page))])
+        rows = rows if isinstance(rows, list) else []
+        got.extend(rows)
+        if len(rows) < 100:
+            break
     return [
         _slopbot(c) for c in got or []
         if isinstance(c, Mapping) and _dig(c, "user", "login") == client.SLOPBOT_LOGIN
