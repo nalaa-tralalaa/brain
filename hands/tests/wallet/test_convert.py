@@ -222,6 +222,62 @@ class DeBridgeConvertTest(Scratch):
         self.core.answers["openhuman.web3_swap_quote"] = lambda p: swap_quote(p, out_raw=str(2**256), min_raw=str(2**256))
         self.assertIn("more than the chain can hold", self.refused("swap", {"chain": "base", "from": "ETH", "to": "USDC", "amount": "0.01"}, "quote").reason)
 
+    def test_a_swap_minimum_past_uint256_is_refused_with_in_bound_output(self):
+        # The expected output stays in bound, so only the minimum reader
+        # can refuse: reverting it leaves this quote passing the loss
+        # check on the minimum's face alone.
+        self.core.answers["openhuman.web3_swap_quote"] = lambda p: swap_quote(p, min_raw=str(2**256))
+        self.assertIn("the minimum output is more than the chain can hold", self.refused("swap", {"chain": "base", "from": "ETH", "to": "USDC", "amount": "0.01"}, "quote").reason)
+
+    def test_a_bridge_recommended_output_past_uint256_is_refused_with_in_bound_output(self):
+        # An EVM destination bounds the recommended output at uint256;
+        # the expected output stays in bound, so only the recommended
+        # reader can refuse.
+        def quote(params):
+            amount = int(params["srcChainTokenInAmount"])
+            return {
+                "quoteId": "bq-arb",
+                "kind": "bridge",
+                "expiresAtMs": NOW_MS + 60_000,
+                "signingChain": "evm",
+                "quote": {
+                    "estimation": {
+                        "srcChainTokenIn": {"address": params["srcChainTokenIn"], "amount": params["srcChainTokenInAmount"], "decimals": 6, "approximateUsdValue": amount / 1e6},
+                        "dstChainTokenOut": {"address": params["dstChainTokenOut"], "amount": str(amount * 9990 // 10000), "recommendedAmount": str(2**256), "decimals": 6},
+                    },
+                    "tx": {"to": DLN, "data": "0xbeef", "value": "200000000000000"},
+                    "orderId": "0xorder",
+                    "fixFee": "200000000000000",
+                },
+            }
+        self.core.answers["openhuman.web3_bridge_quote"] = quote
+        self.assertIn("the recommended output is more than the chain can hold", self.refused("bridge", {"from_chain": "base", "from": "USDC", "to_chain": "arbitrum", "to": "USDC", "amount": "40"}, "quote").reason)
+
+    def test_a_solana_swap_minimum_past_u64_is_refused_with_in_bound_output(self):
+        # A Solana destination bounds the minimum at u64; the expected
+        # output stays in bound, so only the minimum reader can refuse.
+        def quote(params):
+            return {
+                "quoteId": "sq-sol",
+                "kind": "swap",
+                "expiresAtMs": NOW_MS + 60_000,
+                "signingChain": "solana",
+                "quote": {
+                    "tokenIn": {"address": params["tokenIn"], "amount": params["tokenInAmount"], "decimals": 9, "symbol": "SOL", "approximateUsdValue": 24.8},
+                    "tokenOut": {"address": params["tokenOut"], "amount": "24800000", "minAmount": str(2**64), "decimals": 6, "symbol": "USDC", "approximateUsdValue": 24.8},
+                    "tx": {"data": "c29s"},
+                },
+            }
+        self.core.answers["openhuman.web3_swap_quote"] = quote
+        self.assertIn("the minimum output is more than the chain can hold", self.refused("swap", {"chain": "solana", "from": "SOL", "to": "USDC", "amount": "0.1"}, "quote").reason)
+
+    def test_a_solana_bridge_recommended_output_past_u64_is_refused_with_in_bound_output(self):
+        # The bridge lands on Solana, so the recommended output is
+        # bounded at u64 (2**64 is within an EVM destination's uint256
+        # bound); the expected output stays in bound.
+        self.core.answers["openhuman.web3_bridge_quote"] = lambda p: bridge_quote(p, recommended=str(2**64))
+        self.assertIn("the recommended output is more than the chain can hold", self.refused("bridge", {"from_chain": "base", "from": "USDC", "to_chain": "solana", "to": "USDC", "amount": "40"}, "quote").reason)
+
     def test_a_flat_fee_counts_as_a_loss(self):
         # 0.002 ETH ($8 at the fixed price) on a $40 bridge
         self.core.answers["openhuman.web3_bridge_quote"] = lambda p: bridge_quote(p, fix_fee="2000000000000000")
