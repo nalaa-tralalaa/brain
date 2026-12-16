@@ -95,13 +95,15 @@ def project_id(value: str | None) -> str:
 
 def login(value: str | None, what: str = "--steward") -> str:
     name = (value if value is not None else hand.setting("GITHUB_USER", DEFAULT_STEWARD) or DEFAULT_STEWARD).lstrip("@")
-    if not _LOGIN.match(name):
+    if not _LOGIN.fullmatch(name):
         raise hand.HandError(f"{what} must be a GitHub login")
     return name
 
 
 def repo(value: Any) -> str:
-    if not isinstance(value, str) or not _REPO.match(value) or value.split("/")[1] in (".", ".."):
+    # fullmatch, not match: with `$` a trailing newline slipped past
+    # both gates ("teenydroid\n", "teenydroid/brain\n" read as names).
+    if not isinstance(value, str) or not _REPO.fullmatch(value) or value.split("/")[1] in (".", ".."):
         raise hand.HandError(f"not a repository name: {value!r}")
     return value
 

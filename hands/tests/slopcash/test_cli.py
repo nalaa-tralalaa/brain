@@ -9,7 +9,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from .support import AUTHORIZATION_URL, PROJECT, Scratch, manifest
+from .support import AUTHORIZATION_URL, PROJECT, REPO, Scratch, manifest
 
 SLOPCASH = Path(__file__).resolve().parents[2] / "slopcash"
 
@@ -71,3 +71,21 @@ class CliTest(Scratch):
         code, out, _ = self.run_hand("post-job", "--file", self.edit({"headline": "x"}), "--confirm")
         self.assertEqual(code, 1)
         self.assertIn("stale_revision", out["error"])
+
+    def test_a_name_with_a_trailing_newline_is_not_a_name(self):
+        # A login and a repository name are read whole: `$` let a
+        # trailing newline past both gates, so "teenydroid\n" read as
+        # a steward no project lists (an empty answer, not an error)
+        # and "teenydroid/brain\n" reached a GitHub path as a
+        # repository. Both are local errors now.
+        self.a_project()
+        code, out, _ = self.run_hand("jobs", "--steward", "teenydroid\n")
+        self.assertEqual(code, 1)
+        self.assertIn("must be a GitHub login", out["error"])
+        code, out, _ = self.run_hand("submissions", "--repo", REPO + "\n")
+        self.assertEqual(code, 1)
+        self.assertIn("not a repository name", out["error"])
+        self.assertEqual(self.gh.seen, [])
+        self.gh.route("GET", f"/repos/{REPO}/pulls", [])
+        code, out, _ = self.run_hand("submissions", "--repo", REPO)
+        self.assertEqual((code, out["submissions"]), (0, []))
