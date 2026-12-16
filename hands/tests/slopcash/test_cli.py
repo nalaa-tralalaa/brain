@@ -9,7 +9,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from .support import AUTHORIZATION_URL, PROJECT, Scratch, manifest
+from .support import AUTHORIZATION_URL, PROJECT, REPO, Scratch, manifest
 
 SLOPCASH = Path(__file__).resolve().parents[2] / "slopcash"
 
@@ -71,3 +71,18 @@ class CliTest(Scratch):
         code, out, _ = self.run_hand("post-job", "--file", self.edit({"headline": "x"}), "--confirm")
         self.assertEqual(code, 1)
         self.assertIn("stale_revision", out["error"])
+
+    def test_a_repository_owner_is_read_as_a_github_login(self):
+        # A repository's owner is a GitHub login, so it never ends
+        # with a hyphen and never holds two in a row: those name no
+        # account, so --repo refuses them locally instead of reading
+        # them as a repository the project could list.
+        self.a_project()
+        for repo in ("teenydroid-/brain", "teeny--droid/brain"):
+            code, out, _ = self.run_hand("submissions", "--repo", repo)
+            self.assertEqual(code, 1, repo)
+            self.assertIn("not a repository name", out["error"])
+        self.assertEqual(self.gh.seen, [])
+        self.gh.route("GET", f"/repos/{REPO}/pulls", [])
+        code, out, _ = self.run_hand("submissions", "--repo", REPO)
+        self.assertEqual((code, out["submissions"]), (0, []))
