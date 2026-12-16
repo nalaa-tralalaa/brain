@@ -2087,7 +2087,11 @@ seedance-1-5-pro-image-to-video). Measured 2026-11-11: about $0.016 a picture
 and $0.07 a 5-second clip.
 
 **Stylised portraits.** A picture never draws a public figure (`figures`)
-from the raw photo. Venice's filter goes for realistic faces: on 2026-11-23 a
+from the raw photo. Whether a name is a figure at all is `figures.py`'s
+lookup (English Wikipedia's article, Wikidata's P31 = Q5, a photo on a
+Wikimedia host), and its answers are read only in the shapes they document:
+an answer in any other shape is no figure, never a crash out of the picture.
+Venice's filter goes for realistic faces: on 2026-11-23 a
 real photo of Jensen Huang, edited on qwen-edit-uncensored with a harmless
 caricature prompt, came out as a good caricature, and the scene Venice had
 refused with his photo (media_assets 98's prompt), sent with that caricature
