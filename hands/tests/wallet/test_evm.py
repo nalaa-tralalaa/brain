@@ -75,6 +75,17 @@ class EvmPayTest(Scratch):
         self.assertEqual(call[0]["to"], BASE_USDC)
         self.assertTrue(call[0]["data"].startswith("0x70a08231") and call[0]["data"].endswith("1" * 40))
 
+    def test_an_eth_call_balance_that_is_not_a_uint256_is_unreadable(self):
+        # balanceOf answers a uint256: at most 32 bytes of hex. An
+        # underscored spelling int() would take, or more hex than a
+        # uint256 holds, is not a balance.
+        for answer in ("0x1_0", "0x" + "f" * 65, "0x" + "f" * 1000):
+            self.chain.answers["eth_call"] = answer
+            with self.assertRaises(hand.HandError, msg=answer[:20]):
+                chains.erc20_balance("base", BASE_USDC, EVM_OWN)
+        self.chain.answers["eth_call"] = balance_of_call(500 * 10**6)
+        self.assertEqual(chains.erc20_balance("base", BASE_USDC, EVM_OWN), 500 * 10**6)
+
     def test_eth_counts_at_the_fixed_eth_price(self):
         out = pay.pay(self.body(amount_usdc=None, amount_eth="0.005"))["paid"]
         self.assertEqual((out["asset"], out["usd"]), ("ETH", "20.00"))  # 0.005 ETH at 4000

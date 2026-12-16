@@ -203,15 +203,21 @@ def evm_rpc(chain: str, method: str, params: list[Any]) -> Any:
 
 
 def erc20_balance(chain: str, token: str, owner: str) -> int:
-    """`balanceOf(owner)` on `token`, in atomic units."""
+    """`balanceOf(owner)` on `token`, in atomic units. The answer is a
+    uint256: at most 32 bytes of hex after the `0x` (an empty answer is
+    0, as it was). More hex than that, or a spelling that is not hex at
+    all (an underscored `0x1_0` is 16 to int()), is not a balance the
+    chain could hold."""
     data = "0x70a08231" + owner.lower().removeprefix("0x").rjust(64, "0")
     result = evm_rpc(chain, "eth_call", [{"to": token, "data": data}, "latest"])
     if not isinstance(result, str) or not result.startswith("0x"):
         raise hand.HandError(f"{chain} RPC eth_call sent no balance")
-    try:
-        return int(result, 16) if result != "0x" else 0
-    except ValueError:
-        raise hand.HandError(f"{chain} RPC eth_call sent a balance it could not read") from None
+    digits = result[2:]
+    if not digits:
+        return 0
+    if len(digits) > 64 or any(ch not in "0123456789abcdefABCDEF" for ch in digits):
+        raise hand.HandError(f"{chain} RPC eth_call sent a balance it could not read")
+    return int(digits, 16)
 
 
 def approve_calldata(spender: str, amount: int) -> str:

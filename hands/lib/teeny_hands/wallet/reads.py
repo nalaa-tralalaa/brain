@@ -68,15 +68,26 @@ def giveaway_address(core: Any = hand.core) -> Json:
             "derivation_path": account.get("derivationPath"), "url": solana.explorer_account(found, cluster)}
 
 
+def _lamports(result: Any) -> int:
+    """The giveaway wallet's SOL in lamports, from `getBalance`: the RPC
+    answers an object whose `value` is the count, a u64 JSON number. A
+    value in any other shape (a negative, a fraction, a word, a count past
+    a u64, no value at all) is not a balance: the read is unreadable,
+    never a pool of that size and never a quiet 0."""
+    value = result.get("value") if isinstance(result, Mapping) else None
+    if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= caps.U64_MAX:
+        raise hand.HandError("Solana RPC getBalance sent no lamport balance it could read")
+    return value
+
+
 def giveaway_balance(core: Any = hand.core) -> Json:
     """R: the giveaway wallet's SOL and round mint (the pool)."""
     from ..giveaway import caps as giveaway_caps
 
     out = giveaway_address(core)
     cluster, own = out["cluster"], out["address"]
-    lamports = solana.rpc(cluster, "getBalance", [own])
-    lamports = lamports.get("value") if isinstance(lamports, Mapping) else lamports
-    out["sol"] = {"raw": str(int(lamports or 0)), "display": caps.display(int(lamports or 0), "SOL")}
+    lamports = _lamports(solana.rpc(cluster, "getBalance", [own]))
+    out["sol"] = {"raw": str(lamports), "display": caps.display(lamports, "SOL")}
     mint = giveaway_caps.round_mint(cluster)
     try:
         raw, decimals = solana.token_holding(cluster, own, mint)

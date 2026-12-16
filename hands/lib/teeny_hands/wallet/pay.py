@@ -210,6 +210,29 @@ def own_address(core: Core = hand.core, chain: str = chains.SOLANA) -> str:
     raise NoWallet(f"the core has no {name} wallet; the operator runs bin/wallet-setup once")
 
 
+def _native_raw(value: Any, chain: str) -> int:
+    """A native balance in atomic units, as the core sends it: a
+    non-negative whole number, written as the digits of one (the core's
+    `raw` is a BigInt string) or as the number itself, within what the
+    chain can hold (a u64 of lamports or satoshis, a u256 of wei).
+    Anything else (a negative, a true, a fraction, a signed or
+    underscored spelling, a count past the chain's) is not a balance:
+    ValueError, and the caller reports no balance, the way it already
+    does for a `raw` it cannot read."""
+    ceiling = 2**256 - 1 if chains.is_evm(chain) else caps.U64_MAX
+    if isinstance(value, bool):
+        raise ValueError("a native balance is not a bool")
+    if isinstance(value, int):
+        raw = value
+    elif isinstance(value, str) and value.isascii() and value.isdigit() and len(value) <= 78:
+        raw = int(value)
+    else:
+        raise ValueError("a native balance is a whole number in plain digits")
+    if not 0 <= raw <= ceiling:
+        raise ValueError("a native balance is past what the chain holds")
+    return raw
+
+
 def native_balance(core: Core = hand.core, chain: str = chains.SOLANA) -> int:
     """The native asset's balance on `chain`, as the core reads it."""
     rows = core("wallet_balances", {})
@@ -228,7 +251,7 @@ def native_balance(core: Core = hand.core, chain: str = chains.SOLANA) -> int:
         if row.get("providerStatus") != "ready":
             raise hand.HandError(f"the core could not read the {symbol} balance on {chain} (its endpoint did not answer)")
         try:
-            return int(row["raw"])
+            return _native_raw(row["raw"], chain)
         except (KeyError, TypeError, ValueError):
             break
     raise hand.HandError(f"the core reported no {symbol} balance on {chain}")

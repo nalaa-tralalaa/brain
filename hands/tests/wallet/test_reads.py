@@ -3,7 +3,7 @@ living (models + x402 + bills prorated), from a fake core and chain."""
 
 from __future__ import annotations
 
-from wallet.support import DAY, OWN, T0, TINY, USDC_DEVNET, VENDOR, Failure, Scratch, token_accounts
+from wallet.support import DAY, OWN, T0, TINY, USDC_DEVNET, VENDOR, Failure, Scratch, balances, token_accounts
 from teeny_hands import hand  # noqa: E402
 from teeny_hands.wallet import pay, reads, store  # noqa: E402
 
@@ -76,6 +76,45 @@ class ReadsTest(Scratch):
         self.assertEqual(reads.giveaway_address()["url"], f"https://solscan.io/account/{pool}?cluster=devnet")
         self.assertEqual(self.core.methods(), ["openhuman.wallet_account"] * 2)
         self.assertEqual(self.moved(), [])
+
+    def test_a_giveaway_sol_balance_that_is_not_a_u64_is_unreadable(self):
+        pool = "GmaDrppBC7P5ARKV8g3djiwP89vz1jLK23V2GBjuAEGB"
+        mint = "9pan9bMn5HatX4EJdBwg9VgCa7Uz5HL8N1m5D3NdXejP"
+        self.core.answers["openhuman.wallet_account"] = {"chain": "solana", "address": pool, "index": 1,
+                                                         "derivationPath": "m/44'/501'/1'/0'", "label": "giveaway"}
+        # getBalance answers {context, value} with the lamport count as a
+        # u64 number; a negative, a true, a fraction, a word, a count past
+        # a u64, or no value at all is not a pool balance, and never a
+        # quiet 0.
+        for answer in ({"context": {"slot": 1}, "value": -5_000_000_000},
+                       {"context": {"slot": 1}, "value": True},
+                       {"context": {"slot": 1}, "value": 1.9},
+                       {"context": {"slot": 1}, "value": "25000000"},
+                       {"context": {"slot": 1}, "value": 2**64},
+                       {"context": {"slot": 1}},
+                       25_000_000):
+            self.chain.answers["getBalance"] = answer
+            with self.assertRaises(hand.HandError, msg=repr(answer)):
+                reads.giveaway_balance()
+        self.chain.answers["getBalance"] = {"context": {"slot": 1}, "value": 25_000_000}
+        self.chain.answers["getTokenAccountsByOwner"] = token_accounts(0, mint=mint)
+        self.configure(GIVEAWAY_DEVNET_MINT=mint)
+        self.assertEqual(reads.giveaway_balance()["sol"], {"raw": "25000000", "display": "0.025"})
+
+    def test_a_native_balance_named_in_a_shape_the_core_never_sends_is_unreadable(self):
+        # The core sends `raw` as a BigInt string of atomic units; a
+        # negative, a true, a fraction, an underscored spelling, or a
+        # count past a u64 of lamports is not a balance.
+        for raw in ("-5", True, 1.9, "1_0", str(2**64)):
+            rows = balances(10 * 10**9)
+            for row in rows:
+                if row["chain"] == "solana":
+                    row["raw"] = raw
+            self.core.answers["openhuman.wallet_balances"] = rows
+            with self.assertRaises(hand.HandError, msg=repr(raw)):
+                reads.balance()
+        self.core.answers["openhuman.wallet_balances"] = balances(10 * 10**9)
+        self.assertEqual(reads.balance()["sol"], {"raw": "10000000000", "display": "10"})
 
     def test_no_giveaway_wallet_in_the_core_is_an_error(self):
         self.core.answers["openhuman.wallet_account"] = {"chain": "solana"}
