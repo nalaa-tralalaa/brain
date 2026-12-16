@@ -1560,6 +1560,10 @@ optional, only raises GitHub's read rate limit, and is sent only to
 | `check [--scan] [--confirm]` | O | Signs in and runs slop.cash's setup checks (`requestScan` with `--scan`), which activate the project when they pass. Prints the state, the checks and the one next action. Without `--confirm`, or under `DRY_RUN`, says what it would do. |
 | `setup` | O | Signs in and lists the account's projects and stored applications. |
 
+Listings in slop.cash's answers count only as the lists they are: a
+`projects`, `revisions` or `repositories` value that is not a list
+reads as no entries.
+
 **Signing in.** Each operator verb signs in by itself, in process. The hand
 starts a flow at `SLOPCASH_IDENTITY_BASE`, prints only the GitHub
 authorization link on stderr, and polls no faster than asked until the
