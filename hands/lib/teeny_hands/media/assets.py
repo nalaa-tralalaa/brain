@@ -663,7 +663,11 @@ def generate_video(body: Any, api: Surplus | None = None, sleep=time.sleep) -> J
             billed_estimated = False
             budget = _usd("MEDIA_MAX_USD_PER_DAY", "1.00")
             for model in _models("MEDIA_VIDEO_MODELS", VIDEO_MODELS):
-                if billed and _spent_today(conn) + per_job > budget:
+                # The day's budget is re-read before every submission, a
+                # zero-billed attempt included: the still already spent
+                # part of the day, and a job billed at $0 leaves that
+                # spend standing against the next attempt's allowance.
+                if _spent_today(conn) + per_job > budget:
                     tried.append(f"{model}: today's media budget no longer fits another clip attempt")
                     break
                 try:
@@ -684,10 +688,13 @@ def generate_video(body: Any, api: Surplus | None = None, sleep=time.sleep) -> J
                 job_id = str(job.get("id") or "")
                 estimate = int(job.get("estimated_cost_usdc") or 0)
                 if estimate > per_job:
-                    try:
-                        api.call("DELETE", f"/v1/video/generations/{job_id}", timeout=30)
-                    except SurplusError:
-                        pass
+                    if not _cancel(api, job_id):
+                        # The over-cap job may still run and bill: its
+                        # quote stays on the row against today's budget.
+                        billed += estimate
+                        billed_estimated = True
+                        with hand.transaction(conn):
+                            conn.execute("UPDATE media_assets SET cost_micro = ? WHERE id = ?", (billed, video_id))
                     tried.append(f"{model}: quoted ${estimate / 1e6:.3f}, over the ${per_job / 1e6:.2f} cap")
                     continue
                 with hand.transaction(conn):
@@ -699,8 +706,16 @@ def generate_video(body: Any, api: Surplus | None = None, sleep=time.sleep) -> J
                 if result.get("status") != "succeeded":
                     error = result.get("error") if isinstance(result.get("error"), dict) else {}
                     tried.append(f"{model}: {result.get('status')} ({error.get('type', 'unknown')})")
-                    # A job that did not succeed costs nothing itself; what
-                    # earlier succeeded attempts were billed stays.
+                    if not result.get("cancel_confirmed", True):
+                        # The cancel was not confirmed: the job may still
+                        # finish and bill, so its quote stays counted
+                        # against today's budget instead of being
+                        # written away. A confirmed stop costs nothing
+                        # itself; what earlier succeeded attempts were
+                        # billed stays either way.
+                        billed += estimate
+                        billed_estimated = True
+                        tried.append(f"{model}: cancel unconfirmed, its ${estimate / 1e6:.3f} quote is kept")
                     with hand.transaction(conn):
                         conn.execute("UPDATE media_assets SET cost_micro = ? WHERE id = ?", (billed, video_id))
                     if error.get("retryable", error.get("type") != "invalid_request"):
@@ -755,6 +770,20 @@ def generate_video(body: Any, api: Surplus | None = None, sleep=time.sleep) -> J
             conn.close()
 
 
+def _cancel(api: Surplus, job_id: str) -> bool:
+    """Ask Surplus to stop a job: True when the stop is confirmed. A
+    DELETE that fails, or answers naming a job still live (or already
+    succeeded, so billed), confirms nothing: the job may yet bill, and
+    its quote must stay counted. An answer naming no status is
+    Surplus's acknowledgement of the stop."""
+    try:
+        answer = api.call("DELETE", f"/v1/video/generations/{job_id}", timeout=30)
+    except SurplusError:
+        return False
+    word = answer.get("status") if isinstance(answer, dict) else None
+    return not (isinstance(word, str) and word and word not in ("canceled", "cancelled", "failed", "expired"))
+
+
 def _await(api: Surplus, job_id: str, wait: int, sleep) -> Json:
     deadline = time.monotonic() + wait
     malformed = 0
@@ -773,17 +802,11 @@ def _await(api: Surplus, job_id: str, wait: int, sleep) -> Json:
         else:
             malformed += 1
             if malformed >= 3:
-                try:
-                    api.call("DELETE", f"/v1/video/generations/{job_id}", timeout=30)
-                except SurplusError:
-                    pass
-                return {"status": "failed", "error": {"type": "malformed_poll", "retryable": True}}
+                return {"status": "failed", "error": {"type": "malformed_poll", "retryable": True},
+                        "cancel_confirmed": _cancel(api, job_id)}
         if time.monotonic() >= deadline:
-            try:
-                api.call("DELETE", f"/v1/video/generations/{job_id}", timeout=30)
-            except SurplusError:
-                pass
-            return {"status": "expired", "error": {"type": "expired", "retryable": True}}
+            return {"status": "expired", "error": {"type": "expired", "retryable": True},
+                    "cancel_confirmed": _cancel(api, job_id)}
         sleep(POLL_SECONDS)
 
 

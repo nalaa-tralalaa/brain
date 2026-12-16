@@ -41,6 +41,8 @@ class FakeSurplus:
         self.usage = {}
         self.downloads = []
         self._polls = {}
+        self.cancel_errors = {}
+        self.cancel_answers = {}
 
     def call(self, method, path, body=None, timeout=60.0, headers=None):
         self.calls.append((method, path, body))
@@ -75,7 +77,10 @@ class FakeSurplus:
                 out["error"] = {"type": "provider_unavailable", "retryable": True}
             return out
         if method == "DELETE":
-            return {}
+            job = path.rsplit("/", 1)[1]
+            if job in self.cancel_errors:
+                raise self.cancel_errors[job]
+            return self.cancel_answers.get(job, {})
         raise AssertionError(f"unexpected call {method} {path}")
 
     def download(self, url, limit, timeout=120.0):
@@ -534,7 +539,7 @@ class MediaTest(unittest.TestCase):
             self.video()
         row = assets.listing("video", 5)["assets"][0]
         self.assertEqual(row["status"], "failed")
-        self.assertEqual(row["cost_usd"], 0.072 * len(assets.VIDEO_MODELS.split(",")))
+        self.assertEqual(row["cost_usd"], round(72000 * len(assets.VIDEO_MODELS.split(",")) / 1e6, 6))
 
     def test_a_billed_attempt_stops_the_next_clip_attempt_at_the_budget(self):
         # The first job succeeds without an artifact and bills 0.072; with
@@ -581,6 +586,69 @@ class MediaTest(unittest.TestCase):
         out = self.video()
         self.assertEqual(out["asset"]["model"], "pixverse-c1-image-to-video")
         self.assertIn(("DELETE", "/v1/video/generations/job-longcat-distilled-image-to-video", None), self.api.calls)
+        # The cancel was confirmed, so the stopped job's quote is given
+        # back: the clip carries the second job's bill alone.
+        self.assertEqual((out["asset"]["cost_usd"], out["asset"]["cost_estimated"]), (0.072, False))
+
+
+    def test_a_clip_attempt_is_checked_against_what_the_still_already_spent(self):
+        # A $0.20 day and a $0.20 per-job allowance pass the caps before
+        # the still is bought; the still then spends $0.016 of the day,
+        # so no clip attempt's allowance fits what is left, even though
+        # nothing has been billed by a clip job yet.
+        self.env(MEDIA_MAX_USD_PER_DAY="0.20")
+        with self.assertRaises(hand.HandError):
+            self.video()
+        self.assertEqual(self.api.models("/v1/video/generations"), [])
+        row = assets.listing("video", 5)["assets"][0]
+        self.assertEqual((row["status"], row["cost_usd"]), ("failed", 0))
+
+    def test_a_zero_billed_attempt_leaves_the_fallback_when_the_allowance_fits(self):
+        # The first job succeeds billed at $0 naming no artifact: the
+        # budget is re-read before the second submission, and with the
+        # still's $0.016 counted a $0.22 day still fits the allowance.
+        self.env(MEDIA_MAX_USD_PER_DAY="0.22")
+        self.api.poll_answers = {"job-longcat-distilled-image-to-video": [
+            {"id": "job-longcat-distilled-image-to-video", "status": "succeeded",
+             "results": {"url": "https://api.surplusintelligence.ai/v1/media/artifacts/x/0"},
+             "usage": {"buyer_cost_usdc": "0"}}]}
+        out = self.video()
+        self.assertEqual(out["asset"]["model"], "pixverse-c1-image-to-video")
+        self.assertEqual(out["asset"]["cost_usd"], 0.072)
+
+    def test_an_unconfirmed_cancel_keeps_the_attempts_quote_counted(self):
+        # Three status-less polls cancel the first job, but the DELETE
+        # fails: the job may still finish and bill, so its $0.063 quote
+        # stays on the row (estimated) beside the second job's bill,
+        # instead of being written away before the fallback.
+        self.api.poll_answers = {"job-longcat-distilled-image-to-video": [
+            [], "x", {"id": "job-longcat-distilled-image-to-video"}]}
+        self.api.cancel_errors = {"job-longcat-distilled-image-to-video":
+                                  SurplusError("Surplus answered 503: no healthy sellers", 503)}
+        out = self.video()
+        self.assertEqual(out["asset"]["model"], "pixverse-c1-image-to-video")
+        self.assertEqual((out["asset"]["cost_usd"], out["asset"]["cost_estimated"]), (0.135, True))
+
+    def test_await_reports_whether_its_cancel_was_confirmed(self):
+        # At the deadline and after status-less polls alike, _await
+        # says whether the DELETE confirmed the stop: a failed DELETE,
+        # or one answered with the job still running, confirms nothing.
+        class Refused:
+            def call(self, method, path, body=None, timeout=60.0, headers=None):
+                if method == "DELETE":
+                    raise SurplusError("Surplus answered 503: no healthy sellers", 503)
+                return {"id": "job-x", "status": "running"}
+
+        class StillRunning:
+            def call(self, method, path, body=None, timeout=60.0, headers=None):
+                if method == "DELETE":
+                    return {"id": "job-x", "status": "running"}
+                return []
+
+        expired = assets._await(Refused(), "job-x", 0, lambda _: None)
+        self.assertEqual((expired["status"], expired["cancel_confirmed"]), ("expired", False))
+        malformed = assets._await(StillRunning(), "job-x", 60, lambda _: None)
+        self.assertEqual((malformed["status"], malformed["cancel_confirmed"]), ("failed", False))
 
 
 if __name__ == "__main__":

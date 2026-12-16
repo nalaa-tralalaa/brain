@@ -863,10 +863,12 @@ def generate_keys(body: Any, api: Surplus | None = None, reel: Any = None, clock
         # cost_usd is what the usable keys cost; booked_usd is everything
         # the keying booked on the ledger, attempts that answered no
         # usable picture included, so the spend reconciles with the
-        # reservation the take still holds.
+        # reservation the take still holds. Key rows only: a shot a
+        # render begun the moment the keys landed has already finished
+        # is render spend, and _spent_on would report it here as keying.
         return {"remake_id": remake_id, "keys": keys, "reserve_usd": round(reserved / 1e6, 6),
                 "cost_usd": round(sum(r["cost"] for r in results) / 1e6, 6),
-                "booked_usd": round(_spent_on(conn, remake_id) / 1e6, 6)}
+                "booked_usd": round(_key_costs(conn, remake_id) / 1e6, 6)}
     except BaseException:
         try:
             _release(conn, remake_id, "stopped")

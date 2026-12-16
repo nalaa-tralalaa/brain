@@ -777,6 +777,30 @@ class RemakeTest(Fixture):
         # reconciles with what the reservation gave back.
         self.assertEqual((out["cost_usd"], out["booked_usd"]), (0.12, 0.32))
 
+    def test_booked_usd_counts_keying_only_not_a_landed_shot(self):
+        # A render begun the moment the keys land can finish a shot
+        # before generate_keys reads its totals: that shot is render
+        # spend, and booked_usd (what the keying booked) must not
+        # report it as keying.
+        settle = remakes._set_detail
+
+        def landed(conn, remake_id, detail):
+            settle(conn, remake_id, detail)
+            if detail.get("stage") == "keys":
+                with hand.transaction(conn):
+                    conn.execute("INSERT INTO media_assets (kind, status, prompt, source_id, cost_micro, created_at)"
+                                 " VALUES ('shot', 'done', 'landed', ?, 500000, ?)", (remake_id, hand.now()))
+
+        remakes._set_detail = landed
+        self.addCleanup(lambda: setattr(remakes, "_set_detail", settle))
+        out = self.keys()
+        self.assertEqual(out["booked_usd"], out["cost_usd"])
+        conn = assets._db()
+        try:
+            self.assertEqual(remakes._spent_on(conn, out["remake_id"]), 700000)
+        finally:
+            conn.close()
+
     def test_no_edit_starts_without_its_whole_timeout_left(self):
         def slow_refusal(body):
             self.clock[0] += 100
