@@ -18,6 +18,7 @@ sending $TINY to that address; nothing here moves anything.
 from __future__ import annotations
 
 import datetime as _dt
+import math
 import re
 from typing import Any, Mapping
 
@@ -326,6 +327,60 @@ def _timestamp(text: Any) -> float | None:
         return None
 
 
+def _atomic_amount(value: Any) -> int:
+    """An x402 payment amount in atomic units, as the core sends it: a
+    non-negative whole number, written as the digits of one (the core's
+    `amountAtomic` is a BigInt string) or as the number itself. An absent
+    amount is 0, as it was. Anything else the core might send (a negative
+    or signed or underscored spelling, a fraction, a word) is not an
+    amount: the source is unreadable, not a payment of that size, and
+    never money back into the total."""
+    if value is None or value == "":
+        return 0
+    if isinstance(value, bool):
+        raise hand.HandError("the core's x402 list names a payment amount that is not an amount")
+    if isinstance(value, int):
+        if value < 0:
+            raise hand.HandError("the core's x402 list names a payment amount that is not an amount")
+        return value
+    if isinstance(value, str) and all("0" <= ch <= "9" for ch in value):
+        try:
+            return int(value)
+        except ValueError:  # more digits than int() will read
+            raise hand.HandError("the core's x402 list names a payment amount that is not an amount") from None
+    raise hand.HandError("the core's x402 list names a payment amount that is not an amount")
+
+
+def _cost_micro(value: Any) -> int:
+    """A dollar cost from the core's cost report, in micro-dollars. The
+    report sends numbers; an absent cost is 0, as it was. A cost that is
+    not a finite, non-negative number (a word, a true, a NaN, a negative)
+    is not a cost: the report is unreadable, not a cheaper month."""
+    if value is None:
+        return 0
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise hand.HandError("the core's cost report names a cost that is not a cost")
+    if isinstance(value, float) and not math.isfinite(value):
+        raise hand.HandError("the core's cost report names a cost that is not a cost")
+    if value < 0:
+        raise hand.HandError("the core's cost report names a cost that is not a cost")
+    micro = value * caps.MICRO
+    if isinstance(micro, float) and not math.isfinite(micro):
+        raise hand.HandError("the core's cost report names a cost that is not a cost")
+    return round(micro)
+
+
+def _call_count(value: Any) -> int:
+    """A call count from the core's cost report: a non-negative whole
+    number, or 0 when the report does not carry it. A count spelled as a
+    word, a true, a fraction or a negative is not a count."""
+    if value is None:
+        return 0
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        raise hand.HandError("the core's cost report names a call count that is not a count")
+    return value
+
+
 def _x402(days: int, since: float, mint: str) -> Json:
     """Settled x402 payments (API calls Teeny paid for itself) in the window,
     in USDC. A status change is a new record with the same id; the newest
@@ -342,7 +397,7 @@ def _x402(days: int, since: float, mint: str) -> Json:
         if record.get("status") != "settled" or at is None or at < since:
             continue
         if record.get("asset") == mint:
-            total += int(record.get("amountAtomic") or 0)
+            total += _atomic_amount(record.get("amountAtomic"))
             count += 1
         else:
             other += 1
@@ -368,11 +423,11 @@ def cost_parts(days: int) -> Json:
         totals = report.get("totals") if isinstance(report, Mapping) else None
         totals = totals if isinstance(totals, Mapping) else {}
         out["models"] = {
-            "micro": round(float(totals.get("cost_usd") or 0.0) * caps.MICRO),
-            "calls": int(totals.get("calls") or 0),
-            "unpriced_calls": int(totals.get("unpriced_calls") or 0),
-            "charged_micro": round(float(totals.get("charged_usd") or 0.0) * caps.MICRO),
-            "estimated_micro": round(float(totals.get("estimated_usd") or 0.0) * caps.MICRO),
+            "micro": _cost_micro(totals.get("cost_usd")),
+            "calls": _call_count(totals.get("calls")),
+            "unpriced_calls": _call_count(totals.get("unpriced_calls")),
+            "charged_micro": _cost_micro(totals.get("charged_usd")),
+            "estimated_micro": _cost_micro(totals.get("estimated_usd")),
         }
         if out["models"]["unpriced_calls"]:
             out["complete"] = False

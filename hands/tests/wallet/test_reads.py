@@ -146,6 +146,34 @@ class ReadsTest(Scratch):
         self.assertFalse(out["complete"])
         self.assertEqual(out["total_usd"], "10.00")
 
+    def test_costs_read_an_x402_amount_only_as_the_amount_it_is(self):
+        self.core.answers["openhuman.cost_report"] = {"totals": {"cost_usd": 0}}
+        for amount in ("-1500000", "1_500_000", "+12", "abc", True, 1.9):
+            self.core.answers["openhuman.x402_list_payments"] = {"payments": [
+                {"id": "p1", "status": "settled", "asset": USDC_DEVNET, "amountAtomic": amount, "timestamp": iso(T0 - DAY)},
+            ]}
+            out = reads.costs(30)
+            self.assertIn("error", out["x402"], amount)
+            self.assertFalse(out["complete"], amount)
+            self.assertEqual(out["total_usd"], "0.00", amount)
+        # the core sends the amount as a digit string; that spelling counts
+        self.core.answers["openhuman.x402_list_payments"] = {"payments": [
+            {"id": "p1", "status": "settled", "asset": USDC_DEVNET, "amountAtomic": "1500000", "timestamp": iso(T0 - DAY)},
+        ]}
+        out = reads.costs(30)
+        self.assertEqual(out["x402"], {"usd": "1.50", "payments": 1})
+        self.assertTrue(out["complete"])
+
+    def test_costs_read_a_cost_report_only_in_the_shapes_it_sends(self):
+        self.core.answers["openhuman.x402_list_payments"] = {"payments": []}
+        for totals in ({"cost_usd": -5}, {"cost_usd": True}, {"cost_usd": "12.5"}, {"cost_usd": float("nan")},
+                       {"calls": "1_20"}, {"calls": 3.9}, {"unpriced_calls": -1}):
+            self.core.answers["openhuman.cost_report"] = {"totals": totals}
+            out = reads.costs(30)
+            self.assertIn("error", out["models"], totals)
+            self.assertFalse(out["complete"], totals)
+            self.assertEqual(out["total_usd"], "0.00", totals)
+
     def unpriced(self, **totals):
         self.core.answers["openhuman.cost_report"] = {"totals": totals}
         self.core.answers["openhuman.x402_list_payments"] = {"payments": []}
