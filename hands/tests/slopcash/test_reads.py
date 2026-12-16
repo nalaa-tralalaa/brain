@@ -137,11 +137,13 @@ class SubmissionsTest(Scratch):
 
         for body in ("Made via @slopdotcash2", "Made via @slopdotcash-fans",
                      "Made via @slopdotcash[bot]", "remade via @slopdotcash",
-                     "handmade via @slopdotcash"):
+                     "handmade via @slopdotcash", "snake_made via @slopdotcash"):
             self.assertFalse(via(body), body)
         for body in ("Made via @slopdotcash", "made via @slopdotcash",
                      "does the thing\n\n---\nMade via @slopdotcash\nProvider: unavailable",
-                     "Made via @slopdotcash.", "MADE VIA @SLOPDOTCASH"):
+                     "Made via @slopdotcash.", "MADE VIA @SLOPDOTCASH",
+                     "**Made via @slopdotcash**", "__Made via @slopdotcash__",
+                     "_Made via @slopdotcash_"):
             self.assertTrue(via(body), body)
         self.assertFalse(via("plain"))
 

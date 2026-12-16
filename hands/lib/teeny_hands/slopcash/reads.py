@@ -37,8 +37,11 @@ BODY_CHARS = 4000
 FILE_PAGES = 3
 # The footer read exactly: the words as words and the handle whole.
 # A bare substring read "@slopdotcash2" and "@slopdotcash-fans" (other
-# accounts) and the "made" inside "remade" as this footer.
-FOOTER = re.compile(r"\bmade via @slopdotcash(?![A-Za-z0-9\-\[])", re.IGNORECASE)
+# accounts) and the "made" inside "remade" as this footer. Underscore
+# emphasis ("__Made via @slopdotcash__") is the footer in bold, so up
+# to three underscores may open it; an underscore inside a word
+# ("snake_made") may not, which the lookbehind keeps out.
+FOOTER = re.compile(r"(?<!\w)_{0,3}made via @slopdotcash(?![A-Za-z0-9\-\[])", re.IGNORECASE)
 _HEADLINE = re.compile(r"^\s*\*\*(.+?)\*\*\s*$", re.MULTILINE)
 
 Json = dict[str, Any]
