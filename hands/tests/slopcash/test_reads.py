@@ -166,10 +166,21 @@ class SubmissionsTest(Scratch):
                          ("open", None, None))  # fmt: skip
         self.assertEqual((reads._comment_id(3), reads._comment_id(True), reads._comment_id("3"), reads._comment_id(0)),
                          (3, None, None, None))  # fmt: skip
+        # The number gets the same discipline: a word, a bool or a list in
+        # its place reads as absent, in the summary and in the listing
+        # filter alike (a bool passed the old isinstance filter and keyed
+        # a comment lookup on True).
+        self.assertEqual((reads._submission_number(9), reads._submission_number(True),
+                          reads._submission_number("9"), reads._submission_number([9]),
+                          reads._submission_number(0)), (9, None, None, None, None))  # fmt: skip
+        for bogus in ("9", True, [9], 0, None):
+            self.assertIsNone(reads._summary(REPO, {**pull(9, "ana", "a fix", "plain"), "number": bogus})["number"])
+        self.assertEqual(reads._summary(REPO, pull(9, "ana", "a fix", "plain"))["number"], 9)
         doctored = pull(9, "ana", "a fix", "plain")
         doctored.update({"title": 5, "user": {"login": ["ana"]}, "state": True,
                          "created_at": 20261111, "updated_at": None, "html_url": {"href": "x"}})  # fmt: skip
-        self.gh.route("GET", f"/repos/{REPO}/pulls", [doctored, pull(7, "ana", "gate: refuse symlinks", "plain")])
+        bool_numbered = {**pull(11, "ana", "bool number", "plain"), "number": True}
+        self.gh.route("GET", f"/repos/{REPO}/pulls", [doctored, bool_numbered, pull(7, "ana", "gate: refuse symlinks", "plain")])
         self.gh.route("GET", f"/repos/{REPO}/issues/9/comments", [
             {**comment(3, SLOPBOT, SLOPBOT_REVIEW), "id": "3", "created_at": 5, "html_url": True}])  # fmt: skip
         self.gh.route("GET", f"/repos/{REPO}/issues/7/comments", [])
@@ -179,6 +190,7 @@ class SubmissionsTest(Scratch):
         self.assertEqual((nine["created_at"], nine["updated_at"]), (None, None))
         self.assertEqual((nine["slopbot"]["id"], nine["slopbot"]["created_at"], nine["slopbot"]["url"]), (None, None, None))
         self.assertEqual(nine["slopbot"]["headline"], "Slopbot review complete — no finding")
+        self.assertEqual({s["number"] for s in out["submissions"]}, {9, 7})
         seven = next(s for s in out["submissions"] if s["number"] == 7)
         self.assertEqual((seven["title"], seven["author"], seven["state"]), ("gate: refuse symlinks", "ana", "open"))
 

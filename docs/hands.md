@@ -1546,7 +1546,11 @@ Contributors open pull requests against the repository and Slopbot
 because slop.cash has none by design. Reads are public. `GITHUB_TOKEN` is
 optional, only raises GitHub's read rate limit, and is sent only to
 `api.github.com`. Posting a review comment on GitHub stays with
-`hands/gh comment`.
+`hands/gh comment`. Submission fields read exactly: a title, author,
+state, timestamp, URL, base ref or mergeable state GitHub sent as
+something other than text, a submission number or Slopbot comment id
+sent as anything but a positive integer, reads as `null` (absent)
+rather than as the value it is not.
 
 | Verb | | Does |
 |---|---|---|

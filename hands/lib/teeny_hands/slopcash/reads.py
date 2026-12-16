@@ -229,6 +229,14 @@ def _submission_text(value: Any) -> str | None:
     return value if isinstance(value, str) else None
 
 
+def _submission_number(value: Any) -> int | None:
+    """A submission number read exactly, or None: a positive integer,
+    never a bool. A number sent as a word, a bool or a list was reported
+    as the submission number it is not, and comment lookups keyed on it
+    used that bogus value."""
+    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 1 else None
+
+
 def _comment_id(value: Any) -> int | None:
     """A comment id read exactly, or None: a positive integer, never a
     bool. A bool or a word in the id's place was reported as the comment
@@ -264,7 +272,8 @@ def _slopbot_comments(repo: str, number: int) -> list[Json]:
 def _summary(repo: str, pr: Mapping[str, Any]) -> Json:
     body = pr.get("body") if isinstance(pr.get("body"), str) else ""
     user = pr.get("user") if isinstance(pr.get("user"), Mapping) else {}
-    pr = {**pr, "title": _submission_text(pr.get("title")),
+    pr = {**pr, "number": _submission_number(pr.get("number")),
+          "title": _submission_text(pr.get("title")),
           "html_url": _submission_text(pr.get("html_url")),
           "state": _submission_text(pr.get("state")),
           "created_at": _submission_text(pr.get("created_at")),
@@ -297,7 +306,7 @@ def submissions(state: str, max_results: int, repo: str | None = None) -> Json:
         for repo in repos:
             query = [("state", state), ("per_page", str(max_results)), ("sort", "updated"), ("direction", "desc")]
             for pr in client.github_get(f"/repos/{repo}/pulls", query) or []:
-                if isinstance(pr, Mapping) and isinstance(pr.get("number"), int):
+                if isinstance(pr, Mapping) and _submission_number(pr.get("number")) is not None:
                     found.append((repo, pr))
         found.sort(key=lambda item: str(item[1].get("updated_at") or ""), reverse=True)
         out = []
