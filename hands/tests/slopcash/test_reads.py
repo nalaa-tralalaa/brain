@@ -111,6 +111,19 @@ class RevisionsTest(Scratch):
         self.assertEqual(out["revisions"][0], {"revision": 3, "created_at": "t3", "reason": "vault", "manifest_sha256": "c"})
 
 
+    def test_a_revision_field_that_is_not_its_shape_reads_as_absent(self):
+        self.slop.route("GET", "/api/v1/project-revisions", {"schemaVersion": "1", "revisions": [
+            {"projectId": PROJECT, "revision": True, "manifestSha256": "x", "reason": "r", "createdAt": "t"},
+            {"projectId": PROJECT, "revision": 2, "manifestSha256": "b", "reason": "edit", "createdAt": "t2"},
+            {"projectId": PROJECT, "revision": "9", "manifestSha256": {"sha": "y"}, "reason": 5, "createdAt": "t9"},
+            {"projectId": PROJECT, "revision": 5, "manifestSha256": "e", "reason": "vault", "createdAt": "t5"},
+        ]})  # fmt: skip
+        out = reads.revisions(None)
+        self.assertEqual([r["revision"] for r in out["revisions"]], [5, 2, None, None])
+        self.assertEqual(out["revisions"][2], {"revision": None, "created_at": "t", "reason": "r", "manifest_sha256": "x"})
+        self.assertEqual(out["revisions"][3], {"revision": None, "created_at": "t9", "reason": None, "manifest_sha256": None})
+
+
 class SubmissionsTest(Scratch):
     def setUp(self):
         super().setUp()
