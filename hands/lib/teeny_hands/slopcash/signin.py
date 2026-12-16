@@ -21,6 +21,7 @@ a file, stdout, a log or an error; only the authorization URL is shown.
 
 from __future__ import annotations
 
+import ipaddress
 import re
 import sys
 import time
@@ -64,6 +65,32 @@ class Session:
         return client.site().call(method, path, body=body, auth=False, headers=headers)
 
 
+def _canonical_host(host: str) -> bool:
+    """The host, only in the one spelling a browser reads as written.
+
+    A browser normalizes a numeric host it accepts: `0x7f.1`, `127.1`,
+    `0177.0.0.1` and `2130706433` are all 127.0.0.1 to it, while urlsplit
+    reports the literal text, so the shown link is not the plain host it
+    appears to be. Only a canonical hostname, a canonical dotted-quad
+    IPv4 (four decimal octets, no leading zeros), or a canonical IPv6
+    (the compressed form `ipaddress` prints, which urlsplit has already
+    unbracketed) is plain; a host ending in a number is a numeric
+    spelling a browser reads as an IPv4 attempt, never as a hostname.
+    """
+    if ":" in host:
+        try:
+            return host == str(ipaddress.IPv6Address(host))
+        except ValueError:
+            return False
+    labels = host.split(".")
+    if len(labels) == 4 and all(len(label) <= 3 and label.isascii() and label.isdigit() and str(int(label)) == label and int(label) <= 255 for label in labels):
+        return True
+    last = labels[-1]
+    if last.isdigit() or re.fullmatch(r"0x[0-9a-f]+", last):
+        return False
+    return len(host) <= 253 and all(re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", label) for label in labels)
+
+
 def _shown(url: Any) -> str:
     """The authorization URL, only if it is a plain https link to show."""
     if isinstance(url, str) and "\\" not in url and not any(c.isspace() or ord(c) < 32 or 0x7F <= ord(c) <= 0x9F or unicodedata.category(c) in ("Cf", "Zl", "Zp") for c in url):
@@ -72,13 +99,15 @@ def _shown(url: Any) -> str:
         ok_scheme = parts.scheme == "https" or (parts.scheme == "http" and host in _LOCAL)
         # A browser reads some spellings differently from urlsplit: a
         # %-encoded host decodes to another host (or to no host a browser
-        # accepts), a backslash ends the host, and a port past 65535 or
-        # spelled in letters is refused. None of those is a plain link.
+        # accepts), a backslash ends the host, a port past 65535 or
+        # spelled in letters is refused, and a non-canonical numeric
+        # host is normalized to another address. None of those is a
+        # plain link.
         try:
             port_ok = parts.port is None or 0 <= parts.port <= 65535
         except ValueError:
             port_ok = False
-        if ok_scheme and host and "%" not in host and port_ok and parts.username is None and parts.password is None:
+        if ok_scheme and host and "%" not in host and _canonical_host(host) and port_ok and parts.username is None and parts.password is None:
             return url
     raise hand.HandError("slop.cash identity sent no usable sign-in link")
 
