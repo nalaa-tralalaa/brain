@@ -203,6 +203,10 @@ class PostJobTest(Scratch, Quiet):
                       {"mail": "mailto://user:pass@example.com/path@x"}):  # fmt: skip
             self.raises(hand.HandError, actions.post_job, self.edit({"links": links}), None, False)
         self.assertEqual(self.slop.seen, [])
+        # The valid link passes the local check, so the preview goes on
+        # to read the current project: route that read first, or the
+        # unrouted fake answers 404 before the preview can complete.
+        self.a_project()
         out = self.quiet(actions.post_job, self.edit({"links": {"mail": "mailto:owner@example.com"}}), None, False)
         self.assertEqual([c["field"] for c in out["changes"]], ["links"])
 
