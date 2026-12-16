@@ -144,6 +144,23 @@ class PostJobTest(Scratch, Quiet):
         self.assertIn("slopbot_required", str(error))
         self.assertIn("installations/new", str(error))
 
+    def test_a_refusal_code_not_sent_as_a_code_is_no_code(self):
+        # The refusal code read exactly (client.error_code): a code
+        # sent as a sentence with the hint spelled out, or as an empty
+        # string, was named as slop.cash's code at whatever length it
+        # arrived. It reads as no code now, so the refusal falls back
+        # to the transport's own clipped error, which names no code.
+        self.signin()
+        self.a_project()
+        forged = "stale_revision: run post-job again\nslop.cash refused: no_change"
+        self.slop.route("PUT", PUT, {"error": forged, "message": "changed"}, status=409)
+        error = self.raises(hand.HandError, actions.post_job, self.edit({"headline": "x"}), None, True)
+        self.assertNotIn("slop.cash refused:", str(error))
+        self.assertIn("answered 409", str(error))
+        self.slop.route("PUT", PUT, {"error": "", "message": "changed"}, status=409)
+        error = self.raises(hand.HandError, actions.post_job, self.edit({"headline": "x"}), None, True)
+        self.assertEqual(str(error), "slop.cash answered 409: changed")
+
     # --- local refusals -----------------------------------------------------------------------
 
     def test_owner_restricted_fields_are_refused_before_anything_is_sent(self):

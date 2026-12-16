@@ -106,9 +106,18 @@ def repo(value: Any) -> str:
     return value
 
 
+_ERROR_CODE = re.compile(r"[a-z][a-z0-9_]{0,63}")
+
+
 def error_code(error: RestError) -> str | None:
-    """slop.cash's own error code (`{"error": code, "message": ...}`)."""
+    """slop.cash's own error code (`{"error": code, "message": ...}`), read
+    exactly: the lowercase snake_case token slop.cash sends, or None. A
+    code sent as a sentence with a hint spelled out, as words, as an
+    empty string or as a newline with a second line after it was named
+    as the code it is not, at whatever length it arrived; a code in
+    slop.cash's shape that this code does not know still reads as
+    itself."""
     body = error.body
-    if isinstance(body, dict) and isinstance(body.get("error"), str):
+    if isinstance(body, dict) and isinstance(body.get("error"), str) and _ERROR_CODE.fullmatch(body["error"]):
         return body["error"]
     return None
