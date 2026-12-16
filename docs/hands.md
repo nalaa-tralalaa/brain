@@ -1545,7 +1545,10 @@ Contributors open pull requests against the repository and Slopbot
 (`slopdotcash[bot]`) reviews each one in a comment. The hand holds no key,
 because slop.cash has none by design. Reads are public. `GITHUB_TOKEN` is
 optional, only raises GitHub's read rate limit, and is sent only to
-`api.github.com`. Posting a review comment on GitHub stays with
+`api.github.com`. GitHub's listings (pull requests, Slopbot's comments, statuses and
+check runs) count only as the list sent: a listing sent as a number,
+true, an object or a word reads as no entries rather than crashing
+the read. Posting a review comment on GitHub stays with
 `hands/gh comment`.
 
 | Verb | | Does |
