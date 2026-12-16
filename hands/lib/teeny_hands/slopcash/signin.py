@@ -73,7 +73,7 @@ def _canonical_host(host: str, bracketed: bool) -> bool:
     reports the literal text, so the shown link is not the plain host it
     appears to be. Only a canonical hostname, a canonical dotted-quad
     IPv4 (four decimal octets, no leading zeros), or a canonical IPv6
-    (the compressed form `ipaddress` prints, which urlsplit has already
+    (the spelling a browser serializes, which urlsplit has already
     unbracketed) is plain; a host ending in a number is a numeric
     spelling a browser reads as an IPv4 attempt, never as a hostname
     (a bare `0x` is the number 0: `1.0x` opens 1.0.0.0). A bracketed
@@ -82,7 +82,7 @@ def _canonical_host(host: str, bracketed: bool) -> bool:
     """
     if bracketed:
         try:
-            return host == str(ipaddress.IPv6Address(host))
+            return host == _ipv6_browser_form(ipaddress.IPv6Address(host))
         except ValueError:
             return False
     labels = host.split(".")
@@ -92,6 +92,30 @@ def _canonical_host(host: str, bracketed: bool) -> bool:
     if last.isdigit() or re.fullmatch(r"0x[0-9a-f]*", last):
         return False
     return len(host) <= 253 and all(re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", label) for label in labels)
+
+
+def _ipv6_browser_form(address: ipaddress.IPv6Address) -> str:
+    """The IPv6 spelling a browser serializes: lowercase hex pieces, the
+    longest run of two or more zero pieces compressed to `::`, the first
+    such run when two tie. Read off the exploded pieces, never off
+    `str(address)`: `ipaddress` prints an IPv4-mapped address dotted
+    (`::ffff:127.0.0.1`) on some runtimes where a browser prints the hex
+    pieces (`::ffff:7f00:1`), so the printed form would call the dotted
+    spelling plain and the browser's own spelling not."""
+    pieces = [int(piece, 16) for piece in address.exploded.split(":")]
+    best_start, best_len, run_start = -1, 1, None
+    for index, piece in enumerate([*pieces, 1]):
+        if piece == 0 and run_start is None:
+            run_start = index
+        elif piece != 0 and run_start is not None:
+            if index - run_start > best_len:
+                best_start, best_len = run_start, index - run_start
+            run_start = None
+    if best_start < 0:
+        return ":".join(f"{piece:x}" for piece in pieces)
+    head = ":".join(f"{piece:x}" for piece in pieces[:best_start])
+    tail = ":".join(f"{piece:x}" for piece in pieces[best_start + best_len:])
+    return f"{head}::{tail}"
 
 
 def _shown(url: Any) -> str:

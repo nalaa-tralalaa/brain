@@ -136,7 +136,10 @@ class SignInTest(Scratch):
         # not report, so the shown link is not the plain host it
         # appears to be. Only a canonical hostname, dotted-quad, or
         # IPv6 is plain; a bracketed host that is no IPv6, and a link
-        # urlsplit itself refuses, are no link either.
+        # urlsplit itself refuses, are no link either. An IPv4-mapped
+        # IPv6 is plain only in the hex pieces a browser serializes
+        # (::ffff:7f00:1): the dotted form ipaddress prints on some
+        # runtimes (::ffff:127.0.0.1) is a spelling no browser writes.
         for bad in ("https://0x7f.1/auth", "https://2130706433/auth", "https://127.1/auth",
                     "https://0177.0.0.1/auth", "https://127.0.0.01/auth", "https://0x7f000001/auth",
                     "https://3232235521/auth", "https://256.256.256.256/auth", "https://127.0.0.1./auth",
@@ -147,7 +150,8 @@ class SignInTest(Scratch):
             with self.assertRaises(hand.HandError, msg=bad):
                 signin._shown(bad)
         for good in ("https://127.0.0.1/auth", "https://192.168.0.1/auth", "http://[::1]:8080/auth",
-                     "https://[2001:db8::1]/auth", "https://123.example.com/auth"):
+                     "https://[2001:db8::1]/auth", "https://[::ffff:7f00:1]/auth",
+                     "https://123.example.com/auth"):
             self.assertEqual(signin._shown(good), good)
 
     def test_nothing_secret_is_written_to_disk(self):
