@@ -3227,7 +3227,10 @@ that is not an address, a bare string — is unreadable, and the scan fails
 with its cursor unmoved, to read the list again next time. It is never
 passed over: a token account passed over is one whose deposits the cursor
 then walks past, and a pubkey that is not an address is never handed to the
-RPC as one.
+RPC as one. On the first scan, that failure also records the boundary the
+scan started from — without counting as a scan — so the retry reads from
+the same boundary instead of one recomputed 30 days back, which would age
+a boundary deposit out of the window while the entry stays unreadable.
 
 **Dust.** Address poisoning sends a trifle (0.000001 SOL, a hundredth of a
 cent of USDC) from a lookalike of a real counterparty, the same first and

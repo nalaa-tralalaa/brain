@@ -355,6 +355,18 @@ def _save_cursor(conn, through: float) -> None:
                      (through, hand.now()))
 
 
+def _record_first_boundary(conn, since: float) -> None:
+    """The first scan's starting boundary, recorded without claiming a
+    scan ran: `updated_at` stays at the epoch, so the page still counts
+    inflows as unscanned. Without it the boundary is recomputed 30 days
+    back on every attempt, and a deposit at the first attempt's boundary
+    ages out of the window while the failure that stopped the scan
+    persists."""
+    with hand.transaction(conn):
+        conn.execute("INSERT OR IGNORE INTO wallet_scan (name, through, updated_at) VALUES ('inflows', ?, 0)",
+                     (since,))
+
+
 def scan() -> Json:
     """Records every deposit since the last scan; returns the new rows.
     Reads only: nothing is signed, and the core is asked only for the
@@ -365,7 +377,10 @@ def scan() -> Json:
     RATE_TRIES calls) or the budget ends keeps what it read, moves the cursor
     past it, and answers how many are `left` for the next scan
     (`rate_limited` when it was the RPC); only one that could read nothing
-    at all fails, and leaves the scan's record untouched. Any other failure
+    at all fails, and leaves the scan's record untouched — except that a
+    first scan stopped by an unreadable token-account list records the
+    boundary it started from, without claiming a scan ran, so the retry
+    reads from that boundary instead of a recomputed one. Any other failure
     moves the cursor past what was read, then is raised. A transaction read
     that was no deposit is kept in `wallet_scanned` until the cursor passes
     it, so a scan cut short inside one block second never reads it again."""
@@ -380,7 +395,12 @@ def scan() -> Json:
             since = _through(conn)
             found: dict[str, float] = {}
             truncated = False
-            for address in [own, *_token_accounts(cluster, own, mint, deadline)]:
+            try:
+                addresses = [own, *_token_accounts(cluster, own, mint, deadline)]
+            except hand.HandError:
+                _record_first_boundary(conn, since)
+                raise
+            for address in addresses:
                 sigs, more = _signatures(cluster, address, since, deadline)
                 truncated = truncated or more
                 for at, sig in sigs:

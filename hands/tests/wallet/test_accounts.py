@@ -458,6 +458,29 @@ class AccountsTest(Scratch):
         self.assertEqual(accounts.scan()["count"], 1)
         self.assertEqual([r["signature"] for r in self.rows()], [sig(1)])
 
+    def test_a_first_scan_stopped_by_an_unreadable_token_list_keeps_its_starting_boundary(self):
+        # No cursor yet, so the first boundary is 30 days back and is
+        # recomputed on every attempt. A token list the scan cannot name
+        # fails before any read; the boundary it started from is recorded
+        # without claiming a scan ran, so when the list recovers days
+        # later a deposit at that boundary is still read instead of
+        # aging out of the recomputed window.
+        self.deposit(1, T0 - 30 * DAY + HOUR, usdc_tx(STRANGER, 1_000_000))
+        self.chain.answers["getTokenAccountsByOwner"] = {"value": [{"pubkey": "not an address!!", "account": {}}]}
+        with self.assertRaises(hand.HandError):
+            accounts.scan()
+        conn = accounts.db()
+        try:
+            row = conn.execute("SELECT through, updated_at FROM wallet_scan WHERE name = 'inflows'").fetchone()
+        finally:
+            conn.close()
+        self.assertEqual(float(row["through"]), T0 - 30 * DAY)
+        self.assertEqual(float(row["updated_at"]), 0)
+        self.at(T0 + 2 * DAY)
+        self.chain.answers["getTokenAccountsByOwner"] = token_accounts(0, USDC_MAINNET)
+        self.assertEqual(accounts.scan()["count"], 1)
+        self.assertEqual([r["signature"] for r in self.rows()], [sig(1)])
+
     # --- the page ------------------------------------------------------------------------------
 
     def fill_week(self) -> None:
