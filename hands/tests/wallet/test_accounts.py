@@ -421,6 +421,38 @@ class AccountsTest(Scratch):
         self.assertEqual(accounts.scan()["count"], 1)
         self.assertEqual([r["signature"] for r in self.rows()], [sig(1)])
 
+    def test_a_balance_no_chain_sends_is_unreadable_not_a_deposit(self):
+        # A token amount is a u64 the RPC sends as plain digits and a
+        # lamport balance a u64 JSON number. Read with bare int(), a
+        # negative pre-balance minted a phantom deposit out of the
+        # subtraction (the paywall grants and refunds pay from this
+        # ledger), a float truncated, and a balance past int64 crashed
+        # the scan's insert instead of failing as unreadable.
+        phantom = usdc_tx(STRANGER, 0)
+        phantom["meta"]["preTokenBalances"][1]["uiTokenAmount"] = {"amount": "-1000000"}
+        with self.assertRaises(hand.HandError):
+            accounts.read_deposit(phantom, OWN, USDC_MAINNET)
+        for amount in (str(2**63), 1_000_000.0, True, "1_000_000", " 1000000", "+1000000"):
+            tx = usdc_tx(STRANGER, 0)
+            tx["meta"]["postTokenBalances"][1]["uiTokenAmount"] = {"amount": amount}
+            with self.subTest(amount=amount), self.assertRaises(hand.HandError):
+                accounts.read_deposit(tx, OWN, USDC_MAINNET)
+        sol = sol_tx(STRANGER, 0)
+        sol["meta"]["preBalances"] = [0, -10**9]
+        sol["meta"]["postBalances"] = [0, 0]
+        with self.assertRaises(hand.HandError):
+            accounts.read_deposit(sol, OWN, USDC_MAINNET)
+        sol["meta"]["preBalances"] = [0, 0]
+        sol["meta"]["postBalances"] = [0, 2**63]
+        with self.assertRaises(hand.HandError):
+            accounts.read_deposit(sol, OWN, USDC_MAINNET)
+        # And the scan records nothing from the phantom: unreadable, the
+        # same channel as a balance that does not parse at all.
+        self.deposit(1, T0 - HOUR, phantom)
+        with self.assertRaises(hand.HandError):
+            accounts.scan()
+        self.assertEqual(self.rows(), [])
+
     def test_the_per_run_cap_never_skips_a_transaction_sharing_the_last_ones_second(self):
         # Three transactions in one block second, the cap at two: the cursor
         # may not pass that second, or the third is never read.

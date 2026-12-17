@@ -3188,6 +3188,14 @@ asset) with its amount, sender and block time, and a category:
 | `bounty` | a bounty Teeny won (the operator's `tag`) |
 | `unclassified` | no team list is set: nothing is counted as earned |
 
+A balance in the transaction is read only as the whole number the chain
+sends (a token amount as plain digits, a lamport balance as a JSON number,
+neither negative nor past what the ledger can hold). A transaction whose
+balances are not that is unreadable, never a deposit read from the part
+that parses: a negative pre-balance would otherwise mint a phantom
+deposit out of the subtraction, and the paywall and refund paths spend
+from this ledger.
+
 A transaction is read at version 0, and again at the version the RPC names
 when it says the transaction is newer ("Transaction version (1) is not
 supported…"). One the RPC still answers with an error never stops the scan:

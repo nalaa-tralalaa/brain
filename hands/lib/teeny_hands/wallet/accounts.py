@@ -239,6 +239,36 @@ def _keys(tx: Mapping[str, Any]) -> list[Mapping[str, Any]]:
     return [k if isinstance(k, Mapping) else {"pubkey": str(k)} for k in keys]
 
 
+#: The largest balance a deposit read accepts. Token amounts and lamports
+#: are u64 on chain, and the ledger stores a leg's amount in a SQLite
+#: INTEGER, so a balance past int64 could not be recorded either: it is
+#: unreadable here, never a deposit read from the part that parses.
+_BALANCE_MAX = 2**63 - 1
+
+
+def _balance(value: object) -> int:
+    """One balance the RPC sent, as the whole number it is: a JSON number
+    or a plain ASCII digit string, neither negative nor past what the
+    chain and the ledger can hold. A negative read as int() would mint a
+    phantom deposit out of the subtraction (a pre-balance of -1000000
+    against a post-balance of 0 credits a dollar nobody sent, and the
+    paywall and refund paths spend from this ledger); a fraction
+    truncates; a bool is not an amount; a respelling int() still reads
+    (underscores, padding, a sign, another script's digits) is not a
+    shape the RPC sends. ValueError, for the callers' HandError channel."""
+    if isinstance(value, bool):
+        raise ValueError("a bool is not a balance")
+    if isinstance(value, int):
+        amount = value
+    elif isinstance(value, str) and value.isascii() and value.isdigit() and len(value) <= 19:
+        amount = int(value)
+    else:
+        raise ValueError("not a balance the RPC sends")
+    if not 0 <= amount <= _BALANCE_MAX:
+        raise ValueError("a balance past what the chain and the ledger can hold")
+    return amount
+
+
 def _token_deltas(tx: Mapping[str, Any], mint: str) -> dict[str, int]:
     meta = tx.get("meta") or {}
     out: dict[str, int] = {}
@@ -247,7 +277,7 @@ def _token_deltas(tx: Mapping[str, Any], mint: str) -> dict[str, int]:
             if not isinstance(row, Mapping) or row.get("mint") != mint:
                 continue
             try:
-                amount = int(row["uiTokenAmount"]["amount"])
+                amount = _balance(row["uiTokenAmount"]["amount"])
             except (KeyError, TypeError, ValueError):
                 raise hand.HandError("Solana RPC sent a token balance it could not read") from None
             owner = str(row.get("owner"))
@@ -262,7 +292,7 @@ def _lamport_deltas(tx: Mapping[str, Any]) -> dict[str, int]:
     for index, key in enumerate(_keys(tx)):
         if index < len(pre) and index < len(post):
             try:
-                out[str(key.get("pubkey"))] = int(post[index]) - int(pre[index])
+                out[str(key.get("pubkey"))] = _balance(post[index]) - _balance(pre[index])
             except (TypeError, ValueError):
                 raise hand.HandError("Solana RPC sent a balance it could not read") from None
     return out
