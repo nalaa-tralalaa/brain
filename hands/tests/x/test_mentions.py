@@ -96,6 +96,23 @@ class IngestTest(IngestBase):
         self.assertEqual((offers[0]["source"], offers[0]["key"]), ("x:mentions", "mentions"))
         self.assertEqual(offers[0]["payload"]["author"], "user8")
 
+    def test_a_post_whose_id_is_not_plain_digits_does_not_drop_the_page(self):
+        # X sends post ids as plain digits. int() raises on any other
+        # shape, and the sort ran before anything was stored, so one
+        # such post dropped the whole page and wedged the cursor on
+        # it. The genuine mentions beside it are stored and offered,
+        # and the cursor moves to the newest genuine id.
+        self.x.route(
+            "GET",
+            MENTIONS,
+            page(("12", "7", "gm teeny"), ("9x", "8", "wen moon"), ("11", "9", "hello")),
+        )
+        out = mentions.ingest()
+        self.assertEqual(out["new"], {"pending": 2})
+        self.assertEqual(out["cursor"], "12")
+        self.assertEqual(self.statuses(), {"11": "offered", "12": "offered"})
+        self.assertEqual(self.screened, ["11", "12"])
+
     def test_the_cursor_means_each_mention_is_read_once(self):
         self.x.route("GET", MENTIONS, page(("11", "8", "wen moon")))
         mentions.ingest()

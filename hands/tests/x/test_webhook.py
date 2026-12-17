@@ -254,6 +254,22 @@ class ScreenedWhereTheCoreIsTest(Scratch):
         self.assertNotEqual(self.row()["status"], "offered")
         self.assertNotIn("openhuman.inbound_offer", [c["method"] for c in core.calls])
 
+    def test_a_post_whose_id_is_not_plain_digits_is_not_queued_or_a_crash(self):
+        # queue_posts ordered by int(post id): a delivery carrying one
+        # id in any other shape raised before storing anything, so the
+        # genuine posts in the same delivery were never queued. They
+        # are queued now; the unreadable id is left out.
+        posts = [
+            {"id": "702", "text": "@tinyterminal_ hi", "authorId": "7"},
+            {"id": "7x2", "text": "@tinyterminal_ yo", "authorId": "8"},
+            {"id": " 703", "text": "@tinyterminal_ hey", "authorId": "9"},
+            {"id": "701", "text": "@tinyterminal_ gm", "authorId": "7"},
+        ]
+        counts = webhook.queue_posts(posts, ME)
+        self.assertEqual(counts, {"unscreened": 2})
+        self.assertEqual(self.row("701")["status"], "unscreened")
+        self.assertEqual(self.row("702")["status"], "unscreened")
+
     def test_queueing_does_not_wait_on_an_ingest_screening_under_its_lock(self):
         posts = webhook.posts_from_delivery(event("post.reply.create", "702", "7", "@tinyterminal_ hi"), "1000")
         started = time.monotonic()

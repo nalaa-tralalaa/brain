@@ -39,6 +39,20 @@ def _int(value: Any) -> int | None:
     return value if isinstance(value, int) and not isinstance(value, bool) else None
 
 
+def post_number(value: Any) -> int | None:
+    """A post id as the plain digits X sends it, or None.
+
+    X post ids are ASCII digit strings.  ``int()`` reads more than
+    that (surrounding space, a sign, underscores, other scripts'
+    digits) and raises on the rest, so a post whose id is spelled
+    any other way is unreadable, not a crash that drops every
+    genuine post beside it.
+    """
+    if isinstance(value, str) and value.isascii() and value.isdigit() and len(value) <= 20:
+        return int(value)
+    return None
+
+
 def _metrics(post_id: str, raw: Mapping[str, Any]) -> Json:
     """X's public counters. X has called a repost both things; either spelling
     is read. Impressions are the author's to see, so on somebody else's post

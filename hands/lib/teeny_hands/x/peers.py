@@ -50,7 +50,7 @@ from .. import hand, peerfile
 from . import cache, mentions, open_db
 from . import posting_rules as rules
 from .client import XApi, XError, XPaused, check_paused, number_setting
-from .model import Json, SearchOptions
+from .model import Json, SearchOptions, post_number
 
 PEERS_FILE = "brain/x-peers.txt"
 #: At most this many handles are read a call.
@@ -247,7 +247,12 @@ def _reused(conn: sqlite3.Connection, reuse_hours: float, max_age_hours: float, 
     # Newest first, then the per-peer cap, as a fresh read keeps them.
     kept: list[Json] = []
     per: dict[str, int] = {}
-    for post in sorted(posts, key=lambda p: int(p["id"]), reverse=True):
+    numbered = [
+        (number, post)
+        for post in posts
+        if (number := post_number(post.get("id"))) is not None
+    ]
+    for _, post in sorted(numbered, key=lambda item: item[0], reverse=True):
         author = str(post.get("authorUsername") or "").lower()
         if per.get(author, 0) >= per_peer:
             continue
@@ -314,7 +319,12 @@ def read(max_age_hours: float = 8.0, per_peer: int = 2, skip_quoted: bool = Fals
     per: dict[str, int] = {}
     kept: list[Json] = []
     seen: set[str] = set()
-    for post in sorted(found, key=lambda p: int(p["id"]), reverse=True):
+    numbered = [
+        (number, post)
+        for post in found
+        if (number := post_number(post.get("id"))) is not None
+    ]
+    for _, post in sorted(numbered, key=lambda item: item[0], reverse=True):
         author = str(post.get("authorUsername") or "").lower()
         if author not in wanted or post["id"] in seen:
             continue

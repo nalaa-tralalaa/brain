@@ -40,7 +40,7 @@ from .. import hand
 from . import cache, open_db
 from . import posting_rules as rules
 from .client import XApi, XError, XPaused, number_setting
-from .model import Json
+from .model import Json, post_number
 
 #: The source the core is configured to coalesce (`[inbound.sources."x:mentions"]`).
 SOURCE = "x:mentions"
@@ -243,6 +243,26 @@ def screen_queued(conn, counts: dict[str, int]) -> None:
             counts[status] += 1
 
 
+def _numbered(posts: list[Json]) -> list[tuple[int, Json]]:
+    """The posts whose id X spelled as plain digits, with that number.
+
+    A post with any other id shape cannot be ordered, stored under a
+    cursor X would accept, or read again by ``since_id``, so it is
+    left out instead of raising out of ``int()`` and dropping the
+    genuine posts read beside it.
+    """
+    return [
+        (number, post)
+        for post in posts
+        if (number := post_number(post.get("id"))) is not None
+    ]
+
+
+def _newest_id(posts: list[Json]) -> str | None:
+    numbered = _numbered(posts)
+    return max(numbered, key=lambda item: item[0])[1]["id"] if numbered else None
+
+
 def _set_cursor(conn, name: str, since_id: str | None, now: float) -> None:
     conn.execute(
         "INSERT INTO x_cursor (name, since_id, at) VALUES (?, ?, ?)"
@@ -388,8 +408,8 @@ def ingest(max_results: int | None = None, offer: bool = True, x: XApi | None = 
                     fresh = x.mentions_page(me["id"], since_id=fresh_since, max_results=wanted)
                     posts = list(fresh["posts"])
                     fresh_newest = fresh.get("newestId")
-                    if fresh_newest is None and posts:
-                        fresh_newest = max((p["id"] for p in posts), key=int)
+                    if post_number(fresh_newest) is None:
+                        fresh_newest = _newest_id(posts)
                     fresh_token = fresh.get("nextToken")
                     pages = 1
                     while fresh_token and pages < MAX_MENTION_PAGES - 1:
@@ -414,13 +434,15 @@ def ingest(max_results: int | None = None, offer: bool = True, x: XApi | None = 
                     page = x.mentions_page(me["id"], since_id=since_id, max_results=wanted, pagination_token=token)
                     posts.extend(page["posts"])
                     newest = page.get("newestId")
+                    if post_number(newest) is None:
+                        newest = None
                     token = page.get("nextToken")
                     if window_newest is None:
                         # `newest_id` can be absent even when the page
                         # brought posts back: fall back to the newest id
                         # on the page, or the window is saved empty and
                         # the next poll re-reads posts it already has.
-                        window_newest = newest or (max((p["id"] for p in posts), key=int) if posts else None)
+                        window_newest = newest if post_number(newest) is not None else _newest_id(posts)
                     if since_id is None:
                         # No cursor yet (see above): one page only — the
                         # tail stays unread, and the cursor moves to this
@@ -454,7 +476,8 @@ def ingest(max_results: int | None = None, offer: bool = True, x: XApi | None = 
                     _set_page(conn, None, None, now)
                     token = None
             cache.remember(posts)
-            for post in sorted(posts, key=lambda p: int(p["id"])):
+            numbered = _numbered(posts)
+            for _, post in sorted(numbered, key=lambda item: item[0]):
                 _store(conn, me, post, counts, now)
             if read_failed is not None:
                 # The read failed after storing what it brought back: the
@@ -477,7 +500,7 @@ def ingest(max_results: int | None = None, offer: bool = True, x: XApi | None = 
             else:
                 _set_page(conn, None, None, now)
                 if newest is None:
-                    newest = max((p["id"] for p in posts), key=int) if posts else None
+                    newest = _newest_id(posts)
                 if window_newest:
                     newest = window_newest
                 if newest:

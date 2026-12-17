@@ -194,7 +194,12 @@ def queue_posts(posts: list[Json], me: Mapping[str, Any]) -> dict[str, int]:
     conn = mentions._db()
     try:
         now = hand.now()
-        for post in sorted(posts, key=lambda p: int(p["id"])):
+        numbered = [
+            (number, post)
+            for post in posts
+            if (number := model.post_number(post.get("id"))) is not None
+        ]
+        for _, post in sorted(numbered, key=lambda item: item[0]):
             mentions._store(conn, me, post, counts, now, screen=False)
     finally:
         conn.close()
