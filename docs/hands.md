@@ -3917,6 +3917,14 @@ mint (6 decimals) that stands in for $TINY, which exists on mainnet only. Only
 `open` and `judge` may be a playbook's output, and an input runs only `status`
 and `announcements` (bin/lib/playbook.py).
 
+A pick names the reply it judged (`best_post_id`), and the draw pays that
+reply or none. A build from before picks named their reply reads the same
+ledger but pays the entry's current reply, so it must never draw or settle
+a round judged under the binding: during a fallback to such a build, keep
+draws and settlements paused for judged rounds (the scheduled `due` run
+included), or fall back only to a build that enforces the binding. Returning
+to a binding build does not revalidate an award an older build committed.
+
 **The chain step** (`giveaway/onchain.py`, signed in the core). The giveaway
 wallet is the core's Solana account index 1; its key never leaves the core, and
 it signs only under `[wallet_policy.accounts.solana_1]`, which

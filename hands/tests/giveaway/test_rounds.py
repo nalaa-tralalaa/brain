@@ -148,6 +148,20 @@ class JudgeTest(RoundCase):
         self.refused("stale_entry", {"round_id": 1, "entry_id": alice, "post_id": "999999",
                                      "reasons": "r", "text": "drop #1 alice"})
 
+    def test_the_judge_playbook_quotes_the_post_id_it_names(self):
+        # post_id travels as text end to end: an unquoted copy can lose
+        # digits in bin/act's jq pass and refuse an unchanged pick as stale.
+        playbook = (REPO / "brain" / "playbooks" / "giveaway-judge.md").read_text()
+        self.assertIn('"post_id": "<the winning entry\'s post_id>"', playbook)
+        self.at(DEADLINE + HOUR)
+        rounds.entries()
+        alice = self.entry_id("alice")
+        self.web.route("POST", "/2/tweets", {"data": {"id": "5100"}}, status=201)
+        out = rounds.judge({"round_id": 1, "entry_id": alice, "post_id": self.entry("alice")["post_id"],
+                            "reasons": "funniest", "text": "drop #1 best reply: @alice"})  # fmt: skip
+        self.assertEqual(out["winner"], "alice")
+        self.assertEqual(self.row()["best_post_id"], self.entry("alice")["post_id"])
+
     def test_the_pick_is_threaded_under_the_round_post(self):
         self.judged("alice")
         posted = self.web.requests("POST", "/2/tweets")[-1].json()
@@ -468,7 +482,10 @@ class DrawTest(RoundCase):
         if "gina" not in out["winners"]:
             conn = store.db()
             first = out["winners"][0]
-            conn.execute("UPDATE giveaway_rounds SET status = 'open', best_entry_id = ? WHERE id = 1", (self.entry_id(first),))
+            # a pick names its reply too: move both, as judge() records them
+            conn.execute("UPDATE giveaway_rounds SET status = 'open', best_entry_id = ?,"
+                         " best_post_id = (SELECT post_id FROM giveaway_entries WHERE id = ?) WHERE id = 1",
+                         (self.entry_id(first), self.entry_id(first)))  # fmt: skip
             conn.close()
             rounds.draw_round(1)
             gina = first
