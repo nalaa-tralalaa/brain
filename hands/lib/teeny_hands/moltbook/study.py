@@ -14,9 +14,11 @@
               repeat a claim or a format it can no longer see
   own_summary what Teeny's own writes of the last 7 and 14 days came to,
               per format and per submolt (posts) and per format (comments):
-              how many were measured, the median and best score, the median
-              comment count and the worst one; groups best first, so the
-              last is the one that did worst (`summary`, ledger only)
+              how many had a measured score, the median and best score, the
+              median comment count and the worst one; a write whose latest
+              row left its score unknown is counted apart as `unknown`,
+              never as a measured zero; groups best first, so the last is
+              the one that did worst (`summary`, ledger only)
 
 The feeds are read through `reads.feed` and the whole of `top` and
 `by_submolt` is cached STUDY_TTL (`moltbook_cache`, kind `study`), so a
@@ -78,6 +80,12 @@ def _when(value: Any) -> float | None:
 
 def _number(value: Any) -> int:
     return int(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else 0
+
+
+def _known(value: Any) -> int | None:
+    """A recorded measurement as an int, or None when the refresh could not
+    read it: unknown is not a measured zero."""
+    return int(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else None
 
 
 def _item(post: Mapping[str, Any]) -> Json:
@@ -207,8 +215,9 @@ def _median(values: list[int]) -> float | int:
 
 def _measured(conn, since: float) -> list[Json]:
     """Teeny's own posts and comments Moltbook accepted since `since`, each
-    with its latest measured score and comment count; `hidden` when that row
-    says Moltbook hides it."""
+    with its latest row's score and comment count, either of which stays
+    None when that row could not read it; `hidden` when that row says
+    Moltbook hides it."""
     counted = ",".join("?" * len(rules.COUNTED))
     rows = conn.execute(
         "SELECT w.*, m.score, m.comment_count, m.verification_status FROM ("
@@ -222,30 +231,40 @@ def _measured(conn, since: float) -> list[Json]:
         "  newest ON newest.kind = m.kind AND newest.target_id = m.target_id AND newest.checkpoint = m.checkpoint",
         (*rules.COUNTED, since, *rules.COUNTED, since),
     ).fetchall()
-    return [{**dict(r), "score": _number(r["score"]), "comment_count": _number(r["comment_count"]),
+    return [{**dict(r), "score": _known(r["score"]), "comment_count": _known(r["comment_count"]),
              "hidden": r["verification_status"] in HIDDEN} for r in rows]
 
 
 def _groups(writes: list[Json], key: str) -> list[Json]:
     """Per value of `key`: n, the median and best score, the median comment
     count and the worst write; best median first. Hidden writes are counted
-    apart (the challenge hid them, the writing did not fail)."""
+    apart (the challenge hid them, the writing did not fail), and so are
+    shown writes whose latest row left their score unknown (`unknown`):
+    n, the score median and best and the worst write come from the writes
+    with a known score, a measured 0 among them, and the comment median
+    from the writes with a known comment count."""
     buckets: dict[str, list[Json]] = {}
     for write in writes:
         buckets.setdefault(write.get(key) or UNTAGGED, []).append(write)
     out = []
     for name, items in buckets.items():
         shown = [w for w in items if not w["hidden"]]
-        group: Json = {key: name, "n": len(shown)}
+        scored = [w for w in shown if w["score"] is not None]
+        group: Json = {key: name, "n": len(scored)}
+        if len(scored) < len(shown):
+            group["unknown"] = len(shown) - len(scored)
         if len(shown) < len(items):
             group["hidden"] = len(items) - len(shown)
-        if shown:
-            scores = [w["score"] for w in shown]
-            worst = min(shown, key=lambda w: (w["score"], w["comment_count"]))
+        if scored:
+            scores = [w["score"] for w in scored]
+            worst = min(scored, key=lambda w: (w["score"],
+                                                w["comment_count"] if w["comment_count"] is not None else float("inf")))
             group.update(median_score=_median(scores), best_score=max(scores),
-                         median_comments=_median([w["comment_count"] for w in shown]),
                          worst={"id": worst["id"], "score": worst["score"],
                                 **({"title": worst["title"][:TITLE_CHARS]} if worst.get("title") else {})})
+        comments = [w["comment_count"] for w in shown if w["comment_count"] is not None]
+        if comments:
+            group["median_comments"] = _median(comments)
         out.append(group)
     return sorted(out, key=lambda g: (-g.get("median_score", -1), -g["n"], g[key]))
 
@@ -278,8 +297,10 @@ def summary_lines(got: Json | None = None) -> list[str]:
             if not groups:
                 continue
             key = "submolt" if by == "by_submolt" else "format"
-            parts = [f"{g[key]} n={g['n']}" + (f" med {g['median_score']} best {g['best_score']} cmt {g['median_comments']}"
-                                                if g["n"] else "") + (f" hidden {g['hidden']}" if g.get("hidden") else "")
+            parts = [f"{g[key]} n={g['n']}" + (f" med {g['median_score']} best {g['best_score']}" if g["n"] else "")
+                     + (f" cmt {g['median_comments']}" if "median_comments" in g else "")
+                     + (f" unknown {g['unknown']}" if g.get("unknown") else "")
+                     + (f" hidden {g['hidden']}" if g.get("hidden") else "")
                      for g in groups]
             worst = next((g for g in reversed(groups) if g["n"]), None)
             tail = ""

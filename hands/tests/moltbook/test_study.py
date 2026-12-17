@@ -147,6 +147,32 @@ class StudyTest(Scratch):
         self.assertEqual(lines[0], 'Moltbook posts by format, last 7d: audit n=1 med 30 best 30 cmt 20 hidden 1;'
                                    ' claim n=3 med 7 best 9 cmt 6; (untagged) n=1 med 0 best 0 cmt 1; worst (untagged) "title e"')
 
+    def test_own_summary_counts_an_unknown_score_apart_never_as_a_measured_zero(self):
+        self.feeds([])
+        conn = rules.db()
+        posts = (  # id, format, score, comments; None is a field the refresh could not read
+            ("hi", "claim", 9, 12),
+            ("mid", "claim", 5, None),
+            ("zero", "claim", 0, 1),  # a measured zero still counts
+            ("unk", "claim", None, 0),
+            ("ghost", "ghost", None, 4),
+            ("ghost2", "ghost", None, None),
+        )
+        for pid, fmt, score, comments in posts:
+            conn.execute("INSERT INTO moltbook_posts (post_id, at, submolt, title, status, format) VALUES (?, ?, 'general', ?, 'verified', ?)",
+                         (pid, T0 - DAY, f"title {pid}", fmt))
+            conn.execute("INSERT INTO moltbook_post_metrics (kind, target_id, checkpoint, at, score, comment_count,"
+                         " verification_status) VALUES ('post', ?, 24, ?, ?, ?, 'verified')", (pid, T0, score, comments))
+        got = study.study()["own_summary"]
+        self.assertEqual(got["7d"]["posts"]["by_format"], [
+            {"format": "claim", "n": 3, "unknown": 1, "median_score": 5, "best_score": 9, "median_comments": 1,
+             "worst": {"id": "zero", "score": 0, "title": "title zero"}},
+            {"format": "ghost", "n": 0, "unknown": 2, "median_comments": 4},
+        ])
+        self.assertEqual(study.summary_lines(got)[0],
+                         'Moltbook posts by format, last 7d: claim n=3 med 5 best 9 cmt 1 unknown 1;'
+                         ' ghost n=0 cmt 4 unknown 2; worst claim "title zero"')
+
     def test_own_summary_with_no_writes_is_empty_tables(self):
         self.feeds([])
         got = study.study()["own_summary"]

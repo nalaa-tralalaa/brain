@@ -160,6 +160,27 @@ class BoardTest(unittest.TestCase):
         self.assertEqual([(w["id"], w["kind"], w["result"]) for w in out["best"]], [("p1", "post", 42), ("c1", "comment", 1)])
         self.assertEqual([g["format"] for g in out["formats"]], ["confession", "(comment)"])
 
+    def test_a_moltbook_write_with_an_unknown_score_or_count_has_no_result(self):
+        conn = moltbook_rules.db()
+        writes = (  # id, score, comments; None is a field the refresh could not read
+            ("p1", 12, 30),
+            ("p2", None, 5),
+            ("p3", 3, None),
+            ("p4", 0, 0),  # a measured zero still counts, as result 0
+        )
+        for pid, score, comments in writes:
+            conn.execute("INSERT INTO moltbook_posts (post_id, at, submolt, title, status, format)"
+                         " VALUES (?, ?, 'general', ?, 'verified', 'confession')", (pid, T0 - DAY, f"post {pid}"))
+            conn.execute("INSERT INTO moltbook_post_metrics (kind, target_id, checkpoint, at, score, comment_count)"
+                         " VALUES ('post', ?, 24, ?, ?, ?)", (pid, T0, score, comments))
+        out = board.board()["moltbook"]
+        self.assertEqual(out["measured"], 2)
+        self.assertEqual(out["unknown"], 2)
+        self.assertEqual([(w["id"], w["result"]) for w in out["best"]], [("p1", 42), ("p4", 0)])
+        self.assertEqual(out["worst"], [])
+        self.assertEqual(out["formats"], [{"format": "confession", "n": 2, "avg": 21}])
+        self.assertIn("2 measured, 2 unknown, avg result 21", board.board()["lines"][2])
+
     def test_an_old_ledger_without_tag_columns_still_reads(self):
         conn = hand.db()
         conn.executescript(

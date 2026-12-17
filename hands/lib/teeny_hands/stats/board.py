@@ -25,7 +25,10 @@ result per format (the lab tag on the write; an untagged write counts under
 its kind, as `(reply)`). A write's result is one number:
 
   X         likes + replies + reposts + quotes (impressions shown beside it)
-  Moltbook  score + comment count
+  Moltbook  score + comment count; a write whose latest row left either
+            unknown has no result: it is left out of the best, worst and
+            averages and counted apart as `unknown`, never summed as a
+            measured zero
 
 Reads only. A table that does not exist yet reads as empty.
 """
@@ -203,10 +206,18 @@ def x_writes(conn: sqlite3.Connection, since: float, until: float | None = None)
 
 def moltbook_writes(conn: sqlite3.Connection, since: float, until: float | None = None) -> list[Json]:
     """Own Moltbook posts and comments written in [since, until) with their
-    latest measured row; unmeasured ones are left out."""
+    latest measured row; unmeasured ones are left out, and so are writes
+    whose latest row left their score or comment count unknown (they have
+    no result to rank or average)."""
+    return _moltbook_writes(conn, since, until)[0]
+
+
+def _moltbook_writes(conn: sqlite3.Connection, since: float, until: float | None = None) -> tuple[list[Json], int]:
+    """`moltbook_writes`, with the writes left out for an unknown score or
+    comment count counted apart."""
     tables = _tables(conn)
     if "moltbook_post_metrics" not in tables:
-        return []
+        return [], 0
     until = until if until is not None else hand.now() + DAY
     parts, params = [], []
     if "moltbook_posts" in tables:
@@ -225,7 +236,7 @@ def moltbook_writes(conn: sqlite3.Connection, since: float, until: float | None 
         )
         params += [since, until]
     if not parts:
-        return []
+        return [], 0
     rows = conn.execute(
         "SELECT w.*, m.checkpoint, m.score, m.comment_count FROM (" + " UNION ALL ".join(parts) + ") w"
         " JOIN moltbook_post_metrics m ON m.kind = w.kind AND m.target_id = w.id"
@@ -234,11 +245,12 @@ def moltbook_writes(conn: sqlite3.Connection, since: float, until: float | None 
         " ORDER BY w.at DESC",
         params,
     ).fetchall()
+    known = [r for r in rows if r["score"] is not None and r["comment_count"] is not None]
     return [
         {"id": r["id"], "kind": r["kind"], "format": r["format"], "experiment": r["experiment"], "text": _cut(r["text"]),
-         "result": int(r["score"] or 0) + int(r["comment_count"] or 0), "checkpoint": r["checkpoint"], "at": r["at"]}
-        for r in rows
-    ]
+         "result": int(r["score"]) + int(r["comment_count"]), "checkpoint": r["checkpoint"], "at": r["at"]}
+        for r in known
+    ], len(rows) - len(known)
 
 
 def written(conn: sqlite3.Connection, surface: str, since: float, until: float) -> list[Json]:
@@ -298,11 +310,13 @@ def rank(writes: Iterable[Json], top: int = TOP) -> tuple[list[Json], list[Json]
     return best, list(reversed(rest))[:top]
 
 
-def _surface(writes: list[Json]) -> Json:
+def _surface(writes: list[Json], unknown: int = 0) -> Json:
     best, worst = rank(writes)
     shown = lambda w: {k: v for k, v in w.items() if v is not None and k != "at"}  # noqa: E731
     out: Json = {"measured": len(writes), "best": [shown(w) for w in best], "worst": [shown(w) for w in worst],
                  "formats": by_format(writes)}
+    if unknown:
+        out["unknown"] = unknown
     if writes:
         out["avg"] = _num(sum(w["result"] for w in writes) / len(writes))
     return out
@@ -317,12 +331,13 @@ def _line(text: str) -> str:
 
 
 def _surface_line(name: str, days: int, surface: Json) -> str:
+    unknown = f", {surface['unknown']} unknown" if surface.get("unknown") else ""
     if not surface["measured"]:
-        return f"{name} last {days}d: nothing measured yet."
+        return f"{name} last {days}d: nothing measured yet{unknown}."
     best = surface["best"][0]
     formats = ", ".join(f"{g['format']} {g['avg']} ({g['n']})" for g in surface["formats"][:4])
     return _line(
-        f"{name} last {days}d: {surface['measured']} measured, avg result {surface['avg']};"
+        f"{name} last {days}d: {surface['measured']} measured{unknown}, avg result {surface['avg']};"
         f" best {format_key(best)} {best['result']} \"{best['text'][:50]}\"; by format: {formats}"
     )
 
@@ -333,7 +348,7 @@ def board(days: int = 7) -> Json:
         since = hand.now() - days * DAY
         people = audience(conn)
         x = _surface(x_writes(conn, since))
-        moltbook = _surface(moltbook_writes(conn, since))
+        moltbook = _surface(*_moltbook_writes(conn, since))
         daily = moltbook_daily(conn)
     finally:
         conn.close()
