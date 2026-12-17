@@ -675,10 +675,22 @@ def page(days: int = 7) -> Json:
 
     conn = db()
     try:
-        rows = [dict(r) for r in conn.execute("SELECT * FROM wallet_inflows WHERE at > ? AND at <= ? ORDER BY at, id", (since, until))]
-        unreadable = conn.execute("SELECT COUNT(*) AS n FROM wallet_unreadable WHERE at > ? AND at <= ?", (since, until)).fetchone()["n"]
-        cursor = conn.execute("SELECT through, updated_at FROM wallet_scan WHERE name = 'inflows'").fetchone()
-        bought = store.bought_since(conn, since) - store.bought_since(conn, until)
+        # One read snapshot for every ledger read below. The connection is
+        # autocommit, so separate reads could straddle a retry committing
+        # between them: the inflow rows read before it landed, the
+        # unreadable count after its row was deleted, and the page would
+        # call itself complete over a deposit it never listed, which
+        # close() would then freeze. A deferred BEGIN pins the snapshot
+        # at the first read, so the deposit is either listed or still
+        # counted unreadable; writers are not blocked (WAL).
+        conn.execute("BEGIN")
+        try:
+            rows = [dict(r) for r in conn.execute("SELECT * FROM wallet_inflows WHERE at > ? AND at <= ? ORDER BY at, id", (since, until))]
+            unreadable = conn.execute("SELECT COUNT(*) AS n FROM wallet_unreadable WHERE at > ? AND at <= ?", (since, until)).fetchone()["n"]
+            cursor = conn.execute("SELECT through, updated_at FROM wallet_scan WHERE name = 'inflows'").fetchone()
+            bought = store.bought_since(conn, since) - store.bought_since(conn, until)
+        finally:
+            conn.execute("ROLLBACK")
     finally:
         conn.close()
     scanned = float(cursor["through"]) if cursor else None

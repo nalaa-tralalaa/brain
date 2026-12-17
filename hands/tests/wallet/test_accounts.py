@@ -653,6 +653,51 @@ class AccountsTest(Scratch):
         accounts.scan()
         self.assertTrue(accounts.page(7)["complete"])
 
+    def test_a_retry_landing_mid_page_cannot_hide_the_deposit_from_both_reads(self):
+        # page() reads the inflow rows, then counts the unreadable ones.
+        # A retry committing between the two (the deposit recorded, its
+        # unreadable row deleted) must not leave the deposit in neither:
+        # the page reads one snapshot, so it stays incomplete, and the
+        # next page lists the deposit and completes.
+        bad = usdc_tx(STRANGER, 1_000_000)
+        bad["meta"]["postTokenBalances"][1]["uiTokenAmount"] = {"amount": "lots"}
+        self.deposit(1, T0 - HOUR, bad)
+        with self.assertLogs("teeny_hands.wallet.accounts", "WARNING"):
+            accounts.scan()
+        real_db = accounts.db
+        ledger = self.ledger
+        landed = []
+
+        class MidPageRetry:
+            # The page's connection, with the retry landing just before
+            # its unreadable count is read.
+            def __init__(self, conn):
+                self._conn = conn
+
+            def execute(self, sql, *args):
+                if not landed and "wallet_unreadable" in sql and "COUNT" in sql:
+                    landed.append(True)
+                    ledger.txs[sig(1)] = usdc_tx(STRANGER, 1_000_000)
+                    accounts.scan()
+                return self._conn.execute(sql, *args)
+
+            def close(self):
+                self._conn.close()
+
+        def db():
+            conn = real_db()
+            return conn if landed else MidPageRetry(conn)
+
+        with mock.patch.object(accounts, "db", db):
+            got = accounts.page(7)
+        self.assertEqual(landed, [True])
+        self.assertFalse(got["complete"])
+        self.assertEqual(got["incomplete"], ["inflows (1 unreadable)"])
+        self.assertEqual(got["inflows"], [])
+        after = accounts.page(7)
+        self.assertTrue(after["complete"])
+        self.assertEqual([row["signature"] for row in after["inflows"]], [sig(1)])
+
     # --- closing the week ----------------------------------------------------------------------
 
     def test_the_week_is_closed_once_on_a_monday(self):

@@ -3208,7 +3208,10 @@ it is passed over (the cursor goes past it), kept in `wallet_unreadable`
 with the error, logged, counted as `unreadable` in the scan's and `watch`'s
 output, and read again on the next scans, 3 reads in all. While one is still
 unread inside a page's window the page is incomplete (`inflows (N unreadable)`),
-so the week is not closed over a deposit no scan has recorded yet. An RPC that
+so the week is not closed over a deposit no scan has recorded yet. The page
+reads its ledger rows, the unreadable count and the scan cursor from one
+database snapshot, so a retry landing while the page is being read cannot
+hide a deposit from both reads. An RPC that
 cannot be reached at all ends the scan with the cursor moved past what it had read,
 for the next to go on from there.
 
