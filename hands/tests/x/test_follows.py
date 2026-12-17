@@ -145,6 +145,22 @@ class FollowEventsTest(Deliveries):
         self.post(follow_event("follow.unfollow", FREN, TEENY, at="2026-10-11T00:00:00.000+14:00"))
         self.assertEqual(follows.follow_state(["7"]), {"7": False})
 
+    def test_a_replayed_respelled_follow_cannot_undo_a_later_unfollow(self):
+        # A follow whose stamp X never sends stands at its arrival. The
+        # same delivery again is the same event, not a newer one: it
+        # keeps its first arrival, so a replay after a real unfollow
+        # cannot restore the follow it already lost to.
+        self.at(1791417600.0)  # 2026-10-08T00:00:00Z
+        follow = follow_event("follow.follow", FREN, TEENY, at="2026-10-08T00:00:00+00:00")
+        self.post(follow)
+        self.assertEqual(follows.follow_state(["7"]), {"7": True})
+        self.at(1791417660.0)  # 2026-10-08T00:01:00Z
+        self.post(follow_event("follow.unfollow", FREN, TEENY, at="2026-10-08T00:01:00Z"))
+        self.assertEqual(follows.follow_state(["7"]), {"7": False})
+        self.at(1791417720.0)  # 2026-10-08T00:02:00Z: the identical delivery again
+        self.post(follow)
+        self.assertEqual(follows.follow_state(["7"]), {"7": False})
+
     def test_an_event_time_is_read_only_in_the_stamp_x_sends(self):
         self.assertEqual(follows._epoch("2026-10-07T19:17:36.304Z"), 1791400656.304)
         self.assertEqual(follows._epoch("2026-10-08T00:00:00Z"), 1791417600.0)

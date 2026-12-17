@@ -285,7 +285,9 @@ event newer than the last it took (`event_at`), so a replayed follow cannot
 undo a later unfollow. An event's time is read only as the stamp X sends, a
 full UTC timestamp ending in Z and not dated ahead of its arrival; any
 other spelling stands at the arrival time, so a future or respelled stamp
-cannot freeze a row against every later event. The account's own follows of others are dropped.
+cannot freeze a row against every later event. The same delivery again is
+the same event: it keeps its first arrival, so a replayed follow cannot
+undo the unfollow that followed it. The account's own follows of others are dropped.
 `teeny_hands.x.follows.follow_state(ids)` reads only that table:
 `{id: True | False | None}`, None for an account with no event seen (it
 followed before the subscription, or never). None of this reads X; a

@@ -41,6 +41,10 @@ CREATE TABLE IF NOT EXISTS x_follows (
     verified        INTEGER,
     updated_at      REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS x_follow_events (
+    event_key TEXT PRIMARY KEY,
+    at        REAL NOT NULL
+);
 """
 
 
@@ -106,6 +110,13 @@ def from_delivery(delivery: Any, me_id: str) -> list[Json]:
     if at is None or at > hand.now() + 300:
         at = hand.now()
     event: Json = {"kind": data["event_type"], "userId": str(follower), "at": at}
+    # The delivery's identity, kept beside the time it was given: an
+    # event whose stamp stood at its arrival would otherwise take a
+    # fresher arrival on every replay and outrank the events between.
+    uuid, stamp = data.get("event_uuid"), data.get("created_at")
+    if isinstance(uuid, str) and uuid or isinstance(stamp, str) and stamp:
+        event["key"] = "\n".join((uuid if isinstance(uuid, str) else "", data["event_type"],
+                                  stamp if isinstance(stamp, str) else ""))
     metrics = source.get("public_metrics") if isinstance(source.get("public_metrics"), Mapping) else {}
     for key, value in (
         ("username", source.get("username")),
@@ -128,6 +139,17 @@ def record(events: Iterable[Mapping[str, Any]]) -> dict[str, int]:
         for event in events:
             at = float(event["at"])
             following = event["kind"] == FOLLOW
+            if event.get("key") is not None:
+                # The same delivery again is the same event: it keeps
+                # the time of its first arrival, so a replay cannot
+                # outrank the events that followed it.
+                seen = conn.execute("SELECT at FROM x_follow_events WHERE event_key = ?",
+                                    (event["key"],)).fetchone()
+                if seen is not None:
+                    at = seen["at"]
+                else:
+                    conn.execute("INSERT INTO x_follow_events (event_key, at) VALUES (?, ?)",
+                                 (event["key"], at))
             row = conn.execute("SELECT event_at FROM x_follows WHERE user_id = ?", (event["userId"],)).fetchone()
             if row is not None and row["event_at"] >= at:
                 counts["stale"] += 1
