@@ -80,6 +80,24 @@ def _number(value: Any) -> int:
     return int(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else 0
 
 
+def _known_number(value: Any) -> int | None:
+    """A count the payload actually sent; absent or unreadable stays None,
+    never the measured zero `_number` would invent."""
+    return int(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else None
+
+
+def _feed_score(post: Mapping[str, Any]) -> int | None:
+    """A feed post's score: its `score`, else upvotes minus downvotes (the
+    shape `metrics._score` already reads), else None when the feed sent
+    neither -- unknown, not a measured 0."""
+    score = _known_number(post.get("score"))
+    if score is None:
+        up, down = _known_number(post.get("upvotes")), _known_number(post.get("downvotes"))
+        if up is not None:
+            score = up - (down or 0)
+    return score
+
+
 def _item(post: Mapping[str, Any]) -> Json:
     content = post.get("content")
     return {
@@ -87,8 +105,8 @@ def _item(post: Mapping[str, Any]) -> Json:
         "title": post.get("title"),
         "submolt": reads._name(post.get("submolt")),
         "author": reads._name(post.get("author")),
-        "score": _number(post.get("score")),
-        "comment_count": _number(post.get("comment_count")),
+        "score": _feed_score(post),
+        "comment_count": _known_number(post.get("comment_count")),
         "created_at": post.get("created_at"),
         "content": content[:CONTENT_CHARS] if isinstance(content, str) else None,
     }
@@ -97,13 +115,26 @@ def _item(post: Mapping[str, Any]) -> Json:
 def _best(posts: list[Any], since: float, count: int) -> list[Json]:
     seen: dict[Any, Json] = {}
     for post in posts:
-        if not isinstance(post, Mapping) or post.get("id") is None or post["id"] in seen:
+        if not isinstance(post, Mapping) or post.get("id") is None:
             continue
         created = _when(post.get("created_at"))
         if created is None or created < since:
             continue
-        seen[post["id"]] = _item(post)
-    return sorted(seen.values(), key=lambda p: -p["score"])[:count]
+        item = _item(post)
+        held = seen.get(post["id"])
+        if held is None:
+            seen[post["id"]] = item
+        else:
+            # The same post arrives from both sorts; a measured reading
+            # from either feed governs over an unread one.
+            if held["score"] is None and item["score"] is not None:
+                held["score"] = item["score"]
+            if held["comment_count"] is None and item["comment_count"] is not None:
+                held["comment_count"] = item["comment_count"]
+    # Best by measured score; a post whose score no feed sent cannot be
+    # claimed best, so it ranks after every measured score, a measured 0
+    # and negatives included, and keeps its score null.
+    return sorted(seen.values(), key=lambda p: (p["score"] is None, -(p["score"] or 0)))[:count]
 
 
 def _read(api: RestApi | None) -> Json:

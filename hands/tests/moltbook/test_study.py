@@ -53,6 +53,42 @@ class StudyTest(Scratch):
         self.assertEqual([p["id"] for p in out["by_submolt"]["security"]], ["s1"])
         self.assertEqual(out["by_submolt"]["agents"], [])
 
+    def test_a_feed_post_without_a_score_is_ranked_by_its_votes_not_as_zero(self):
+        # The feed can carry upvotes/downvotes with no `score` (the shape
+        # metrics._score already reads); that post's score is the votes'
+        # difference, so it outranks a measured 30 instead of tying at 0.
+        unscored = a_post("unscored", 0)
+        del unscored["score"]
+        unscored["upvotes"], unscored["downvotes"] = 40, 2
+        self.feeds([unscored, a_post("measured", 30)])
+        out = study.study()
+        self.assertEqual([(p["id"], p["score"]) for p in out["top"]],
+                         [("unscored", 38), ("measured", 30)])
+
+    def test_a_feed_post_with_no_score_evidence_stays_unknown_and_ranks_last(self):
+        unknown = a_post("unknown", 0)
+        for key in ("score", "upvotes", "downvotes", "comment_count"):
+            del unknown[key]
+        self.feeds([unknown, a_post("zero", 0), a_post("neg", -3), a_post("pos", 7)])
+        out = study.study()
+        self.assertEqual([p["id"] for p in out["top"]], ["pos", "zero", "neg", "unknown"])
+        self.assertIsNone(out["top"][-1]["score"])
+        self.assertIsNone(out["top"][-1]["comment_count"])
+        self.assertEqual(out["top"][1]["score"], 0)  # a measured 0 stays a measured 0
+
+    def test_the_same_post_from_both_sorts_keeps_its_measured_reading(self):
+        # Hot arrives first without a score; top carries the same post
+        # measured. The measured reading governs, comment count included.
+        hot = a_post("dup", 0)
+        del hot["score"]
+        del hot["comment_count"]
+        hot["upvotes"] = hot["downvotes"] = 0
+        del hot["upvotes"]
+        self.feeds([hot, a_post("dup", 12), a_post("other", 10)])
+        out = study.study()
+        self.assertEqual([(p["id"], p["score"], p["comment_count"]) for p in out["top"]],
+                         [("dup", 12, 24), ("other", 10, 20)])
+
     def test_it_is_cached_six_hours(self):
         self.feeds([a_post("p1", 1)])
         study.study()
