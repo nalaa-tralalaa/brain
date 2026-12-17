@@ -310,6 +310,27 @@ class EligibilityTest(RoundCase):
                          "reply time is not an X time before the deadline")
         self.assertIsNone(reasons[self.entry_id("bob")])
 
+    def test_a_stale_entry_does_not_make_another_reply_a_duplicate(self):
+        # A stale entry is not entry evidence, so its text cannot be the
+        # earlier half of a duplicate pair either: a later reply that
+        # repeats it is judged on its own stamp, not on the stale row's.
+        text = "the quick brown fox jumps over the lazy dog tonight"
+        self.opened()
+        self.entrant(1, "alice", text=f"{text} {address(1)}")
+        self.entrant(2, "bob", text=f"{text} {address(2)}")
+        rounds.entries()
+        conn = store.db()
+        try:
+            conn.execute("UPDATE x_mentions SET created_at = '2020-01-01' WHERE id = ?",
+                         (self.entry("alice")["post_id"],))
+            conn.commit()
+            _, reasons, _ = rounds.screen(conn, store.get(conn, 1))
+        finally:
+            conn.close()
+        self.assertEqual(reasons[self.entry_id("alice")],
+                         "reply time is not an X time before the deadline")
+        self.assertIsNone(reasons[self.entry_id("bob")])
+
 
 class DrawTest(RoundCase):
     def drawn(self) -> dict:

@@ -14,7 +14,7 @@ Pick the one entry that best answers the prompt: the funniest, the sharpest or t
 
 Answer one object per item:
 
-{"action": "hand", "round_id": <the item's id>, "entry_id": <the winning entry_id>, "reasons": "why it won, a sentence or two", "text": "<the post>"}
+{"action": "hand", "round_id": <the item's id>, "entry_id": <the winning entry_id>, "post_id": <the winning entry's post_id>, "reasons": "why it won, a sentence or two", "text": "<the post>"}
 
 The post goes in the drop's own thread. It carries the item's `tag` exactly, names the winner as @handle, quotes or sums up their answer in a few words, and says why it won, in your voice (skills/hooks: this is the payoff, make it land). Do not say the amount is paid or sent: code pays it later, on chain, and the claim opens on the rewards page. Under 280 characters, no hashtags.
 

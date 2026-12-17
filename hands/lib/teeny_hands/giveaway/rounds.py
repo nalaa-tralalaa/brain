@@ -367,7 +367,9 @@ def screen(conn: sqlite3.Connection, row: sqlite3.Row) -> tuple[list[sqlite3.Row
                 if at is None or at >= row["deadline"]:
                     stale.add(entry["id"])
     facts = _facts(conn, entries)
-    dupes = eligibility.duplicates(dict(e) for e in entries)
+    # A stale entry is not entry evidence, so it cannot make another
+    # entrant's reply a duplicate either.
+    dupes = eligibility.duplicates(dict(e) for e in entries if e["id"] not in stale)
     first_by_address: dict[str, int] = {}
     reasons: dict[int, str | None] = {}
     me = publish.own_handle()
