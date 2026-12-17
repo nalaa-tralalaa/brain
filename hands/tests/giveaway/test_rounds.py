@@ -329,6 +329,17 @@ class DrawTest(RoundCase):
         with self.assertRaises(hand.Refused):
             rounds.settle_round(1)
 
+    def test_a_milestone_follower_count_that_is_not_a_plain_count_is_no_count(self):
+        # A fractional, negative, boolean or word count must not be read as
+        # the whole followers a milestone is decided by: 1000.9 is not the
+        # 1000th follower, and True is not one follower.
+        for value in (1000.9, 999.9, -5, True, "1000", 10**13, None):
+            with mock.patch("teeny_hands.stats.collect.get", return_value={"value": value}):
+                with self.assertRaises(hand.Refused, msg=repr(value)):
+                    rounds._followers()
+        with mock.patch("teeny_hands.stats.collect.get", return_value={"value": 1000}):
+            self.assertEqual(rounds._followers(), 1000)
+
 
 class SettleTest(RoundCase):
     def setUp(self):

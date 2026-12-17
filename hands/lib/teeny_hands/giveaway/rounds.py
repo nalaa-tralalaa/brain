@@ -148,7 +148,10 @@ def _followers() -> int:
         got = collect.get("x.followers")
     except hand.Refused:
         raise hand.Refused("a milestone needs today's x.followers from hands/stats, and there is none", rule="threshold") from None
-    return int(got["value"])
+    value = got.get("value") if isinstance(got, Mapping) else None
+    if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= 10**12:
+        raise hand.Refused("a milestone needs today's x.followers from hands/stats, and there is none", rule="threshold")
+    return value
 
 
 def _check_open(conn: sqlite3.Connection, body: Mapping[str, Any], the_caps: caps.Caps) -> Json:
