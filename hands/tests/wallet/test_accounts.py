@@ -163,6 +163,55 @@ class AccountsTest(Scratch):
         self.deposit(1, T0 - HOUR, usdc_tx(STRANGER, 1_000_000, signers=(OWN,)))
         self.assertEqual(accounts.scan()["count"], 0)
 
+    def test_account_keys_no_chain_sends_are_unreadable_not_a_signer(self):
+        # jsonParsed sends each account key as an object naming a Solana
+        # address and whether it signed, as a JSON boolean. Read by
+        # truthiness, a signer of "false" made Teeny the signer of a
+        # stranger's deposit, the scan recorded the transaction as read,
+        # and the cursor walked past the deposit for good; a signer of 0
+        # made Teeny's own payment a deposit it never received, and the
+        # paywall and refund paths spend from this ledger; a pubkey that
+        # is not an address was recorded as the sender "None". All are
+        # unreadable instead: the scan fails, nothing is recorded, and
+        # the next scan over readable keys records the deposit.
+        self.deposit(1, T0 - HOUR, usdc_tx(STRANGER, 1_000_000))
+        unreadable = (
+            [{"pubkey": STRANGER, "signer": True}, {"pubkey": OWN, "signer": "false"}],
+            [{"pubkey": OWN, "signer": 0}, {"pubkey": STRANGER, "signer": False}],
+            [{"pubkey": TEAM, "signer": "false"}, {"pubkey": STRANGER, "signer": True},
+             {"pubkey": OWN, "signer": False}],
+            [{"pubkey": STRANGER, "signer": "true"}, {"pubkey": OWN, "signer": False}],
+            [{"signer": True}, {"pubkey": OWN, "signer": False}],
+            [{"pubkey": 12345, "signer": True}, {"pubkey": OWN, "signer": False}],
+            [{"pubkey": STRANGER, "signer": True}, OWN],
+            [{"pubkey": OWN}, {"pubkey": STRANGER, "signer": True}],
+            "abc",
+            [],
+            None,
+        )
+        for keys in unreadable:
+            with self.subTest(keys=keys):
+                tx = usdc_tx(STRANGER, 1_000_000)
+                tx["transaction"]["message"]["accountKeys"] = keys
+                self.ledger.txs[sig(1)] = tx
+                with self.assertRaises(hand.HandError):
+                    accounts.scan()
+                self.assertEqual(self.rows(), [])
+        tx = usdc_tx(STRANGER, 1_000_000)
+        tx["transaction"] = ["not a transaction"]
+        self.ledger.txs[sig(1)] = tx
+        with self.assertRaises(hand.HandError):
+            accounts.scan()
+        self.assertEqual(self.rows(), [])
+        # Given readable keys, the next scan records the deposit the
+        # unreadable ones hid.
+        self.ledger.txs[sig(1)] = usdc_tx(STRANGER, 1_000_000)
+        self.assertEqual(accounts.scan()["count"], 1)
+        self.assertEqual([r["signature"] for r in self.rows()], [sig(1)])
+        # And a readable own signature still keeps Teeny's own
+        # transactions out, read directly.
+        self.assertEqual(accounts.read_deposit(usdc_tx(STRANGER, 1_000_000, signers=(OWN,)), OWN, USDC_MAINNET), [])
+
     def test_sol_is_recorded_in_sol_and_never_priced(self):
         self.deposit(1, T0 - HOUR, sol_tx(STRANGER, 250_000_000), to=OWN)
         accounts.scan()

@@ -3177,7 +3177,14 @@ here signs or moves anything.
 **The inflow ledger.** `inflows scan` reads the deposits to Teeny's own
 Solana address since its cursor (30 days back the first time): USDC to its
 token accounts and SOL to the address, from successful transactions Teeny did
-not sign. Each leg is one `wallet_inflows` row (unique on signature and
+not sign. A transaction's account keys are read only as the chain
+sends them: each names a Solana address and whether it signed, as a
+JSON boolean. Keys in any other shape are unreadable and the
+transaction is read again on the next scan, never a signer read by
+truthiness: a signer of "false" would make Teeny the signer of a
+stranger's deposit and the cursor would walk past it for good, and a
+signer of 0 would make Teeny's own payment a deposit it never
+received. Each leg is one `wallet_inflows` row (unique on signature and
 asset) with its amount, sender and block time, and a category:
 
 | Category | When |

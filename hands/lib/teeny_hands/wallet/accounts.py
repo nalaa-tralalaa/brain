@@ -235,8 +235,25 @@ def _token_accounts(cluster: str, owner: str, mint: str, deadline: float | None 
 
 
 def _keys(tx: Mapping[str, Any]) -> list[Mapping[str, Any]]:
-    keys = (((tx.get("transaction") or {}).get("message") or {}).get("accountKeys")) or []
-    return [k if isinstance(k, Mapping) else {"pubkey": str(k)} for k in keys]
+    """One transaction's account keys, as jsonParsed sends them: a
+    non-empty list of objects, each naming a Solana address and whether
+    it signed, as a JSON boolean. Anything else is unreadable, in the
+    same channel as a balance that cannot be read, and the transaction
+    is read again on the next scan. Read by truthiness, a signer of
+    "false" made Teeny the signer of a stranger's deposit and the scan
+    recorded it as read, its cursor walking past the deposit for good;
+    a signer of 0 made Teeny's own payment a deposit it never received,
+    and the paywall and refund paths spend from this ledger; a pubkey
+    that is not an address was recorded as the sender "None"."""
+    transaction = tx.get("transaction")
+    message = transaction.get("message") if isinstance(transaction, Mapping) else None
+    keys = message.get("accountKeys") if isinstance(message, Mapping) else None
+    if not isinstance(keys, list) or not keys:
+        raise hand.HandError("Solana RPC sent account keys it could not read")
+    for key in keys:
+        if not isinstance(key, Mapping) or not solana.is_address(key.get("pubkey")) or not isinstance(key.get("signer"), bool):
+            raise hand.HandError("Solana RPC sent account keys it could not read")
+    return list(keys)
 
 
 def _token_deltas(tx: Mapping[str, Any], mint: str) -> dict[str, int]:
