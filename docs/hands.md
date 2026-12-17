@@ -3188,6 +3188,15 @@ asset) with its amount, sender and block time, and a category:
 | `bounty` | a bounty Teeny won (the operator's `tag`) |
 | `unclassified` | no team list is set: nothing is counted as earned |
 
+A deposit's balances are read only in the shapes the chain sends them:
+one lamport balance per account key in each of the pre and post lists,
+each key and each counted token row naming a Solana address, in a meta
+object holding the lists. A transaction whose balances do not pair up
+that way is unreadable, never a deposit read from the part that pairs:
+a truncated balance list would otherwise drop a SOL deposit as the
+cursor walks past it, and a respelled owner would file the team's USDC
+as a tip.
+
 A transaction is read at version 0, and again at the version the RPC names
 when it says the transaction is newer ("Transaction version (1) is not
 supported…"). One the RPC still answers with an error never stops the scan:

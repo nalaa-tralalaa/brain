@@ -421,6 +421,63 @@ class AccountsTest(Scratch):
         self.assertEqual(accounts.scan()["count"], 1)
         self.assertEqual([r["signature"] for r in self.rows()], [sig(1)])
 
+    def test_a_deposit_whose_balances_do_not_pair_up_is_unreadable_not_dropped(self):
+        # The RPC sends one lamport balance per account key, token rows
+        # naming their mint and owner as addresses, and a meta object
+        # holding them. Read loosely, a postBalances list cut short
+        # truncated the pairing and Teeny's SOL counted as nothing, its
+        # own key respelled or missing bucketed the delta under a
+        # spelling no read matches, a team sender respelled filed its
+        # USDC as a tip, and a meta that is not an object crashed the
+        # read outside the unreadable channel. Each is unreadable here,
+        # read again on the next scan, never a deposit silently dropped
+        # as the cursor walks past it.
+        sol = sol_tx(STRANGER, 10**9)
+        sol["meta"]["postBalances"] = sol["meta"]["postBalances"][:1]
+        with self.assertRaises(hand.HandError):
+            accounts.read_deposit(sol, OWN, USDC_MAINNET)
+        sol = sol_tx(STRANGER, 10**9)
+        sol["meta"]["preBalances"] = [*sol["meta"]["preBalances"], 777]
+        with self.assertRaises(hand.HandError):
+            accounts.read_deposit(sol, OWN, USDC_MAINNET)
+        sol = sol_tx(STRANGER, 10**9)
+        sol["meta"]["postBalances"] = {"0": 5, "1": 6}
+        with self.assertRaises(hand.HandError):
+            accounts.read_deposit(sol, OWN, USDC_MAINNET)
+        sol = sol_tx(STRANGER, 10**9)
+        sol["transaction"]["message"]["accountKeys"][1]["pubkey"] = f" {OWN} "
+        with self.assertRaises(hand.HandError):
+            accounts.read_deposit(sol, OWN, USDC_MAINNET)
+        sol = sol_tx(STRANGER, 10**9)
+        del sol["transaction"]["message"]["accountKeys"][1]["pubkey"]
+        with self.assertRaises(hand.HandError):
+            accounts.read_deposit(sol, OWN, USDC_MAINNET)
+        team = usdc_tx(TEAM, 30_000_000)
+        team["meta"]["preTokenBalances"][0]["owner"] = f" {TEAM} "
+        team["meta"]["postTokenBalances"][0]["owner"] = f" {TEAM} "
+        with self.assertRaises(hand.HandError):
+            accounts.read_deposit(team, OWN, USDC_MAINNET)
+        usdc = usdc_tx(STRANGER, 1_000_000)
+        del usdc["meta"]["postTokenBalances"][1]["owner"]
+        with self.assertRaises(hand.HandError):
+            accounts.read_deposit(usdc, OWN, USDC_MAINNET)
+        usdc = usdc_tx(STRANGER, 1_000_000)
+        usdc["meta"]["postTokenBalances"] = {"0": usdc["meta"]["postTokenBalances"][0]}
+        with self.assertRaises(hand.HandError):
+            accounts.read_deposit(usdc, OWN, USDC_MAINNET)
+        usdc = usdc_tx(STRANGER, 1_000_000)
+        usdc["meta"] = "x"
+        with self.assertRaises(hand.HandError):
+            accounts.read_deposit(usdc, OWN, USDC_MAINNET)
+        # And the scan records nothing from the truncated SOL: unreadable,
+        # the same channel as a balance that does not parse at all.
+        sol = sol_tx(STRANGER, 10**9)
+        sol["meta"]["postBalances"] = sol["meta"]["postBalances"][:1]
+        self.deposit(1, T0 - HOUR, sol, to=OWN)
+        with self.assertRaises(hand.HandError):
+            accounts.scan()
+        self.assertEqual(self.rows(), [])
+
     def test_the_per_run_cap_never_skips_a_transaction_sharing_the_last_ones_second(self):
         # Three transactions in one block second, the cap at two: the cursor
         # may not pass that second, or the third is never read.

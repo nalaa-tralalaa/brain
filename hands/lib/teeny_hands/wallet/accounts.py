@@ -241,6 +241,7 @@ def _keys(tx: Mapping[str, Any]) -> list[Mapping[str, Any]]:
 
 def _token_deltas(tx: Mapping[str, Any], mint: str) -> dict[str, int]:
     meta = tx.get("meta") or {}
+    _check_token_balances(tx, mint)
     out: dict[str, int] = {}
     for sign, key in ((-1, "preTokenBalances"), (1, "postTokenBalances")):
         for row in meta.get(key) or []:
@@ -257,6 +258,7 @@ def _token_deltas(tx: Mapping[str, Any], mint: str) -> dict[str, int]:
 
 def _lamport_deltas(tx: Mapping[str, Any]) -> dict[str, int]:
     meta = tx.get("meta") or {}
+    _check_lamport_balances(tx)
     pre, post = meta.get("preBalances") or [], meta.get("postBalances") or []
     out: dict[str, int] = {}
     for index, key in enumerate(_keys(tx)):
@@ -267,6 +269,56 @@ def _lamport_deltas(tx: Mapping[str, Any]) -> dict[str, int]:
                 raise hand.HandError("Solana RPC sent a balance it could not read") from None
     return out
 
+
+def _check_token_balances(tx: Mapping[str, Any], mint: str) -> None:
+    """One transaction's token balances, read only as Solana sends them:
+    a meta object holding pre and post balance lists, each row an object
+    naming its mint as a Solana address, and each row of `mint` naming
+    its owner as one. Anything else is unreadable, in the same channel
+    as a token amount that cannot be read, and the transaction is read
+    again on the next scan. Read loosely, an owner coerced with str()
+    bucketed a balance under a spelling no check matches: a team
+    sender respelled with spaces sent USDC the ledger filed as a tip,
+    and Teeny's own post balance under a respelled or missing owner
+    counted as nothing, so the deposit dropped and the scan's cursor
+    walked past it for good. A meta that is not an object crashed
+    outside this channel, or read as no balances at all."""
+    meta = tx.get("meta")
+    if not isinstance(meta, Mapping):
+        raise hand.HandError("Solana RPC sent a token balance it could not read")
+    for key in ("preTokenBalances", "postTokenBalances"):
+        rows = meta.get(key)
+        if not isinstance(rows, list):
+            raise hand.HandError("Solana RPC sent a token balance it could not read")
+        for row in rows:
+            if not isinstance(row, Mapping) or not solana.is_address(row.get("mint")):
+                raise hand.HandError("Solana RPC sent a token balance it could not read")
+            if row["mint"] == mint and not solana.is_address(row.get("owner")):
+                raise hand.HandError("Solana RPC sent a token balance it could not read")
+
+
+def _check_lamport_balances(tx: Mapping[str, Any]) -> None:
+    """One transaction's lamport balances, read only as Solana sends
+    them: a meta object holding pre and post balance lists with one
+    balance per account key, each key naming a Solana address.
+    Anything else is unreadable, in the same channel as a balance
+    that cannot be read, and the transaction is read again on the
+    next scan. Read loosely, a balance list shorter than the keys
+    silently truncated the pairing, so a SOL deposit whose account
+    fell past the shorter list counted as nothing and the cursor
+    walked past it for good; a pubkey coerced with str() bucketed
+    Teeny's own delta under "None" or a respelling; a balance list
+    that is not a list crashed outside this channel."""
+    meta = tx.get("meta")
+    if not isinstance(meta, Mapping):
+        raise hand.HandError("Solana RPC sent a balance it could not read")
+    keys = _keys(tx)
+    for key in keys:
+        if not solana.is_address(key.get("pubkey")):
+            raise hand.HandError("Solana RPC sent a balance it could not read")
+    pre, post = meta.get("preBalances"), meta.get("postBalances")
+    if not isinstance(pre, list) or not isinstance(post, list) or len(pre) != len(keys) or len(post) != len(keys):
+        raise hand.HandError("Solana RPC sent a balance it could not read")
 
 def _memo(tx: Mapping[str, Any]) -> str | None:
     for ins in (((tx.get("transaction") or {}).get("message") or {}).get("instructions")) or []:
@@ -298,7 +350,12 @@ def _screen(memo: str | None, signature: str) -> tuple[str | None, int]:
 def read_deposit(tx: Mapping[str, Any], own: str, usdc_mint: str) -> list[Json]:
     """The deposits to `own` in one transaction: USDC and SOL legs, each with
     its sender. None when Teeny signed it (its own payment, swap or buy)."""
-    if not isinstance(tx, Mapping) or (tx.get("meta") or {}).get("err") is not None:
+    if not isinstance(tx, Mapping):
+        return []
+    meta = tx.get("meta")
+    if not isinstance(meta, Mapping):
+        raise hand.HandError("Solana RPC sent a balance it could not read")
+    if meta.get("err") is not None:
         return []
     keys = _keys(tx)
     signers = [str(k.get("pubkey")) for k in keys if k.get("signer")]
