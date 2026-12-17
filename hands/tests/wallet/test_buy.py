@@ -326,6 +326,54 @@ class BuyTest(Scratch):
         out = buy.buy_tiny()["bought"]
         self.assertEqual(out["usd"], "2.00")
 
+    def test_account_keys_no_chain_sends_are_unreadable_not_a_signer(self):
+        # jsonParsed sends each account key as an object naming a Solana
+        # address and whether it signed, as a JSON boolean. Read by
+        # truthiness, a signer of "false" on Teeny's key made a stranger's
+        # payment look Teeny-signed and it was never counted as earned,
+        # and a signer of 0 on Teeny's own signature counted Teeny's own
+        # transaction as a customer's payment, sizing the buy by earnings
+        # that never happened. All are unreadable instead: the run fails,
+        # nothing is bought or recorded, and the next run over readable
+        # keys counts the payment.
+        unreadable = (
+            [{"pubkey": STRANGER, "signer": True}, {"pubkey": OWN, "signer": "false"}],
+            [{"pubkey": OWN, "signer": 0}, {"pubkey": STRANGER, "signer": False}],
+            [{"pubkey": STRANGER, "signer": True}, {"pubkey": TEAM, "signer": "false"}, {"pubkey": OWN, "signer": False}],
+            [{"pubkey": TEAM, "signer": 0}, {"pubkey": OWN, "signer": False}],
+            [{"pubkey": STRANGER, "signer": "true"}, {"pubkey": OWN, "signer": False}],
+            [{"signer": True}, {"pubkey": OWN, "signer": False}],
+            [{"pubkey": 12345, "signer": True}, {"pubkey": OWN, "signer": False}],
+            [{"pubkey": STRANGER, "signer": True}, OWN],
+            [{"pubkey": OWN}, {"pubkey": STRANGER, "signer": True}],
+            "abc",
+            [],
+            None,
+        )
+        for keys in unreadable:
+            with self.subTest(keys=keys):
+                entry, tx = inflow("keys-1", T0 - HOUR, 30 * 10**6)
+                tx["transaction"]["message"]["accountKeys"] = keys
+                self.signatures.clear()
+                self.give((entry, tx))
+                with self.assertRaises(hand.HandError):
+                    buy.buy_tiny()
+                self.assertEqual((self.rows(), self.swapped()), ([], []))
+        entry, tx = inflow("keys-1", T0 - HOUR, 30 * 10**6)
+        tx["transaction"] = ["not a transaction"]
+        self.signatures.clear()
+        self.give((entry, tx))
+        with self.assertRaises(hand.HandError):
+            buy.buy_tiny()
+        self.assertEqual((self.rows(), self.swapped()), ([], []))
+        # Given readable keys, the next run counts the payment the
+        # unreadable ones hid, and a readable own signature still
+        # keeps Teeny's own transactions out of what it earned.
+        self.signatures.clear()
+        self.give(inflow("keys-1", T0 - HOUR, 30 * 10**6))
+        self.give(inflow("keys-own", T0 - HOUR, 500 * 10**6, signers=(OWN,)))
+        self.assertEqual(buy.buy_tiny()["bought"]["usd"], "10.00")
+
     def test_only_inflows_since_the_last_buy_count(self):
         buy.buy_tiny()
         self.at(T0 + DAY)

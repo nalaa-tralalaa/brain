@@ -3073,7 +3073,15 @@ over its ceiling is refused (`caps`), never obeyed:
 - `earned` is the USDC that reached Teeny's own token accounts since then
   (`getSignaturesForAddress` on each account, then `getTransaction`,
   jsonParsed), counted only from successful transactions that Teeny did not
-  sign and where no team address signed or sent. At most 200 transactions are
+  sign and where no team address signed or sent. A transaction's account
+  keys are read only as the chain sends them: each names a Solana address
+  and whether it signed, as a JSON boolean. Keys in any other shape are
+  unreadable and the run buys nothing, reading the transaction again next
+  run, never a signer read by truthiness: a signer of "false" on Teeny's
+  or a team key would make a stranger's payment look self- or team-signed
+  and it would never count as earned, and a signer of 0 on Teeny's own
+  signature would count Teeny's own transaction as a customer's payment
+  and size the buy by earnings that never happened. At most 200 transactions are
   read a run; any beyond that are left uncounted, which only makes the buy
   smaller. SOL inflows are not counted.
 - `spent` is what keeping Teeny running cost over the same whole days, plus

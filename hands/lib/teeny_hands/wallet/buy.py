@@ -176,11 +176,28 @@ def clamp(share_micro: int, bounds: list[tuple[str, int]]) -> tuple[int, str]:
 
 
 def _signers(tx: Mapping[str, Any]) -> set[str]:
-    keys = (((tx.get("transaction") or {}).get("message") or {}).get("accountKeys")) or []
+    """Who signed one transaction, as jsonParsed sends its account keys:
+    a non-empty list of objects, each naming a Solana address and
+    whether it signed, as a JSON boolean. Anything else is unreadable,
+    in the same channel as a token balance that cannot be read, and
+    the run buys nothing and reads the transaction again next run.
+    Read by truthiness, a signer of "false" on Teeny's or a team key
+    made a stranger's payment look self- or team-signed and it was
+    never counted as earned; a signer of 0 on Teeny's own signature
+    counted Teeny's own transaction as a customer's payment, and the
+    buy is sized by what it supposedly earned; a pubkey that is not
+    an address signed as "None"."""
+    transaction = tx.get("transaction")
+    message = transaction.get("message") if isinstance(transaction, Mapping) else None
+    keys = message.get("accountKeys") if isinstance(message, Mapping) else None
+    if not isinstance(keys, list) or not keys:
+        raise hand.HandError("Solana RPC sent account keys it could not read")
     out = set()
     for key in keys:
-        if isinstance(key, Mapping) and key.get("signer"):
-            out.add(str(key.get("pubkey")))
+        if not isinstance(key, Mapping) or not solana.is_address(key.get("pubkey")) or not isinstance(key.get("signer"), bool):
+            raise hand.HandError("Solana RPC sent account keys it could not read")
+        if key["signer"]:
+            out.add(key["pubkey"])
     return out
 
 
