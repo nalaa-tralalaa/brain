@@ -44,13 +44,15 @@ def _metrics(post_id: str, raw: Mapping[str, Any]) -> Json:
     is read. Impressions are the author's to see, so on somebody else's post
     they are absent."""
     reposts = raw.get("repost_count", raw.get("retweet_count"))
-    metrics: Json = {
-        "id": post_id,
-        "likes": _int(raw.get("like_count")) or 0,
-        "replies": _int(raw.get("reply_count")) or 0,
-        "reposts": _int(reposts) or 0,
-        "quotes": _int(raw.get("quote_count")) or 0,
-    }
+    metrics: Json = {"id": post_id}
+    # A counter X did not send (or sent in no readable shape) stays absent,
+    # like impressions and bookmarks always did: an invented 0 would land
+    # in the metrics ledger as a measured zero and drag every result,
+    # average and experiment score that sums these counters.
+    _put(metrics, "likes", _int(raw.get("like_count")))
+    _put(metrics, "replies", _int(raw.get("reply_count")))
+    _put(metrics, "reposts", _int(reposts))
+    _put(metrics, "quotes", _int(raw.get("quote_count")))
     _put(metrics, "impressions", _int(raw.get("impression_count")))
     _put(metrics, "bookmarks", _int(raw.get("bookmark_count")))
     return metrics

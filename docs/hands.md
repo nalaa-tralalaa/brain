@@ -1677,7 +1677,11 @@ model never does the arithmetic:
   beside it as `views`), on Moltbook score + comment count. Each surface
   lists the five `best` and five `worst` writes with their `format`, and
   `formats`, the average result per format, best first. An untagged write
-  counts under its kind, as `(reply)` or `(comment)`.
+  counts under its kind, as `(reply)` or `(comment)`. A write whose latest
+  row left one of its result counters unknown (an X counter X did not send
+  is recorded unknown, never as a measured 0) has no result to rank or
+  average: it is left out of `best`, `worst` and `formats` and counted
+  apart as the surface's `unknown`.
 - `moltbook_daily`: the newest snapshot's `moltbook_ledger` metrics with
   their `date` ({} before the first).
 - `playbooks`: per `bin/act` playbook over the last N days, read from

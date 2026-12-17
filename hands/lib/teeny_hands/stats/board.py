@@ -176,10 +176,18 @@ def _playbooks_line(days: int, rows: list[Json]) -> str:
 
 def x_writes(conn: sqlite3.Connection, since: float, until: float | None = None) -> list[Json]:
     """Own X posts, quotes and replies written in [since, until) with their
-    latest measured row; unmeasured ones are left out."""
+    latest measured row; unmeasured ones are left out, and so are writes
+    whose latest measured row left one of the four result counters unknown
+    (they have no result to rank or average)."""
+    return _x_writes(conn, since, until)[0]
+
+
+def _x_writes(conn: sqlite3.Connection, since: float, until: float | None = None) -> tuple[list[Json], int]:
+    """`x_writes`, with the writes left out for an unknown result counter
+    counted apart."""
     tables = _tables(conn)
     if not {"x_posts", "x_post_metrics"} <= tables:
-        return []
+        return [], 0
     rows = conn.execute(
         "SELECT p.id, p.kind, p.text, p.created_at,"
         f" {_column(conn, 'x_posts', 'format', 'p')} AS format, {_column(conn, 'x_posts', 'experiment', 'p')} AS experiment,"
@@ -191,14 +199,19 @@ def x_writes(conn: sqlite3.Connection, since: float, until: float | None = None)
         (since, until if until is not None else hand.now() + DAY),
     ).fetchall()
     out = []
+    unknown = 0
     for r in rows:
-        result = sum(int(r[k] or 0) for k in ("likes", "replies", "reposts", "quotes"))
+        counters = [r[k] for k in ("likes", "replies", "reposts", "quotes")]
+        if any(c is None for c in counters):
+            unknown += 1
+            continue
         item: Json = {"id": r["id"], "kind": r["kind"], "format": r["format"], "experiment": r["experiment"],
-                      "text": _cut(r["text"]), "result": result, "checkpoint": r["checkpoint"], "at": r["created_at"]}
+                      "text": _cut(r["text"]), "result": sum(int(c) for c in counters),
+                      "checkpoint": r["checkpoint"], "at": r["created_at"]}
         if r["impressions"] is not None:
             item["views"] = int(r["impressions"])
         out.append(item)
-    return out
+    return out, unknown
 
 
 def moltbook_writes(conn: sqlite3.Connection, since: float, until: float | None = None) -> list[Json]:
@@ -298,11 +311,13 @@ def rank(writes: Iterable[Json], top: int = TOP) -> tuple[list[Json], list[Json]
     return best, list(reversed(rest))[:top]
 
 
-def _surface(writes: list[Json]) -> Json:
+def _surface(writes: list[Json], unknown: int = 0) -> Json:
     best, worst = rank(writes)
     shown = lambda w: {k: v for k, v in w.items() if v is not None and k != "at"}  # noqa: E731
     out: Json = {"measured": len(writes), "best": [shown(w) for w in best], "worst": [shown(w) for w in worst],
                  "formats": by_format(writes)}
+    if unknown:
+        out["unknown"] = unknown
     if writes:
         out["avg"] = _num(sum(w["result"] for w in writes) / len(writes))
     return out
@@ -317,12 +332,13 @@ def _line(text: str) -> str:
 
 
 def _surface_line(name: str, days: int, surface: Json) -> str:
+    unknown = f", {surface['unknown']} unknown" if surface.get("unknown") else ""
     if not surface["measured"]:
-        return f"{name} last {days}d: nothing measured yet."
+        return f"{name} last {days}d: nothing measured yet{unknown}."
     best = surface["best"][0]
     formats = ", ".join(f"{g['format']} {g['avg']} ({g['n']})" for g in surface["formats"][:4])
     return _line(
-        f"{name} last {days}d: {surface['measured']} measured, avg result {surface['avg']};"
+        f"{name} last {days}d: {surface['measured']} measured{unknown}, avg result {surface['avg']};"
         f" best {format_key(best)} {best['result']} \"{best['text'][:50]}\"; by format: {formats}"
     )
 
@@ -332,7 +348,7 @@ def board(days: int = 7) -> Json:
     try:
         since = hand.now() - days * DAY
         people = audience(conn)
-        x = _surface(x_writes(conn, since))
+        x = _surface(*_x_writes(conn, since))
         moltbook = _surface(moltbook_writes(conn, since))
         daily = moltbook_daily(conn)
     finally:

@@ -32,6 +32,17 @@ class MetricsTest(Scratch):
         return [tuple(r) for r in metrics.db().execute(
             "SELECT post_id, checkpoint, likes, replies, reposts, quotes, impressions FROM x_post_metrics ORDER BY id")]
 
+    def test_a_counter_x_did_not_send_is_recorded_unknown_not_zero(self):
+        self.own("1")
+        self.own("2")
+        # Post 1's metrics carry no reply_count; post 2 has no metrics at all.
+        self.x_says({"id": "1", "text": "t", "public_metrics": {"like_count": 3, "retweet_count": 1}},
+                    {"id": "2", "text": "t"})
+        self.at(T0 + 75 * MINUTE)
+        metrics.refresh()
+        self.assertEqual(sorted(self.rows()), [("1", 1, 3, None, 1, None, None),
+                                               ("2", 1, None, None, None, None, None)])
+
     def test_each_post_is_measured_once_at_each_checkpoint_in_one_owned_lookup(self):
         self.own("1")
         self.own("2", at=T0 + 10 * MINUTE, kind="reply")
