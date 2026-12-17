@@ -35,6 +35,9 @@ from . import caps
 
 MIN_AGE_DAYS = 90
 MIN_FOLLOWERS = 25
+#: The largest follower count X can report for one account, with orders
+#: of magnitude to spare: a count past it is no count X sent.
+MAX_FOLLOWERS = 10**12
 NEAR_DUPLICATE = repeats.NEAR_DUPLICATE
 DUPLICATE_MIN_WORDS = 4
 #: The words of an entry's template, never evidence of copying. My handle
@@ -141,7 +144,13 @@ class Facts:
     def merge(self, created_at: Any = None, followers: Any = None, follows: Any = None) -> None:
         if self.created_at is None and epoch(created_at) is not None:
             self.created_at = epoch(created_at)
-        if self.followers is None and isinstance(followers, int) and not isinstance(followers, bool):
+        if self.followers is None and isinstance(followers, int) and not isinstance(followers, bool) \
+                and 0 <= followers <= MAX_FOLLOWERS:
+            # A count outside the plain range X sends is no count at all:
+            # read as known, a negative count disqualifies an account
+            # whose real count was never read (needs_lookup goes false),
+            # and a count past any audience X has passes the followers
+            # gate on a number no lookup ever reported.
             self.followers = followers
         if self.follows is None and isinstance(follows, bool):
             self.follows = follows

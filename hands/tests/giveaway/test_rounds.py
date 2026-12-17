@@ -482,3 +482,29 @@ class StatusTest(GiveawayCase):
         self.assertTrue(body["ok"], out.stdout)
         self.assertEqual(body["season"]["next_tag"], "drop #1")
         self.assertTrue(body["season"]["on"])
+
+
+class EligibilityFollowersTest(GiveawayCase):
+    def test_a_follower_count_x_never_sends_stays_unknown(self):
+        # A count outside the plain range X reports is no count: read as
+        # known, 10**400 passed the followers gate on a number no
+        # lookup reported, and -5 disqualified an account whose real
+        # count was never read, because needs_lookup went false.
+        at = T0 + 400 * DAY
+        for bad in (10**400, eligibility.MAX_FOLLOWERS + 1, -5, True, 99.9, "99"):
+            facts = eligibility.Facts()
+            facts.merge(iso(T0), bad, True)
+            self.assertIsNone(facts.followers, bad)
+            self.assertTrue(facts.needs_lookup(), bad)
+            self.assertEqual(eligibility.account_reason(facts, at, final=True),
+                             eligibility.FEW_FOLLOWERS, bad)
+        for plain in (0, 10, 25, 1000, eligibility.MAX_FOLLOWERS):
+            facts = eligibility.Facts()
+            facts.merge(iso(T0), plain, True)
+            self.assertEqual(facts.followers, plain)
+            self.assertFalse(facts.needs_lookup(), plain)
+        facts = eligibility.Facts()
+        facts.merge(iso(T0), -5, True)
+        facts.merge(iso(T0), 1000, True)
+        self.assertEqual(facts.followers, 1000)
+        self.assertIsNone(eligibility.account_reason(facts, at, final=True))
