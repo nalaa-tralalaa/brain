@@ -13,6 +13,7 @@
   J  inflows scan                  record every deposit since the last scan (accounts.py), read only
   R  inflows list [--max N]        the inflow ledger, newest first
   O  inflows tag SIG --category C [--note T] [--ref R]   say what a deposit was (team, tip, sale, bounty)
+  O  inflows requeue SIG         give an unreadable deposit its reads back (after its retries ran out)
   J  watch [--daily]               new deposits as `wallet · deposit` stimuli; --daily: $TINY balance and holders (senses.py)
   J  sales run                     match deposits to the requests their memos name, then refund what is due (sales.py; bin/paid-requests)
   R  sales list [--max N]          deposits tied to build requests, and their refunds
@@ -93,6 +94,7 @@ def parser() -> argparse.ArgumentParser:
     tagged.add_argument("--category", required=True, choices=accounts.TAGS)
     tagged.add_argument("--note")
     tagged.add_argument("--ref")
+    verb("requeue", lambda a, _: accounts.requeue(a.signature), "give an unreadable deposit its reads back (operator)", under=flows).add_argument("signature", metavar="SIGNATURE")
     verb("watch", lambda a, _: senses.daily() if a.daily else senses.watch(), "on-chain senses into the inbox (the pinned jobs)").add_argument("--daily", action="store_true")
     sold = verbs.add_parser("sales", help="paid build requests (S3)").add_subparsers(dest="sales_verb")
     verb("run", lambda a, _: sales.run(), "match deposits to requests, then refund what is due (the pinned job)", under=sold)

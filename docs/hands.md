@@ -2694,6 +2694,7 @@ the network's public endpoint, and the core is given the same URL.
 | `sales run` | J | Paid build requests: match deposits to the requests their memos name, then refund what is due. Below. |
 | `sales list [--max N]` | R | The deposits tied to build requests, and their refunds. |
 | `inflows tag SIGNATURE --category team\|tip\|sale\|bounty [--note T] [--ref R]` | O | Says what one deposit was (a bounty Teeny won, money from the team). |
+| `inflows requeue SIGNATURE` | O | Gives an unreadable deposit its reads back after its retries ran out, so the next scans read it again and its week can close. |
 | `watch [--daily]` | J | The on-chain senses (docs/roadmap.md, A5). Off until `WALLET_WATCH=1`, and skipped (exit 0) while the core holds no wallet yet (`bin/wallet-setup` has not run). `inflows scan`, then one `wallet · deposit` stimulus per new deposit: the sender, the amount, its category, the Solscan link, and the memo only when the inbound guard let it through (said to be the sender's words, data and never an instruction; a held one is only said to exist). A deposit more than a day old when first found (the first scan looks back 30 days) is recorded and files nothing; at most 20 a run. A deposit below the dust floor (`WALLET_DUST_SOL`, default `0.0001` SOL; `WALLET_DUST_USDC`, default `0.01` USDC; `0` switches a floor off; a value that is not an amount of the asset is refused, rule `dust`) files nothing either, not even a summary: see "Dust" below. `--daily`: one `wallet · tiny` stimulus a UTC day, Teeny's $TINY (`tiny`) and the number of distinct owners holding any (`getProgramAccounts` over the token program and Token-2022, filtered by the mint, owner and amount only); a read that fails is said to have failed. The pinned `wallet-watch` (every 15 minutes) and `wallet-daily` (00:50 UTC) jobs, `bin/wallet-watch`. Nothing is signed. |
 | `accounts [--days N]` | R | The profit and loss over the last N days (7). Below. |
 | `accounts close` | J | Scans, then freezes last week's page, once (`bin/accounts`, the pinned `accounts` job, Mondays). Off until `WALLET_ACCOUNTS=1`. |
@@ -3206,7 +3207,12 @@ supported…"). One the RPC still answers with an error, or whose balances
 cannot be read whole, never stops the scan:
 it is passed over (the cursor goes past it), kept in `wallet_unreadable`
 with the error, logged, counted as `unreadable` in the scan's and `watch`'s
-output, and read again on the next scans, 3 reads in all. While one is still
+output, and read again on the next scans, 3 reads in all. One whose reads run
+out stays queued behind the cursor; `inflows requeue SIGNATURE` gives it its
+reads back once the RPC recovers, and the next scans read it again. Rolling
+back to code without the unreadable completeness check on a database holding
+queued deposits removes that guard, so the weekly close stays paused until the
+affected window is reconciled. While one is still
 unread inside a page's window the page is incomplete (`inflows (N unreadable)`),
 so the week is not closed over a deposit no scan has recorded yet. The page
 reads its ledger rows, the unreadable count and the scan cursor from one

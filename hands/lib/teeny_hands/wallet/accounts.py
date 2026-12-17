@@ -628,6 +628,23 @@ def tag(signature: str, category: str, note: str | None, ref: str | None = None)
     return {"tagged": signature, "category": category, "legs": gone}
 
 
+def requeue(signature: str) -> Json:
+    """The operator gives an unreadable transaction its reads back: its
+    try count starts over, so the next scans read it again. The queue is
+    selected by signature, not by the cursor, so one the cursor has
+    passed is read too. For a deposit whose retries ran out before the
+    RPC recovered; without it, the week it sits in could never close."""
+    conn = db()
+    try:
+        with hand.transaction(conn):
+            gone = conn.execute("UPDATE wallet_unreadable SET tries = 0 WHERE signature = ?", (signature,)).rowcount
+    finally:
+        conn.close()
+    if not gone:
+        raise hand.Refused("no unreadable transaction with that signature is queued", rule="unknown")
+    return {"requeued": signature, "reads": UNREADABLE_TRIES}
+
+
 # --- the page -----------------------------------------------------------------------------------
 
 

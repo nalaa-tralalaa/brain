@@ -698,6 +698,30 @@ class AccountsTest(Scratch):
         self.assertTrue(after["complete"])
         self.assertEqual([row["signature"] for row in after["inflows"]], [sig(1)])
 
+    def test_an_exhausted_unreadable_deposit_waits_for_the_operator_to_requeue_it(self):
+        # Three unreadable reads spend the retry budget and the cursor
+        # moves past the deposit; a later scan no longer selects it, so
+        # even a recovered RPC cannot complete the week until the
+        # operator gives the signature its reads back.
+        bad = usdc_tx(STRANGER, 1_000_000)
+        bad["meta"]["postTokenBalances"][1]["uiTokenAmount"] = {"amount": "lots"}
+        self.deposit(1, T0 - HOUR, bad)
+        for _ in range(accounts.UNREADABLE_TRIES):
+            with self.assertLogs("teeny_hands.wallet.accounts", "WARNING"):
+                accounts.scan()
+        self.ledger.txs[sig(1)] = usdc_tx(STRANGER, 1_000_000)
+        accounts.scan()
+        got = accounts.page(7)
+        self.assertEqual(got["incomplete"], ["inflows (1 unreadable)"])
+        self.assertEqual(got["inflows"], [])
+        with self.assertRaises(hand.Refused) as no:
+            accounts.requeue(sig(9))
+        self.assertEqual(no.exception.detail["rule"], "unknown")
+        self.assertEqual(accounts.requeue(sig(1)), {"requeued": sig(1), "reads": accounts.UNREADABLE_TRIES})
+        accounts.scan()
+        self.assertTrue(accounts.page(7)["complete"])
+        self.assertTrue(accounts.close()["closed"])
+
     # --- closing the week ----------------------------------------------------------------------
 
     def test_the_week_is_closed_once_on_a_monday(self):
