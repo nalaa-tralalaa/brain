@@ -410,13 +410,16 @@ class AccountsTest(Scratch):
             conn.close()
 
     def test_a_transaction_that_could_not_be_read_into_a_deposit_is_read_again(self):
-        # A token balance the RPC sent unreadable fails the scan; the next
-        # scan, given good data, must read it again and record the deposit.
+        # A token balance the RPC sent unreadable is kept unreadable,
+        # never the end of the scan; the next scan, given good data,
+        # must read it again and record the deposit.
         bad = usdc_tx(STRANGER, 1_000_000)
         bad["meta"]["postTokenBalances"][1]["uiTokenAmount"] = {"amount": "lots"}
         self.deposit(1, T0 - HOUR, bad)
-        with self.assertRaises(hand.HandError):
-            accounts.scan()
+        with self.assertLogs("teeny_hands.wallet.accounts", "WARNING"):
+            out = accounts.scan()
+        self.assertEqual((out["count"], out["unreadable"]), (0, 1))
+        self.assertEqual(self.rows(), [])
         self.ledger.txs[sig(1)] = usdc_tx(STRANGER, 1_000_000)
         self.assertEqual(accounts.scan()["count"], 1)
         self.assertEqual([r["signature"] for r in self.rows()], [sig(1)])
@@ -469,14 +472,96 @@ class AccountsTest(Scratch):
         usdc["meta"] = "x"
         with self.assertRaises(hand.HandError):
             accounts.read_deposit(usdc, OWN, USDC_MAINNET)
-        # And the scan records nothing from the truncated SOL: unreadable,
-        # the same channel as a balance that does not parse at all.
+        # Token lists missing or null are that recording absent, not a
+        # reading of no tokens: unreadable, never read as empty.
+        usdc = usdc_tx(STRANGER, 1_000_000)
+        usdc["meta"]["postTokenBalances"] = None
+        with self.assertRaises(hand.HandError):
+            accounts.read_deposit(usdc, OWN, USDC_MAINNET)
+        usdc = usdc_tx(STRANGER, 1_000_000)
+        del usdc["meta"]["preTokenBalances"]
+        with self.assertRaises(hand.HandError):
+            accounts.read_deposit(usdc, OWN, USDC_MAINNET)
+        # And the scan records nothing from the truncated SOL, keeps it
+        # unreadable for a later read, and still records the deposit
+        # after it: one unreadable transaction never stops the scan.
         sol = sol_tx(STRANGER, 10**9)
         sol["meta"]["postBalances"] = sol["meta"]["postBalances"][:1]
-        self.deposit(1, T0 - HOUR, sol, to=OWN)
+        bad = self.deposit(1, T0 - 2 * HOUR, sol, to=OWN)
+        good = self.deposit(2, T0 - HOUR, usdc_tx(STRANGER, 1_000_000))
+        with self.assertLogs("teeny_hands.wallet.accounts", "WARNING"):
+            out = accounts.scan()
+        self.assertEqual((out["count"], out["unreadable"]), (1, 1))
+        self.assertEqual([r["signature"] for r in self.rows()], [good])
+        # Read whole on the next scan, the kept transaction is recorded.
+        self.ledger.txs[bad] = sol_tx(STRANGER, 10**9)
+        out = accounts.scan()
+        self.assertEqual((out["count"], out["unreadable"]), (1, 0))
+        self.assertEqual([r["signature"] for r in self.rows()], [good, bad])
+
+    def test_a_lookup_table_deposit_is_read_whole_not_truncated(self):
+        # A version-0 transaction's lamport balances are indexed by its
+        # account keys and then the addresses it loaded from lookup
+        # tables, writable first, then readonly. Read against the
+        # message keys alone, every such transaction read as truncated;
+        # paired over the full list, a SOL deposit to a loaded address
+        # is read, not dropped.
+        def alt_sol() -> dict[str, Any]:
+            return {
+                "meta": {"err": None,
+                         "preBalances": [10**10, 5_000_000, 10**9, 7],
+                         "postBalances": [10**10 - 10**9 - 5000, 5_000_000, 2 * 10**9, 7],
+                         "preTokenBalances": [], "postTokenBalances": [],
+                         "loadedAddresses": {"writable": [OWN], "readonly": [USDC_MAINNET]}},
+                "transaction": {"message": {
+                    "accountKeys": [{"pubkey": STRANGER, "signer": True},
+                                    {"pubkey": TEAM, "signer": False}],
+                    "instructions": []}},
+            }
+
+        legs = accounts.read_deposit(alt_sol(), OWN, USDC_MAINNET)
+        self.assertEqual([(leg["asset"], leg["amount_raw"], leg["sender"]) for leg in legs],
+                         [("SOL", 10**9, STRANGER)])
+        # Teeny's own key static, the loaded addresses after it: the
+        # balances past the message keys pair with the loaded writable
+        # and readonly addresses, and the static deposit still reads.
+        tx = alt_sol()
+        tx["transaction"]["message"]["accountKeys"][1] = {"pubkey": OWN, "signer": False}
+        tx["meta"]["loadedAddresses"] = {"writable": [TEAM], "readonly": [USDC_MAINNET]}
+        tx["meta"]["preBalances"] = [10**10, 10**9, 5_000_000, 7]
+        tx["meta"]["postBalances"] = [10**10 - 10**9 - 5000, 2 * 10**9, 5_000_000, 7]
+        legs = accounts.read_deposit(tx, OWN, USDC_MAINNET)
+        self.assertEqual([(leg["asset"], leg["amount_raw"]) for leg in legs], [("SOL", 10**9)])
+        # Balances cut short of the full list, a loaded address that is
+        # not one, and loaded addresses in no readable shape are
+        # unreadable, as a truncated pairing is.
+        tx = alt_sol()
+        tx["meta"]["postBalances"] = tx["meta"]["postBalances"][:3]
         with self.assertRaises(hand.HandError):
-            accounts.scan()
-        self.assertEqual(self.rows(), [])
+            accounts.read_deposit(tx, OWN, USDC_MAINNET)
+        tx = alt_sol()
+        tx["meta"]["loadedAddresses"]["writable"] = [f" {OWN} "]
+        with self.assertRaises(hand.HandError):
+            accounts.read_deposit(tx, OWN, USDC_MAINNET)
+        tx = alt_sol()
+        tx["meta"]["loadedAddresses"] = {"writable": OWN, "readonly": []}
+        with self.assertRaises(hand.HandError):
+            accounts.read_deposit(tx, OWN, USDC_MAINNET)
+        # A jsonParsed answer carries the loaded addresses among its
+        # account keys instead, marked lookupTable, and sends no
+        # loadedAddresses: the same deposit reads the same.
+        tx = alt_sol()
+        del tx["meta"]["loadedAddresses"]
+        tx["transaction"]["message"]["accountKeys"] += [
+            {"pubkey": OWN, "signer": False, "source": "lookupTable"},
+            {"pubkey": USDC_MAINNET, "signer": False, "source": "lookupTable"}]
+        legs = accounts.read_deposit(tx, OWN, USDC_MAINNET)
+        self.assertEqual([(leg["asset"], leg["amount_raw"]) for leg in legs], [("SOL", 10**9)])
+        # An answer carrying both is read by its keys alone: the loaded
+        # addresses are never counted twice.
+        tx["meta"]["loadedAddresses"] = {"writable": [OWN], "readonly": [USDC_MAINNET]}
+        legs = accounts.read_deposit(tx, OWN, USDC_MAINNET)
+        self.assertEqual([(leg["asset"], leg["amount_raw"]) for leg in legs], [("SOL", 10**9)])
 
     def test_the_per_run_cap_never_skips_a_transaction_sharing_the_last_ones_second(self):
         # Three transactions in one block second, the cap at two: the cursor

@@ -257,9 +257,12 @@ def _record(resource: str, settled: Mapping[str, Any], req: Mapping[str, Any]) -
 
 def _paid_on_chain(signature: str, req: Mapping[str, Any]) -> bool:
     """The settled transaction, read back from the chain, gives Teeny's
-    address at least the price in USDC. A chain that cannot be read leaves
-    it to the facilitator, which checked the same requirements; one that
-    reads and shows less is a refusal."""
+    address at least the price in USDC. A chain that cannot be read —
+    the call fails, or the settled transaction's balances do not read
+    whole — leaves it to the facilitator, which checked the same
+    requirements; one that reads and shows less is a refusal. The
+    money has settled either way, so an unreadable reading must never
+    strand the buyer without the sale or the resource."""
     from . import solana
 
     cluster = reads._cluster()
@@ -270,7 +273,10 @@ def _paid_on_chain(signature: str, req: Mapping[str, Any]) -> bool:
         return True
     if not isinstance(tx, Mapping):
         return True
-    legs = accounts.read_deposit(tx, req["payTo"], req["asset"])
+    try:
+        legs = accounts.read_deposit(tx, req["payTo"], req["asset"])
+    except hand.HandError:
+        return True
     return any(leg["asset"] == "USDC" and leg["amount_raw"] >= int(req["maxAmountRequired"]) for leg in legs)
 
 

@@ -3189,17 +3189,21 @@ asset) with its amount, sender and block time, and a category:
 | `unclassified` | no team list is set: nothing is counted as earned |
 
 A deposit's balances are read only in the shapes the chain sends them:
-one lamport balance per account key in each of the pre and post lists,
-each key and each counted token row naming a Solana address, in a meta
-object holding the lists. A transaction whose balances do not pair up
-that way is unreadable, never a deposit read from the part that pairs:
-a truncated balance list would otherwise drop a SOL deposit as the
-cursor walks past it, and a respelled owner would file the team's USDC
-as a tip.
+one lamport balance per account the balances are indexed by — the
+transaction's account keys and the addresses a version-0 transaction
+loaded from lookup tables, writable first, then readonly — in each of
+the pre and post lists, each such address and each counted token row
+naming a Solana address, in a meta object holding the lists (the token
+lists included: missing or null is that recording absent, never read
+as no tokens). A transaction whose balances do not pair up that way is
+unreadable, never a deposit read from the part that pairs: a truncated
+balance list would otherwise drop a SOL deposit as the cursor walks
+past it, and a respelled owner would file the team's USDC as a tip.
 
 A transaction is read at version 0, and again at the version the RPC names
 when it says the transaction is newer ("Transaction version (1) is not
-supported…"). One the RPC still answers with an error never stops the scan:
+supported…"). One the RPC still answers with an error, or whose balances
+cannot be read whole, never stops the scan:
 it is passed over (the cursor goes past it), kept in `wallet_unreadable`
 with the error, logged, counted as `unreadable` in the scan's and `watch`'s
 output, and read again on the next scans, 3 reads in all. An RPC that cannot

@@ -155,6 +155,25 @@ class PaywallTest(Scratch):
         self.assertIn("does not pay", body["error"])
         self.assertEqual(self.inflows(), [])
 
+    def test_a_settlement_whose_balances_do_not_read_whole_is_left_to_the_facilitator(self):
+        # The payment has settled and the facilitator checked it; a
+        # chain answer whose lamport balances do not pair up cannot be
+        # read, so it leaves the check to the facilitator like a chain
+        # that cannot be reached — never a 500 stranding the buyer
+        # without the sale or the resource.
+        def truncated(params):
+            tx = usdc_tx(STRANGER, PRICE)
+            tx["meta"]["postBalances"] = tx["meta"]["postBalances"][:1]
+            return tx
+
+        self.chain.answers["getTransaction"] = truncated
+        status, extra, body = self.get(header())
+        self.assertEqual(status, 200, body)
+        receipt = json.loads(base64.b64decode(extra["X-PAYMENT-RESPONSE"]))
+        self.assertEqual(receipt["transaction"], TX)
+        (row,) = self.inflows()
+        self.assertEqual((row["signature"], row["category"], row["amount_raw"]), (TX, "sale", PRICE))
+
     def test_off_until_switched_on(self):
         self.configure(X402_ENDPOINT=None, X402_FACILITATOR_URL=self.facilitator.url)
         self.assertEqual(self.get(header())[0], 404)
