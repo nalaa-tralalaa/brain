@@ -3209,10 +3209,13 @@ it is passed over (the cursor goes past it), kept in `wallet_unreadable`
 with the error, logged, counted as `unreadable` in the scan's and `watch`'s
 output, and read again on the next scans, 3 reads in all. One whose reads run
 out stays queued behind the cursor; `inflows requeue SIGNATURE` gives it its
-reads back once the RPC recovers, and the next scans read it again. Rolling
+reads back once the RPC recovers, and the next scans read it again. A
+transaction the RPC cannot find yet (`getTransaction` answering null) stays
+queued the same way; it is never filed as a readable non-deposit. Rolling
 back to code without the unreadable completeness check on a database holding
-queued deposits removes that guard, so the weekly close stays paused until the
-affected window is reconciled. While one is still
+queued deposits removes that guard: set `WALLET_ACCOUNTS=0` before rolling
+back and keep it at 0 until the affected window is reconciled, so the pinned
+close job skips instead of freezing an understated week. While one is still
 unread inside a page's window the page is incomplete (`inflows (N unreadable)`),
 so the week is not closed over a deposit no scan has recorded yet. The page
 reads its ledger rows, the unreadable count and the scan cursor from one

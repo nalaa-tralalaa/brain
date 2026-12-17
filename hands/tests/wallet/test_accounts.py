@@ -722,6 +722,60 @@ class AccountsTest(Scratch):
         self.assertTrue(accounts.page(7)["complete"])
         self.assertTrue(accounts.close()["closed"])
 
+    def test_a_null_transaction_stays_unreadable_until_it_can_be_read(self):
+        # getTransaction answers null for a transaction it cannot find
+        # yet; that must not clear the queue as a readable non-deposit.
+        bad = usdc_tx(STRANGER, 1_000_000)
+        bad["meta"]["postTokenBalances"][1]["uiTokenAmount"] = {"amount": "lots"}
+        self.deposit(1, T0 - HOUR, bad)
+        with self.assertLogs("teeny_hands.wallet.accounts", "WARNING"):
+            accounts.scan()
+        self.ledger.txs[sig(1)] = None
+        with self.assertLogs("teeny_hands.wallet.accounts", "WARNING"):
+            accounts.scan()
+        got = accounts.page(7)
+        self.assertEqual(got["incomplete"], ["inflows (1 unreadable)"])
+        self.assertEqual(got["inflows"], [])
+        self.ledger.txs[sig(1)] = usdc_tx(STRANGER, 1_000_000)
+        accounts.scan()
+        self.assertTrue(accounts.page(7)["complete"])
+
+    def test_a_paywall_sale_does_not_complete_the_scanners_read(self):
+        # The x402 paywall writes its USDC sale leg straight into the
+        # ledger. That row is not the scanner having read the whole
+        # transaction: the scanner still reads it for the other legs,
+        # keeps the sale leg as written, and clears any queued row.
+        def mixed() -> dict[str, Any]:
+            tx = usdc_tx(STRANGER, 1_000_000)
+            tx["meta"]["postBalances"] = [5_000_000 - 2_005_000, 5_000_000 + 2_000_000]
+            return tx
+
+        def paywall_sale(n: int) -> None:
+            conn = accounts.db()
+            try:
+                with hand.transaction(conn):
+                    conn.execute("INSERT INTO wallet_inflows (signature, cluster, asset, amount_raw, usd_micro, sender, at, seen_at, category)"
+                                 " VALUES (?, 'mainnet', 'USDC', 1000000, 1000000, ?, ?, ?, 'sale')", (sig(n), STRANGER, T0 - HOUR, T0))
+            finally:
+                conn.close()
+
+        bad = mixed()
+        bad["meta"]["postTokenBalances"][1]["uiTokenAmount"] = {"amount": "lots"}
+        self.deposit(1, T0 - HOUR, bad)
+        self.deposit(2, T0 - HOUR, mixed())
+        paywall_sale(2)
+        with self.assertLogs("teeny_hands.wallet.accounts", "WARNING"):
+            accounts.scan()
+        paywall_sale(1)
+        self.ledger.txs[sig(1)] = mixed()
+        accounts.scan()
+        self.assertTrue(accounts.page(7)["complete"])
+        legs = {(row["signature"], row["asset"]): row["category"] for row in self.rows()}
+        self.assertEqual(legs, {(sig(1), "USDC"): "sale", (sig(1), "SOL"): "tip",
+                                (sig(2), "USDC"): "sale", (sig(2), "SOL"): "tip"})
+        accounts.scan()
+        self.assertEqual(len(self.rows()), 4)
+
     # --- closing the week ----------------------------------------------------------------------
 
     def test_the_week_is_closed_once_on_a_monday(self):

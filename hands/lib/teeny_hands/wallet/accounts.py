@@ -486,8 +486,14 @@ def scan() -> Json:
             done = calls = read = 0
             limited: solana.RateLimited | None = None
             for sig, at in everything:
-                if conn.execute("SELECT 1 FROM wallet_inflows WHERE signature = ? UNION ALL"
-                                " SELECT 1 FROM wallet_scanned WHERE signature = ?", (sig, sig)).fetchone():
+                # Only the scanner's own completion marker skips a
+                # signature. An inflow row alone is not proof the whole
+                # transaction was read: the x402 paywall writes its USDC
+                # sale leg directly, and the scanner still owes the
+                # transaction a read for any other leg (and owes a queued
+                # signature its cleanup). The (signature, asset) unique
+                # key keeps the paywall's leg, sale category and all.
+                if conn.execute("SELECT 1 FROM wallet_scanned WHERE signature = ?", (sig,)).fetchone():
                     through = max(through, at)
                     done += 1
                     continue
@@ -514,8 +520,19 @@ def scan() -> Json:
                     if read:
                         _save_cursor(conn, _cursor(since, through, everything[done:]))
                     raise
+                if not isinstance(tx, Mapping):
+                    # getTransaction answers null for a transaction it
+                    # cannot find yet. That is not a readable
+                    # non-deposit: keep the signature queued, like one
+                    # the RPC would not return, until it can be read.
+                    _unreadable(conn, sig, at, "transaction not found")
+                    unreadable += 1
+                    through = max(through, at)
+                    done += 1
+                    read += 1
+                    continue
                 try:
-                    legs = read_deposit(tx, own, mint) if isinstance(tx, Mapping) else []
+                    legs = read_deposit(tx, own, mint)
                 except hand.HandError as exc:
                     # Its balances do not read whole: this one transaction
                     # is unreadable, never the scan. Kept and retried like
