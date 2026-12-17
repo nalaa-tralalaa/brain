@@ -3079,6 +3079,15 @@ over its ceiling is refused (`caps`), never obeyed:
 - `spent` is what keeping Teeny running cost over the same whole days, plus
   what the wallet paid out (`costs`). If a cost source could not be read,
   the run is skipped: an unread cost would look like profit.
+
+A transaction's token balances behind `earned` are read only as the
+chain sends them, each naming its mint and owner as Solana addresses.
+A balance in any other shape is unreadable and the run buys nothing,
+reading the transaction again next run, never an owner read by
+coercion: a team sender under a respelled owner would send USDC that
+counts as earned, and Teeny's own balance under a respelled or missing
+owner would count as nothing, dropping a payment the next buy then
+moves `since` past for good.
 - The amount is `TINY_BUY_SHARE` times `max(0, earned - spent)`, rounded
   down, then clamped by the per-buy max, `WALLET_MAX_PER_TX_USD`, what is
   left of `TINY_BUY_MAX_USDC_PER_DAY` and of `WALLET_MAX_PER_DAY_USD` in the

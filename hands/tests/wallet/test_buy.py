@@ -575,6 +575,59 @@ class BuyTest(Scratch):
         self.assertEqual(caught.exception.detail["rule"], "tiny")
 
 
+    def test_a_token_balance_owner_no_chain_sends_is_unreadable_not_a_sender(self):
+        # Solana sends each token balance naming its mint and owner as
+        # addresses. Coerced with str(), a team sender under a respelled
+        # owner sent USDC that counted as earned, and Teeny's own post
+        # balance under a respelled or missing owner counted as nothing,
+        # so the payment dropped and the next buy moved `since` past it
+        # for good. A meta that is not an object crashed outside the
+        # HandError channel, or read as no balances at all. All are
+        # unreadable instead: the run fails, nothing is bought or
+        # recorded, and the next run over readable balances counts the
+        # payment.
+        def respell(tx, side, index, owner):
+            row = tx["meta"][side][index]
+            if owner is None:
+                row.pop("owner", None)
+            else:
+                row["owner"] = owner
+            return tx
+
+        unreadable = []
+        entry, tx = inflow("owner-1", T0 - HOUR, 30 * 10**6, sender=TEAM, signers=(STRANGER,))
+        unreadable.append((entry, respell(tx, "preTokenBalances", 0, " " + TEAM + " ")))
+        entry, tx = inflow("owner-1", T0 - HOUR, 30 * 10**6, sender=TEAM, signers=(STRANGER,))
+        unreadable.append((entry, respell(tx, "preTokenBalances", 0, None)))
+        entry, tx = inflow("owner-1", T0 - HOUR, 30 * 10**6)
+        unreadable.append((entry, respell(tx, "postTokenBalances", 1, " " + OWN + " ")))
+        entry, tx = inflow("owner-1", T0 - HOUR, 30 * 10**6)
+        unreadable.append((entry, respell(tx, "postTokenBalances", 1, None)))
+        entry, tx = inflow("owner-1", T0 - HOUR, 30 * 10**6)
+        unreadable.append((entry, respell(tx, "preTokenBalances", 0, 12345)))
+        for meta in ("x", 5, [], None):
+            entry, tx = inflow("owner-1", T0 - HOUR, 30 * 10**6)
+            tx["meta"] = meta
+            unreadable.append((entry, tx))
+        entry, tx = inflow("owner-1", T0 - HOUR, 30 * 10**6)
+        tx["meta"]["postTokenBalances"] = {"owner": OWN}
+        unreadable.append((entry, tx))
+        for entry, tx in unreadable:
+            with self.subTest(tx=tx):
+                self.signatures.clear()
+                self.give((entry, tx))
+                with self.assertRaises(hand.HandError):
+                    buy.buy_tiny()
+                self.assertEqual((self.rows(), self.swapped()), ([], []))
+        # Given readable balances, the next run counts the payment the
+        # unreadable ones hid, and a readable team sender still keeps
+        # team money out of what Teeny earned.
+        self.signatures.clear()
+        self.give(inflow("owner-1", T0 - HOUR, 30 * 10**6))
+        self.give(inflow("owner-team", T0 - HOUR, 500 * 10**6, sender=TEAM, signers=(STRANGER,)))
+        self.assertEqual(buy.buy_tiny()["bought"]["usd"], "10.00")
+
+
 class PinnedJobTest(Scratch):
     def test_buy_tiny_is_not_scheduled_for_now(self):
         # The operator took the daily buy off the schedule (2026-11-12); the

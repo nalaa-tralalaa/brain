@@ -175,6 +175,33 @@ def clamp(share_micro: int, bounds: list[tuple[str, int]]) -> tuple[int, str]:
 # --- what the chain says (internal reads; `hands/wallet tiny` is the public verb) -------------
 
 
+def _check_token_balances(tx: Mapping[str, Any], mint: str) -> None:
+    """One transaction's token balances, read only as Solana sends them:
+    a meta object holding pre and post balance lists, each row an object
+    naming its mint as a Solana address, and each row of `mint` naming
+    its owner as one. Anything else is unreadable, in the same channel
+    as a token amount that cannot be read, and the run buys nothing,
+    reading the transaction again next run. Read loosely, an owner
+    coerced with str() bucketed a balance under a spelling no check
+    matches: a team sender respelled with spaces sent USDC that
+    counted as earned, and Teeny's own post balance under a respelled
+    or missing owner counted as nothing, so the payment dropped and
+    the next buy moved `since` past it for good. A meta that is not an
+    object crashed outside this channel, or read as no balances."""
+    meta = tx.get("meta")
+    if not isinstance(meta, Mapping):
+        raise hand.HandError("Solana RPC sent a token balance it could not read")
+    for key in ("preTokenBalances", "postTokenBalances"):
+        rows = meta.get(key)
+        if not isinstance(rows, list):
+            raise hand.HandError("Solana RPC sent a token balance it could not read")
+        for row in rows:
+            if not isinstance(row, Mapping) or not solana.is_address(row.get("mint")):
+                raise hand.HandError("Solana RPC sent a token balance it could not read")
+            if row["mint"] == mint and not solana.is_address(row.get("owner")):
+                raise hand.HandError("Solana RPC sent a token balance it could not read")
+
+
 def _signers(tx: Mapping[str, Any]) -> set[str]:
     keys = (((tx.get("transaction") or {}).get("message") or {}).get("accountKeys")) or []
     out = set()
@@ -187,6 +214,7 @@ def _signers(tx: Mapping[str, Any]) -> set[str]:
 def _deltas(tx: Mapping[str, Any], mint: str) -> dict[str, int]:
     """{owner: post - pre} of one mint across a transaction's token balances."""
     meta = tx.get("meta") or {}
+    _check_token_balances(tx, mint)
     out: dict[str, int] = {}
     for sign, key in ((-1, "preTokenBalances"), (1, "postTokenBalances")):
         for row in meta.get(key) or []:
@@ -238,7 +266,9 @@ def earned_since(cluster: str, own: str, mint: str, since: float, team: frozense
     counted = 0
     for signature in signatures:
         tx = solana.rpc(cluster, "getTransaction", [signature, {"encoding": "jsonParsed", "maxSupportedTransactionVersion": 0, "commitment": "confirmed"}])
-        if not isinstance(tx, Mapping) or (tx.get("meta") or {}).get("err") is not None:
+        if not isinstance(tx, Mapping) or not isinstance(tx.get("meta"), Mapping):
+            raise hand.HandError("Solana RPC sent a token balance it could not read")
+        if tx["meta"].get("err") is not None:
             continue
         signers = _signers(tx)
         if own in signers or signers & team:
