@@ -795,3 +795,49 @@ class CliTest(SuggestBase):
     def test_the_quote_slot_on_the_command_line(self):
         code, out = self.run_x("slot", "--quote")
         self.assertEqual((code, out.get("open")), (0, True), out)
+
+
+class PostStampTest(PeersBase):
+    """A post's time is read only in the stamp X sends: no other spelling
+    proves a post is inside an age window, and a future stamp proves
+    nothing either."""
+
+    def stamped(self, *posts: tuple[str, str, str]) -> dict:
+        data = [{"id": i, "text": t, "author_id": IDS["alice"], "conversation_id": i, "created_at": s}
+                for i, t, s in posts]
+        return {"data": data, "includes": {"users": [{"id": IDS["alice"], "username": "alice"}]},
+                "meta": {"result_count": len(data)}}
+
+    def test_a_read_keeps_only_posts_whose_time_x_sent(self):
+        self.peers_file("alice\n")
+        old_wall = at_iso(T0 - 9 * HOUR)[:-1] + "-14:00"  # a 9-hour-old post's wall time, respelled
+        self.x.route("GET", SEARCH, self.stamped(
+            ("301", "fresh and stamped as X stamps it", at_iso(T0 - 1 * HOUR)),
+            ("302", "from the year 2999", "2999-01-01T00:00:00Z"),
+            ("303", "no readable time", "not-a-date"),
+            ("304", "nine hours old, respelled with an offset", old_wall),
+            ("305", "a bare date", "2026-09-14"),
+            ("306", "fresh but naive", at_iso(T0 - 1 * HOUR)[:-5]),
+        ))
+        out = peers.read()
+        self.assertEqual([p["id"] for p in out["posts"]], ["301"])
+        self.assertEqual([r["post_id"] for r in self.table("x_peer_reads")], ["301"])
+
+    def test_post_epoch_reads_only_the_stamp_x_sends(self):
+        self.assertEqual(posting_rules.post_epoch(at_iso(T0)), T0)
+        self.assertEqual(posting_rules.post_epoch("2026-11-01T00:00:00Z"),
+                         posting_rules.post_epoch("2026-11-01T00:00:00.000Z"))
+        for stamp in ("2026-11-01", "2026-11-01T00:00:00", "2026-11-01T00:00:00+00:00",
+                      "2026-11-01T00:00:00-14:00", "2026-W44-7", "20261101T000000Z",
+                      "2026-11-01 00:00:00Z", "not-a-date", "", None, 1797508800):
+            self.assertIsNone(posting_rules.post_epoch(stamp), stamp)
+
+    def test_a_recent_tiny_post_counts_only_in_the_stamp_x_sends(self):
+        def hit(stamp: str) -> dict:
+            return {"authorId": "42", "text": "$TINY to the moon", "createdAt": stamp}
+
+        self.assertTrue(posting_rules._is_their_recent_tiny_post(hit(at_iso(T0 - 6 * DAY)), "42"))
+        old_wall = at_iso(T0 - 7 * DAY - 10 * HOUR)[:-1] + "-14:00"
+        self.assertFalse(posting_rules._is_their_recent_tiny_post(hit(old_wall), "42"))
+        self.assertFalse(posting_rules._is_their_recent_tiny_post(hit("2026-09-08"), "42"))
+        self.assertFalse(posting_rules._is_their_recent_tiny_post(hit("2999-01-01T00:00:00Z"), "42"))

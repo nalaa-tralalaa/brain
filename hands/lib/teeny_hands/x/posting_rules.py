@@ -853,6 +853,23 @@ def tiny_search_query(handle: str) -> str:
 
 TINY_SEARCH_DAYS = 7
 
+#: A post's time as X sends it: a full UTC time ending in Z, fractional
+#: seconds when X writes them (the legacy ledger's `iso` shape).
+_POST_STAMP = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z")
+
+
+def post_epoch(stamp: Any) -> float | None:
+    """A post's `createdAt` as epoch seconds, read only in the stamp X
+    sends. Any other spelling - a bare date, a naive time, an offset, a
+    week or basic-format date - is not a post time X sent, so it reads as
+    none rather than as a moment it never named."""
+    if not isinstance(stamp, str) or not _POST_STAMP.fullmatch(stamp):
+        return None
+    try:
+        return datetime.fromisoformat(stamp[:-1] + "+00:00").timestamp()
+    except ValueError:
+        return None
+
 
 def _is_their_recent_tiny_post(post: Any, author_id: str) -> bool:
     """A search hit counts only if it is by this very account (a handle can
@@ -861,13 +878,10 @@ def _is_their_recent_tiny_post(post: Any, author_id: str) -> bool:
     readable time is refused."""
     if not isinstance(post, dict) or str(post.get("authorId")) != str(author_id) or not talks_tiny(post.get("text")):
         return False
-    try:
-        made = datetime.fromisoformat(str(post.get("createdAt")).replace("Z", "+00:00"))
-    except ValueError:
+    made = post_epoch(post.get("createdAt"))
+    if made is None:
         return False
-    if made.tzinfo is None:
-        made = made.replace(tzinfo=timezone.utc)
-    return hand.now() - TINY_SEARCH_DAYS * 86400.0 <= made.timestamp() <= hand.now() + 300
+    return hand.now() - TINY_SEARCH_DAYS * 86400.0 <= made <= hand.now() + 300
 
 
 def check_community(conn: sqlite3.Connection, author_id: str, handle: str | None = None, text: str | None = None,

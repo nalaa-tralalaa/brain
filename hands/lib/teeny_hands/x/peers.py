@@ -184,10 +184,10 @@ def _search_time(seconds: float) -> str:
 
 
 def _created(post: Mapping[str, Any]) -> float | None:
-    try:
-        return datetime.fromisoformat(str(post.get("createdAt")).replace("Z", "+00:00")).timestamp()
-    except ValueError:
-        return None
+    """The post's time, read only in the stamp X sends (rules.post_epoch):
+    a post whose time X never sent that way has no readable time, and no
+    age window here admits it."""
+    return rules.post_epoch(post.get("createdAt"))
 
 
 def _quoted_recently(conn: sqlite3.Connection) -> tuple[set[str], set[str]]:
@@ -239,7 +239,7 @@ def _reused(conn: sqlite3.Connection, reuse_hours: float, max_age_hours: float, 
         except ValueError:
             continue
         created = _created(post)
-        if created is not None and created < since:
+        if created is None or created < since or created > now + 300:
             continue
         if skip_quoted and (post.get("authorId") in quoted_ids or str(post.get("authorUsername") or "").lower() in quoted_handles):
             continue
@@ -320,7 +320,7 @@ def read(max_age_hours: float = 8.0, per_peer: int = 2, skip_quoted: bool = Fals
             continue
         seen.add(post["id"])
         created = _created(post)
-        if created is not None and created < since:
+        if created is None or created < since or created > now + 300:
             continue
         if skip_quoted and (post.get("authorId") in quoted_ids or author in quoted_handles):
             if wanted[author] not in left_out:
@@ -408,7 +408,8 @@ def trending(max_age_hours: float = TREND_MAX_AGE_HOURS, stories: int = TREND_ST
     if board.get("unavailable"):
         out["trend_unavailable"] = board["unavailable"]
     conn = _db()
-    since = hand.now() - max_age_hours * 3600.0
+    now = hand.now()
+    since = now - max_age_hours * 3600.0
     own = hand.x_handle().lower()
     _, quoted_handles = _quoted_recently(conn) if skip_quoted else (set(), set())
     found: list[Json] = []
@@ -429,7 +430,7 @@ def trending(max_age_hours: float = TREND_MAX_AGE_HOURS, stories: int = TREND_ST
             if author.lower() == own:
                 continue
             created = _created({"createdAt": listed.get("at")}) if listed.get("at") else None
-            if created is not None and created < since:
+            if listed.get("at") and (created is None or created < since or created > now + 300):
                 continue
             if skip_quoted and author.lower() in quoted_handles:
                 if author not in left_out:
