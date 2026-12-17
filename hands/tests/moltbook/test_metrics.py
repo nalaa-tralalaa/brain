@@ -328,3 +328,53 @@ class DailyTest(Scratch):
         got = metrics.daily()
         self.assertNotIn("own_thread_unanswered", got)
         self.assertEqual(self.mb.requests("GET", "/posts/old/comments"), [])
+
+
+class MetricsShapeTest(MetricsTest):
+    """A score or count Moltbook did not write as a plain integer is not
+    there to read: it must record as missing, never crash the refresh
+    and drop the genuine targets beside it."""
+
+    def test_a_score_past_float_range_records_as_missing_not_a_crash(self):
+        self.own_post()
+        self.own_post("p2", title="another")
+        self.mb.route("GET", "/posts/p1", {"success": True, "post": {
+            "id": "p1", "score": float("inf"), "comment_count": 3, "verification_status": "verified"}})
+        self.post_says("p2", 7, 2)
+        self.at(T0 + HOUR + 5 * MINUTE)
+        out = metrics.refresh()
+        self.assertEqual(sorted(r["target_id"] for r in out["recorded"]), ["p1", "p2"])
+        rows = {r[1]: r for r in self.rows()}
+        self.assertEqual(rows["p1"][4:6], (None, 3))
+        self.assertEqual(rows["p2"][4:6], (7, 2))
+
+    def test_a_score_past_the_ledger_integer_records_as_missing(self):
+        self.own_post()
+        self.mb.route("GET", "/posts/p1", {"success": True, "post": {
+            "id": "p1", "score": 10**400, "comment_count": 10**400, "verification_status": "verified"}})
+        self.at(T0 + HOUR + 5 * MINUTE)
+        metrics.refresh()
+        self.assertEqual(self.rows()[0][4:6], (None, None))
+
+    def test_a_respelled_or_negative_count_is_not_a_count(self):
+        self.own_post()
+        self.mb.route("GET", "/posts/p1", {"success": True, "post": {
+            "id": "p1", "score": 3.9, "comment_count": -2, "verification_status": "verified"}})
+        self.at(T0 + HOUR + 5 * MINUTE)
+        metrics.refresh()
+        self.assertEqual(self.rows()[0][4:6], (None, None))
+
+    def test_negative_downvotes_do_not_inflate_the_score(self):
+        self.own_post()
+        self.mb.route("GET", "/posts/p1", {"success": True, "post": {
+            "id": "p1", "upvotes": 10, "downvotes": -5, "comment_count": 1, "verification_status": "verified"}})
+        self.at(T0 + HOUR + 5 * MINUTE)
+        metrics.refresh()
+        self.assertEqual(self.rows()[0][4:6], (10, 1))
+
+    def test_a_negative_score_is_still_a_score(self):
+        self.own_post()
+        self.post_says("p1", -4, 0)
+        self.at(T0 + HOUR + 5 * MINUTE)
+        metrics.refresh()
+        self.assertEqual(self.rows()[0][4:6], (-4, 0))

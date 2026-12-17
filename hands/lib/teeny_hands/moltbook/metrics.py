@@ -46,15 +46,27 @@ def _due(age: float) -> int | None:
 
 
 def _int(value: Any) -> int | None:
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
+    """A score as Moltbook sends it: a plain JSON integer that fits the
+    ledger's INTEGER column. Anything else is not there to read: a float
+    spelling (``3.9``, ``3.0``) is not a count Moltbook wrote, ``1e999``
+    parses to infinity and ``NaN`` to nan (both crash ``int()``), and an
+    integer past int64 crashes the INSERT — each would escape `refresh`
+    and drop every later target's measurement with it."""
+    if isinstance(value, bool) or not isinstance(value, int):
         return None
-    return int(value)
+    return value if -2**63 <= value < 2**63 else None
+
+
+def _count(value: Any) -> int | None:
+    """A tally (votes, comments, replies): a plain integer, never negative."""
+    got = _int(value)
+    return got if got is not None and got >= 0 else None
 
 
 def _score(node: Mapping[str, Any]) -> int | None:
     score = _int(node.get("score"))
     if score is None:
-        up, down = _int(node.get("upvotes")), _int(node.get("downvotes"))
+        up, down = _count(node.get("upvotes")), _count(node.get("downvotes"))
         if up is not None:
             score = up - (down or 0)
     return score
@@ -88,14 +100,14 @@ def _measure(target: Mapping[str, Any], api: RestApi | None) -> Json | None:
         got = reads.post(str(target["target_id"]), api).get("post")
         if not isinstance(got, Mapping):
             return None
-        return {"score": _score(got), "comment_count": _int(got.get("comment_count")),
+        return {"score": _score(got), "comment_count": _count(got.get("comment_count")),
                 "verification_status": got.get("verification_status")}
     tree = reads.comments(str(target["post_id"]), "new", COMMENTS_READ, api).get("comments")
     node = next((n for n, _ in _walk(tree) if str(n.get("id")) == str(target["target_id"])), None)
     if node is None:
         return None
     replies = node.get("replies")
-    count = len(replies) if isinstance(replies, list) else _int(node.get("reply_count"))
+    count = len(replies) if isinstance(replies, list) else _count(node.get("reply_count"))
     return {"score": _score(node), "comment_count": count, "verification_status": node.get("verification_status")}
 
 
