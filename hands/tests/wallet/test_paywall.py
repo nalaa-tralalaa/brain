@@ -155,6 +155,28 @@ class PaywallTest(Scratch):
         self.assertIn("does not pay", body["error"])
         self.assertEqual(self.inflows(), [])
 
+    def test_a_settlement_whose_chain_read_is_unreadable_is_left_to_the_facilitator(self):
+        # The facilitator settled and checked the same requirements. A
+        # settled transaction whose account keys cannot be read — none,
+        # or a signer that is not a boolean — is unreadable chain data,
+        # not an underpayment: the sale is recorded and the resource
+        # served, never a failure after settlement with nothing recorded.
+        for keys in ([], [{"pubkey": STRANGER, "signer": "true"}, {"pubkey": OWN, "signer": False}]):
+            with self.subTest(keys=keys):
+                tx = usdc_tx(STRANGER, PRICE)
+                tx["transaction"]["message"]["accountKeys"] = keys
+                self.chain.answers["getTransaction"] = lambda p, tx=tx: tx
+                status, extra, body = self.get(header())
+                self.assertEqual(status, 200, body)
+                self.assertIn("X-PAYMENT-RESPONSE", extra)
+                self.assertEqual(len(self.inflows()), 1)
+                # Clear the sale so the next shape is not a replay of it.
+                conn = accounts.db()
+                conn.execute("DELETE FROM x402_sales")
+                conn.execute("DELETE FROM wallet_inflows")
+                conn.commit()
+                conn.close()
+
     def test_off_until_switched_on(self):
         self.configure(X402_ENDPOINT=None, X402_FACILITATOR_URL=self.facilitator.url)
         self.assertEqual(self.get(header())[0], 404)

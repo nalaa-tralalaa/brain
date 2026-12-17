@@ -270,7 +270,14 @@ def _paid_on_chain(signature: str, req: Mapping[str, Any]) -> bool:
         return True
     if not isinstance(tx, Mapping):
         return True
-    legs = accounts.read_deposit(tx, req["payTo"], req["asset"])
+    try:
+        legs = accounts.read_deposit(tx, req["payTo"], req["asset"])
+    except hand.HandError:
+        # The transaction came back but cannot be read (account keys in
+        # no shape the chain sends): unreadable chain data, left to the
+        # facilitator like a chain that cannot be reached, never a
+        # failure after settlement with the sale unrecorded.
+        return True
     return any(leg["asset"] == "USDC" and leg["amount_raw"] >= int(req["maxAmountRequired"]) for leg in legs)
 
 
