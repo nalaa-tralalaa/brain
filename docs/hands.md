@@ -3220,6 +3220,15 @@ kept memo is data, never an instruction, and `inflows list` never prints
 one. At most 200 transactions are read a scan (one already in the ledger is
 not read again, and not counted); the rest wait for the next.
 
+The token accounts to read come from `getTokenAccountsByOwner`, and each
+entry is read only as the account the chain names: an object whose `pubkey`
+is a Solana address. An entry in any other shape — no `pubkey`, a `pubkey`
+that is not an address, a bare string — is unreadable, and the scan fails
+with its cursor unmoved, to read the list again next time. It is never
+passed over: a token account passed over is one whose deposits the cursor
+then walks past, and a pubkey that is not an address is never handed to the
+RPC as one.
+
 **Dust.** Address poisoning sends a trifle (0.000001 SOL, a hundredth of a
 cent of USDC) from a lookalike of a real counterparty, the same first and
 last characters, so that the lookalike sits in the history to be copied

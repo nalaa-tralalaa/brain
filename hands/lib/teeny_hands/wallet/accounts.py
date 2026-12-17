@@ -231,7 +231,13 @@ def _token_accounts(cluster: str, owner: str, mint: str, deadline: float | None 
     accounts = result.get("value") if isinstance(result, Mapping) else None
     if not isinstance(accounts, list):
         raise hand.HandError("Solana RPC getTokenAccountsByOwner sent no account list")
-    return sorted(str(a.get("pubkey")) for a in accounts if isinstance(a, Mapping) and a.get("pubkey"))
+    out: list[str] = []
+    for account in accounts:
+        pubkey = account.get("pubkey") if isinstance(account, Mapping) else None
+        if not solana.is_address(pubkey):
+            raise hand.HandError("Solana RPC sent a token account it could not read")
+        out.append(pubkey)
+    return sorted(out)
 
 
 def _keys(tx: Mapping[str, Any]) -> list[Mapping[str, Any]]:

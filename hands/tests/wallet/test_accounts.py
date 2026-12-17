@@ -433,6 +433,31 @@ class AccountsTest(Scratch):
         self.assertEqual((second["count"], second["truncated"]), (1, False))
         self.assertEqual(sorted(r["signature"] for r in self.rows()), sorted(sig(n) for n in range(1, 4)))
 
+    def test_a_token_account_the_scan_cannot_name_is_read_again_not_walked_past(self):
+        # The scan reads the deposits of the token accounts
+        # getTokenAccountsByOwner names. An entry it cannot name used to be
+        # passed over, and the cursor then walked past that account's
+        # deposits for good; a pubkey that was not an address was handed to
+        # the RPC as one. Both are unreadable instead: the scan fails, its
+        # cursor stays, and the next scan over a readable list records the
+        # deposit.
+        self.deposit(1, T0 - HOUR, usdc_tx(STRANGER, 1_000_000))
+        unreadable = (
+            [TOKEN_ACCOUNT],
+            [{"account": {}}],
+            [{"pubkey": 12345, "account": {}}],
+            [{"pubkey": "not an address!!", "account": {}}],
+        )
+        for value in unreadable:
+            with self.subTest(value=value):
+                self.chain.answers["getTokenAccountsByOwner"] = {"value": value}
+                with self.assertRaises(hand.HandError):
+                    accounts.scan()
+                self.assertEqual(self.rows(), [])
+        self.chain.answers["getTokenAccountsByOwner"] = token_accounts(0, USDC_MAINNET)
+        self.assertEqual(accounts.scan()["count"], 1)
+        self.assertEqual([r["signature"] for r in self.rows()], [sig(1)])
+
     # --- the page ------------------------------------------------------------------------------
 
     def fill_week(self) -> None:
