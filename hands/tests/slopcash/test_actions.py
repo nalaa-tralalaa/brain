@@ -132,8 +132,14 @@ class PostJobTest(Scratch, Quiet):
         self.assertEqual(actions._changes({"presentation": ["headline"], "executable": ["contribution"], "financial": []}),
                          {"presentation": ["headline"], "executable": ["contribution"], "financial": []})  # fmt: skip
         self.assertEqual((actions._changes(True), actions._changes("headline"), actions._changes(["headline"])), (None, None, None))
-        self.assertEqual(actions._changes({"executable": "contribution", "financial": [5, True]}),
+        # A category value that is not a list names no fields through the
+        # shape slop.cash sends and reads as no changes in it — unless the
+        # value is one bare word naming a field: that is a change reported
+        # off-shape, and the reading is absent, never "nothing changed".
+        self.assertEqual(actions._changes({"executable": 5, "financial": [5, True]}),
                          {"presentation": [], "executable": [], "financial": []})  # fmt: skip
+        self.assertIsNone(actions._changes({"executable": "contribution", "financial": []}))
+        self.assertIsNone(actions._changes({"payout": "amount", "presentation": ["headline"]}))
         # Absent is not empty: no object reads as None, an object missing a
         # category reports no changes in it.
         self.assertIsNone(actions._changes(None))
@@ -155,7 +161,7 @@ class PostJobTest(Scratch, Quiet):
         self.slop.route("PUT", PUT, {"project": {**manifest(), "revision": 4}, "setup": SETUP_STATUS,
                         "changes": {"presentation": ["headline", 5], "executable": "contribution", "financial": []}})  # fmt: skip
         out = self.quiet(actions.post_job, self.edit({"headline": "build the gate"}), None, True)
-        self.assertEqual(out["changes"], {"presentation": ["headline"], "executable": [], "financial": []})
+        self.assertIsNone(out["changes"])
 
     def test_a_stale_revision_is_a_clean_error(self):
         self.signin()

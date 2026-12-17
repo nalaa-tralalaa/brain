@@ -211,14 +211,19 @@ def _changes(value: Any) -> Json:
 
     Absent and empty stay distinct: no object at all reads as None (slop.cash
     did not report the changes), while an object missing a category reports
-    no changes in that category. A category this hand does not know that
-    still names fields — a financial change under a renamed heading — is not
-    dropped into three empty lists: the whole reading is absent, so the
-    operator is told the changes could not be read, never that nothing
-    changed."""
+    no changes in that category. A category value that is not a list names
+    no fields through the shape slop.cash sends, so it reads as no changes
+    in that category — unless the value itself is one bare word naming a
+    field, which is a change reported off-shape, not no change. A category
+    this hand does not know that still names fields — a financial change
+    under a renamed heading — is likewise not dropped into three empty
+    lists. Either way the whole reading is absent, so the operator is told
+    the changes could not be read, never that nothing changed."""
     if not isinstance(value, Mapping):
         return None
-    if any(_words(words) for key, words in value.items() if key not in ("presentation", "executable", "financial")):
+    if any(_words(words) or _words([words]) for key, words in value.items() if key not in ("presentation", "executable", "financial")):
+        return None
+    if any(_words([value.get(key)]) for key in ("presentation", "executable", "financial")):
         return None
     return {key: _words(value.get(key)) for key in ("presentation", "executable", "financial")}
 
