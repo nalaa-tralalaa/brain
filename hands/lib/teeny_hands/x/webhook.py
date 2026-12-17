@@ -314,6 +314,26 @@ class Receiver:
                 self.work.task_done()
 
 
+
+def _body_length(header: str | None) -> int | None:
+    """The body length a request declares, read as HTTP writes it: plain
+    ASCII digits, or None when the header is not that. A missing header
+    is no body. A digit string past twenty digits is past `MAX_BODY`
+    whatever it spells, so it answers as too large without converting
+    it. Anything else (`-1`, `+12`, `1_2`, a word) is refused here
+    rather than read by `int()`: `int()` raises on some of those inside
+    the handler, where no answer is sent, and reads others as lengths
+    no sender framed, one of which (`-1`) reads to the end of the
+    connection and parks the handler thread on a client that simply
+    holds the socket open."""
+    if header is None or header == "":
+        return 0
+    if not header.isascii() or not header.isdigit():
+        return None
+    if len(header) > 20:
+        return MAX_BODY + 1
+    return int(header)
+
 def serve(host: str, port: int) -> None:
     secret = hand.require("X_API_SECRET")
     receiver = Receiver(secret, _identity())
@@ -324,8 +344,10 @@ def serve(host: str, port: int) -> None:
             pass
 
         def _answer(self, method: str) -> None:
-            length = int(self.headers.get("content-length") or 0)
-            if length > MAX_BODY:
+            length = _body_length(self.headers.get("content-length"))
+            if length is None:
+                status, body = 400, {"error": "bad content-length"}
+            elif length > MAX_BODY:
                 status, body = 413, {"error": "too large"}
             else:
                 raw = self.rfile.read(length) if length else b""

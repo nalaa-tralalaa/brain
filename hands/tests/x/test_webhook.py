@@ -75,6 +75,22 @@ class WebhookTest(Scratch):
         status, _ = self.receiver.handle("GET", "/api/webhooks/x?crc_token=t", {}, b"")
         self.assertEqual(status, 200)
 
+    def test_reads_a_body_length_only_as_plain_digits(self):
+        # X (and every HTTP sender) frames a body with plain decimal
+        # digits. Read any other spelling by int() and some raise inside
+        # the handler, where no answer is sent, while others read as
+        # lengths no sender framed: -1 reads to the end of the
+        # connection and parks the handler thread on a client that
+        # holds the socket open.
+        self.assertEqual(webhook._body_length(None), 0)
+        self.assertEqual(webhook._body_length(""), 0)
+        for header, length in (("0", 0), ("7", 7), ("007", 7), ("1048576", webhook.MAX_BODY)):
+            self.assertEqual(webhook._body_length(header), length)
+        self.assertGreater(webhook._body_length("9" * 21), webhook.MAX_BODY)
+        self.assertGreater(webhook._body_length("9" * 5000), webhook.MAX_BODY)
+        for header in ("abc", "-1", "-5", "+12", " 12", "12 ", "1_2", "12.0", "1e3", "١٢"):
+            self.assertIsNone(webhook._body_length(header), header)
+
     def test_refuses_a_delivery_with_a_bad_or_missing_signature(self):
         delivery = event("post.reply.create", "601", "7", "@tinyterminal_ welcome back")
         self.assertEqual(self.post(delivery, signature="sha256=forged")[0], 401)
