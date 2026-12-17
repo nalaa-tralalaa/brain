@@ -35,7 +35,7 @@ from __future__ import annotations
 import json
 import sqlite3
 import statistics
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any, Mapping
 
 from .. import hand, stimuli
@@ -54,13 +54,22 @@ OPEN = ("waiting", "held")
 
 
 def epoch(value: Any) -> float | None:
-    """Moltbook's `created_at` (ISO, Z) as epoch seconds, or None."""
+    """Moltbook's `created_at` (ISO, Z) as epoch seconds, or None. A stamp
+    without a zone is UTC, as every other Moltbook stamp read here takes
+    it (`reads._when`, `study._when`): `timestamp()` on a naive moment
+    reads it in the host's local zone instead, so the same comment was
+    said hours earlier or later here than everywhere else — old enough
+    to expire unanswered on a host ahead of UTC, or not yet said on one
+    behind it."""
     if not isinstance(value, str) or not value.strip():
         return None
     try:
-        return datetime.fromisoformat(value.strip().replace("Z", "+00:00")).timestamp()
+        moment = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
     except ValueError:
         return None
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=timezone.utc)
+    return moment.timestamp()
 
 
 def track(conn: sqlite3.Connection, cid: str, post_id: str, parent_id: str | None, author: str | None,

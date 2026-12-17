@@ -11,6 +11,8 @@ held the draft, nothing ever offered it again."""
 from __future__ import annotations
 
 import json
+import os
+import time
 
 from .support import DAY, HOUR, MINUTE, T0, Scratch
 from .test_actions import Refusing
@@ -124,6 +126,33 @@ class OwedScanTest(InboxCase):
         self.thread(node)
         inbox.scan()
         self.assertEqual(owed_rows()["c1"]["said_at"], T0 - 30 * MINUTE)
+
+    def test_a_comment_time_without_a_zone_is_utc_not_the_hosts(self):
+        # The same instant with no Z: every other Moltbook stamp read here
+        # takes a zoneless stamp as UTC, so this one must too — read in the
+        # host's zone instead, the comment is hours older (or not yet said)
+        # and can expire unanswered before its three days are up.
+        node = comment("c1", "rossum", "hi")
+        node["created_at"] = "2026-09-14T06:30:00.000"  # half an hour before T0, no zone
+        self.thread(node)
+        if hasattr(time, "tzset"):
+            was = os.environ.get("TZ")
+            os.environ["TZ"] = "Asia/Jakarta"
+            time.tzset()
+            try:
+                inbox.scan()
+            finally:
+                if was is None:
+                    os.environ.pop("TZ", None)
+                else:
+                    os.environ["TZ"] = was
+                time.tzset()
+        else:
+            inbox.scan()
+        self.assertEqual(owed_rows()["c1"]["said_at"], T0 - 30 * MINUTE)
+        self.assertEqual(owed.epoch("2026-09-14T06:30:00.000"), owed.epoch("2026-09-14T06:30:00.000Z"))
+        self.assertEqual(owed.epoch("2026-09-14T13:30:00+07:00"), T0 - 30 * MINUTE)
+        self.assertIsNone(owed.epoch("not a time"))
 
     def test_a_deleted_comment_is_declined_as_gone(self):
         self.thread(comment("c1", "rossum", "hi"))
