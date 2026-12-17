@@ -169,6 +169,13 @@ class OutOfTime(hand.HandError):
     """The scan's SCAN_BUDGET_SECS ran out before this call."""
 
 
+class UnreadableTokenAccounts(hand.HandError):
+    """The token-account list came back in a shape that cannot be read:
+    no account list, or an entry naming no Solana address. Distinct
+    from the RPC failing to answer (a 429, a transport failure), which
+    says nothing about the list itself."""
+
+
 def _call(cluster: str, method: str, params: list[Any], deadline: float | None = None) -> Any:
     """solana.rpc, with an HTTP 429 waited out and asked again, RATE_TRIES
     calls in all; the last 429 is raised (solana.RateLimited), and so is one
@@ -230,12 +237,12 @@ def _token_accounts(cluster: str, owner: str, mint: str, deadline: float | None 
     result = _call(cluster, "getTokenAccountsByOwner", [owner, {"mint": mint}, {"encoding": "jsonParsed", "commitment": "confirmed"}], deadline)
     accounts = result.get("value") if isinstance(result, Mapping) else None
     if not isinstance(accounts, list):
-        raise hand.HandError("Solana RPC getTokenAccountsByOwner sent no account list")
+        raise UnreadableTokenAccounts("Solana RPC getTokenAccountsByOwner sent no account list")
     out: list[str] = []
     for account in accounts:
         pubkey = account.get("pubkey") if isinstance(account, Mapping) else None
         if not solana.is_address(pubkey):
-            raise hand.HandError("Solana RPC sent a token account it could not read")
+            raise UnreadableTokenAccounts("Solana RPC sent a token account it could not read")
         out.append(pubkey)
     return sorted(out)
 
@@ -397,7 +404,10 @@ def scan() -> Json:
             truncated = False
             try:
                 addresses = [own, *_token_accounts(cluster, own, mint, deadline)]
-            except hand.HandError:
+            except UnreadableTokenAccounts:
+                # Only the unreadable list records the boundary: an RPC
+                # that cannot be reached or stays rate-limited is an
+                # operational failure and leaves the record untouched.
                 _record_first_boundary(conn, since)
                 raise
             for address in addresses:

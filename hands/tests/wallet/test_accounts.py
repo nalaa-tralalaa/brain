@@ -481,6 +481,22 @@ class AccountsTest(Scratch):
         self.assertEqual(accounts.scan()["count"], 1)
         self.assertEqual([r["signature"] for r in self.rows()], [sig(1)])
 
+    def test_a_first_scan_the_rpc_rate_limits_records_no_boundary(self):
+        # A token list the RPC will not answer for is an operational
+        # failure, not unreadable data: the scan fails and leaves the
+        # record untouched, boundary included.
+        self.deposit(1, T0 - HOUR, usdc_tx(STRANGER, 1_000_000))
+        self.chain.answers["getTokenAccountsByOwner"] = HttpStatus(429)
+        with self.assertRaises(hand.HandError):
+            accounts.scan()
+        conn = accounts.db()
+        try:
+            self.assertIsNone(conn.execute("SELECT 1 FROM wallet_scan").fetchone())
+        finally:
+            conn.close()
+        self.chain.answers["getTokenAccountsByOwner"] = token_accounts(0, USDC_MAINNET)
+        self.assertEqual(accounts.scan()["count"], 1)
+
     # --- the page ------------------------------------------------------------------------------
 
     def fill_week(self) -> None:
