@@ -201,6 +201,24 @@ def _deltas(tx: Mapping[str, Any], mint: str) -> dict[str, int]:
     return out
 
 
+def _block_time(entry: Mapping[str, Any]) -> float:
+    """One signature entry's blockTime, as the whole second the chain
+    sends: a JSON integer, neither negative nor in the future (a
+    confirmed transaction was processed in the past). Anything else is
+    unreadable, in the same channel as a signature that cannot be read,
+    and the run buys nothing, reading the page again next run. Read as
+    the end of the page, a blockTime that is not a number would drop
+    every payment after it, and once a buy moved `since` past them they
+    would never count as earned; a NaN slips past the `at <= since`
+    test (its comparisons are false), and a time past every real one
+    would count its transaction as recent in every window, sizing buys
+    by earnings already counted."""
+    at = entry.get("blockTime")
+    if isinstance(at, bool) or not isinstance(at, int) or not 0 <= at <= hand.now():
+        raise hand.HandError("Solana RPC sent a block time it could not read")
+    return float(at)
+
+
 def earned_since(cluster: str, own: str, mint: str, since: float, team: frozenset[str]) -> dict[str, Any]:
     """USDC Teeny earned since `since`: what reached its own token accounts
     in confirmed, successful transactions it did not sign, where no team
@@ -221,8 +239,8 @@ def earned_since(cluster: str, own: str, mint: str, since: float, team: frozense
             for entry in page:
                 if not isinstance(entry, Mapping) or not isinstance(entry.get("signature"), str):
                     raise hand.HandError("Solana RPC sent a signature it could not read")
-                at = entry.get("blockTime")
-                if not isinstance(at, (int, float)) or at <= since:
+                at = _block_time(entry)
+                if at <= since:
                     done = True
                     break
                 if entry.get("err") is None and entry["signature"] not in seen:

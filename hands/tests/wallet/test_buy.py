@@ -333,6 +333,45 @@ class BuyTest(Scratch):
         out = buy.buy_tiny()["bought"]
         self.assertEqual(out["usd"], "3.00")  # in-1 was before the last buy
 
+    def test_a_block_time_no_chain_sends_is_unreadable_not_the_end_of_the_page(self):
+        # getSignaturesForAddress sends blockTime as a whole second in
+        # the past. Read as the end of the page, one blockTime that is
+        # not a number dropped every payment after it, and once a buy
+        # moved `since` past them they never counted as earned; a NaN
+        # slipped past the `since` test (its comparisons are false) and
+        # a time past every real one counted its transaction as recent
+        # in every window, sizing buys by earnings already counted. All
+        # are unreadable instead: the run fails, nothing is bought or
+        # recorded, and the next run over a readable page counts the
+        # payments the unreadable one hid.
+        for block_time in (True, False, None, -5, "soon", str(int(T0 - HOUR)),
+                           T0 - HOUR + 0.5, float("nan"), float("inf"), 10**30,
+                           int(T0 + DAY)):
+            with self.subTest(block_time=block_time):
+                self.signatures.clear()
+                self.give(inflow("bt-older", T0 - HOUR, 4 * 10**6))
+                entry, tx = inflow("bt-bad", T0 - HOUR, 30 * 10**6)
+                entry["blockTime"] = block_time
+                self.give((entry, tx))
+                self.give(inflow("bt-newer", T0 - HOUR, 30 * 10**6))
+                with self.assertRaises(hand.HandError):
+                    buy.buy_tiny()
+                self.assertEqual((self.rows(), self.swapped()), ([], []))
+        # A page with the blockTime missing altogether is the same.
+        self.signatures.clear()
+        entry, tx = inflow("bt-bad", T0 - HOUR, 30 * 10**6)
+        del entry["blockTime"]
+        self.give((entry, tx))
+        with self.assertRaises(hand.HandError):
+            buy.buy_tiny()
+        self.assertEqual((self.rows(), self.swapped()), ([], []))
+        # Given a readable page, the next run counts every payment.
+        self.signatures.clear()
+        self.give(inflow("bt-older", T0 - HOUR, 4 * 10**6))
+        self.give(inflow("bt-good", T0 - HOUR, 30 * 10**6))
+        self.give(inflow("bt-newer", T0 - HOUR, 30 * 10**6))
+        self.assertEqual(buy.buy_tiny()["bought"]["usd"], "10.00")
+
     def test_under_the_minimum_is_skipped_and_recorded_and_carries_over(self):
         self.signatures.clear()
         self.give(inflow("small", T0 - HOUR, 1 * 10**6))

@@ -3086,6 +3086,15 @@ over its ceiling is refused (`caps`), never obeyed:
   wallet holds. The result names the bound that decided it (`clamped_by`).
   What a cap cuts off is not carried over.
 
+A signature's block time behind `earned` is read only as the whole second
+the chain sends, neither negative nor in the future. A page carrying
+anything else is unreadable and the run buys nothing, reading the page
+again next run, never the end of the page: read as the end, one unreadable
+block time would drop every payment after it, and once a buy moved `since`
+past them they would never count as earned; a time past every real one
+would count its transaction as recent in every window and size buys by
+earnings already counted.
+
 **The quote.** Jupiter's public quote API (`GET /swap/v1/quote`, ExactIn,
 `restrictIntermediateTokens=true`; `teeny_hands/wallet/jupiter.py`). A
 quote moves nothing. It is refused unless:
