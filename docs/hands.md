@@ -2906,7 +2906,9 @@ LI.FI's quotes carry no expiry of their own. The minimum binds on chain, so
 the module's quote lifetime is the only one kept.
 
 `quote` for deBridge: the quote is for exactly this input token and amount and
-this output token, and its EVM transaction goes only to a pinned deBridge
+this output token, its minimum output is never above the output it
+estimates (a bridge's recommended amount is that minimum), and its EVM
+transaction goes only to a pinned deBridge
 contract (DlnSource or the deBridge router). deBridge's flat fee counts as a
 loss. Small bridges fail this on the flat fee alone, which is the point.
 

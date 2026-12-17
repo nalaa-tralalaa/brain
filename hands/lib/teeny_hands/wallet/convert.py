@@ -37,7 +37,8 @@ The rules, each refused with its `rule`, before anything is signed:
                     WALLET_MAX_CONVERT_LOSS_BPS. LI.FI: lifi.py says what is
                     checked (the pinned LiFiDiamond, the recipient, a Solana
                     simulation, the costs). deBridge: its input token and
-                    amount, its output token, an EVM transaction only to a
+                    amount, its output token, its minimum output never
+                    above its estimate, an EVM transaction only to a
                     pinned deBridge contract, and deBridge's flat fee counted
                     as a loss. Either way the module's quote must not have
                     expired; USDC counts at par, another asset at the
@@ -301,6 +302,8 @@ def _check_debridge(
         min_raw = _int(token_out.get("recommendedAmount", token_out.get("amount")), "the recommended output")
     if min_raw <= 0:
         raise _bad("its output is zero")
+    if min_raw > expected:
+        raise _bad("its minimum output is above its estimate")
 
     # What goes in, at market: USDC at par, anything else at deBridge's estimate.
     if c.from_asset == "USDC":

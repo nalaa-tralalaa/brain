@@ -196,6 +196,41 @@ class DeBridgeConvertTest(Scratch):
         self.core.answers["openhuman.web3_swap_quote"] = lambda p: swap_quote(p, out_raw="39900000", min_raw="37000000")
         self.refused("swap", {"chain": "base", "from": "ETH", "to": "USDC", "amount": "0.01"}, "quote")
 
+    def test_a_minimum_above_the_estimate_is_refused(self):
+        # USDC out counts at par, so the loss check is valued from the
+        # minimum: an estimate of 38 USDC on $40 loses too much, but a
+        # minimum of 39.9 above that estimate would pass it.
+        self.core.answers["openhuman.web3_swap_quote"] = lambda p: swap_quote(p, out_raw="38000000", min_raw="39900000")
+        error = self.refused("swap", {"chain": "base", "from": "ETH", "to": "USDC", "amount": "0.01"}, "quote")
+        self.assertIn("above its estimate", error.reason)
+
+    def test_a_minimum_above_the_estimate_is_refused_for_a_non_usdc_output(self):
+        # Another asset counts at deBridge's USD estimate scaled by
+        # minimum over estimate, so a minimum above the estimate values
+        # the output above the provider's own estimate for it: $38 of
+        # ETH on $40 loses too much, a minimum a tenth above it passes.
+        def answer(p):
+            q = swap_quote(p, out_raw="9500000000000000", min_raw="10450000000000000", usd_out=38.0)
+            q["quote"]["tokenOut"].update(decimals=18, symbol="ETH")
+            return q
+
+        self.core.answers["openhuman.web3_swap_quote"] = answer
+        error = self.refused("swap", {"chain": "base", "from": "USDC", "to": "ETH", "amount": "40"}, "quote")
+        self.assertIn("above its estimate", error.reason)
+
+    def test_a_recommended_amount_above_the_estimate_is_refused(self):
+        # A bridge's recommended amount is its minimum: 39.9 USDC
+        # recommended on a 38 USDC estimate would pass the loss check,
+        # flat fee counted, that the estimate itself fails.
+        def answer(p):
+            q = bridge_quote(p, recommended="39900000")
+            q["quote"]["estimation"]["dstChainTokenOut"]["amount"] = "38000000"
+            return q
+
+        self.core.answers["openhuman.web3_bridge_quote"] = answer
+        error = self.refused("bridge", {"from_chain": "base", "from": "USDC", "to_chain": "solana", "to": "USDC", "amount": "40"}, "quote")
+        self.assertIn("above its estimate", error.reason)
+
     def test_a_transaction_to_another_contract_is_refused(self):
         self.core.answers["openhuman.web3_swap_quote"] = lambda p: swap_quote(p, to="0x" + "9" * 40)
         error = self.refused("swap", {"chain": "base", "from": "ETH", "to": "USDC", "amount": "0.01"}, "quote")
