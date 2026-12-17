@@ -167,6 +167,85 @@ class JudgeTest(RoundCase):
         self.assertEqual(len(out["winners"]), 4)
 
 
+class PickBindingTest(RoundCase):
+    """A pick authorizes the reply I judged, not a replacement."""
+
+    def setUp(self):
+        super().setUp()
+        self.opened()
+        self.four_good()
+        # alice also has a later qualifying reply carrying another address:
+        # if her first reply stops reading as an entry, recollection
+        # replaces her entry with this one, address included.
+        self.reply("6101", "alice", f"drop #1 {address(11)}", T0 + 3 * HOUR, user_id="90001")
+
+    def break_original_stamp(self):
+        conn = store.db()
+        try:
+            conn.execute("UPDATE x_mentions SET created_at = 'not-a-time' WHERE id = '6001'")
+        finally:
+            conn.close()
+
+    def make_pick_legacy(self):
+        conn = store.db()
+        try:
+            conn.execute("UPDATE giveaway_rounds SET best_post_id = NULL WHERE id = 1")
+        finally:
+            conn.close()
+
+    def test_a_legacy_pick_is_not_redirected_to_a_replacement_reply(self):
+        self.judged("alice")
+        self.make_pick_legacy()
+        self.break_original_stamp()
+        self.at(DEADLINE + 2 * HOUR)
+        out = rounds.draw_round(1)
+        # the replacement was collected under alice's entry...
+        self.assertEqual(self.entry("alice")["post_id"], "6101")
+        self.assertEqual(self.entry("alice")["address"], address(11))
+        # ...but the legacy pick bound itself to the reply it authorized,
+        # and the announced prize did not redirect to the replacement
+        self.assertEqual(self.row()["best_post_id"], "6001")
+        self.assertIsNone(out["best_reply"])
+        self.assertIn("different reply", self.row()["best_skipped"])
+        self.assertNotIn("best_reply", [d["kind"] for d in self.draws().values()])
+        self.assertNotEqual(self.draws()["alice"]["kind"], "best_reply")
+        self.assertEqual(sum(d["amount_raw"] or 0 for d in self.draws().values()), 4 * EACH)
+
+    def test_a_pick_names_its_reply_and_the_draw_honors_it(self):
+        self.judged("alice")
+        self.assertEqual(self.row()["best_post_id"], "6001")
+        self.at(DEADLINE + 2 * HOUR)
+        out = rounds.draw_round(1)
+        self.assertEqual(out["best_reply"], "alice")
+        self.assertEqual(self.draws()["alice"]["kind"], "best_reply")
+        self.assertIn(self.draws()["alice"]["amount_raw"], (BEST, EACH + BEST))
+
+    def test_a_pick_whose_reply_was_replaced_is_void_not_redirected(self):
+        self.judged("alice")
+        self.break_original_stamp()
+        self.at(DEADLINE + 2 * HOUR)
+        out = rounds.draw_round(1)
+        self.assertEqual(self.entry("alice")["post_id"], "6101")
+        self.assertIsNone(out["best_reply"])
+        self.assertIn("different reply", self.row()["best_skipped"])
+        self.assertNotIn("best_reply", [d["kind"] for d in self.draws().values()])
+        self.assertEqual(sum(d["amount_raw"] or 0 for d in self.draws().values()), 4 * EACH)
+
+    def test_an_unchanged_pick_draws_the_same_twice(self):
+        self.judged("alice")
+        self.at(DEADLINE + 2 * HOUR)
+        first = rounds.draw_round(1)
+        conn = store.db()
+        try:
+            conn.execute("UPDATE giveaway_rounds SET status = 'open' WHERE id = 1")
+        finally:
+            conn.close()
+        second = rounds.draw_round(1)
+        self.assertEqual(first["best_reply"], "alice")
+        self.assertEqual(second["best_reply"], "alice")
+        self.assertEqual(sorted(first["winners"]), sorted(second["winners"]))
+
+
 class EligibilityTest(RoundCase):
     def test_every_local_rule_with_its_reason(self):
         self.opened()

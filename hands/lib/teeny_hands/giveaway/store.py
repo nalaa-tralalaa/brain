@@ -47,6 +47,7 @@ CREATE TABLE IF NOT EXISTS giveaway_rounds (
     status             TEXT NOT NULL DEFAULT 'open'
                        CHECK (status IN ('open', 'drawn', 'void', 'settled', 'clawed_back')),
     best_entry_id      INTEGER,
+    best_post_id       TEXT,
     judge_reasons      TEXT,
     judged_at          REAL,
     judge_post_id      TEXT,
@@ -139,7 +140,12 @@ DAY = 86400.0
 
 
 def db() -> sqlite3.Connection:
-    return hand.open_db(SCHEMA)
+    conn = hand.open_db(SCHEMA)
+    # best_post_id arrived after rounds were already being judged: a
+    # table created before it gains the column, its picks reading NULL
+    # (legacy picks, bound at recollection — see rounds.collect).
+    hand.add_columns(conn, "giveaway_rounds", {"best_post_id": "TEXT"})
+    return conn
 
 
 def tag(round_id: int) -> str:
