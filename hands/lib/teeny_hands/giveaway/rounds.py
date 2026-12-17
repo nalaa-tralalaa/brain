@@ -65,7 +65,21 @@ def _ts(value: Any) -> float | None:
         return float(value)
     if isinstance(value, str) and re.fullmatch(r"\d+(\.\d+)?", value.strip()):
         return float(value)
-    return eligibility.epoch(value.strip()) if isinstance(value, str) else None
+    if not isinstance(value, str):
+        return None
+    stamp = value.strip()
+    found = eligibility.epoch(stamp)
+    if found is not None:
+        return found
+    # A round deadline is my own playbook's input, not an X stamp: keep
+    # reading a plain ISO time for it, naive read as UTC.
+    try:
+        moment = _dt.datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=_dt.timezone.utc)
+    return moment.timestamp()
 
 
 def _round(conn: sqlite3.Connection, round_id: int) -> sqlite3.Row:

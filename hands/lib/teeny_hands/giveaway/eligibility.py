@@ -117,16 +117,28 @@ def duplicates(entries: Iterable[Mapping[str, Any]]) -> set[int]:
     return out
 
 
+#: The stamp shape X sends for `created_at` / `createdAt`: a full UTC
+#: timestamp ending in Z. Nothing else is an X time.
+_X_STAMP = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z")
+#: X has no posts or accounts before 2006.
+_X_EPOCH = _dt.datetime(2006, 1, 1, tzinfo=_dt.timezone.utc).timestamp()
+
+
 def epoch(stamp: Any) -> float | None:
-    if not isinstance(stamp, str) or not stamp:
+    """An X stamp as seconds since the epoch, only in the shape X sends.
+
+    A date with no time, a naive or offset timestamp, a week or basic
+    date, or a year X never existed in is not an X time: it stays unknown
+    rather than passing or failing an age check nobody read.
+    """
+    if not isinstance(stamp, str) or _X_STAMP.fullmatch(stamp) is None:
         return None
     try:
         moment = _dt.datetime.fromisoformat(stamp.replace("Z", "+00:00"))
     except ValueError:
         return None
-    if moment.tzinfo is None:
-        moment = moment.replace(tzinfo=_dt.timezone.utc)
-    return moment.timestamp()
+    seconds = moment.timestamp()
+    return seconds if seconds >= _X_EPOCH else None
 
 
 @dataclass
@@ -139,8 +151,12 @@ class Facts:
     found: bool = True
 
     def merge(self, created_at: Any = None, followers: Any = None, follows: Any = None) -> None:
-        if self.created_at is None and epoch(created_at) is not None:
-            self.created_at = epoch(created_at)
+        created = epoch(created_at)
+        # An account X reports was created in the past; a stamp dated
+        # tomorrow is not its creation time, so the age stays unknown
+        # and the batched lookup still runs.
+        if self.created_at is None and created is not None and created <= _dt.datetime.now(_dt.timezone.utc).timestamp() + 86400:
+            self.created_at = created
         if self.followers is None and isinstance(followers, int) and not isinstance(followers, bool):
             self.followers = followers
         if self.follows is None and isinstance(follows, bool):

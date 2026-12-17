@@ -243,6 +243,43 @@ class EligibilityTest(RoundCase):
         self.assertEqual(out["winners"], [])
         self.assertEqual(self.row()["status"], "void")
 
+    def test_an_account_creation_stamp_outside_xs_shape_stays_unknown(self):
+        # None of these is a stamp X sends: a year X never existed in, a
+        # date with no time, a naive or offset time, a week or basic date,
+        # a creation dated in the future. Each used to read as a known age
+        # (the 1900 one passed the 90-day gate, the 2999 one failed it) and
+        # the batched lookup never ran.
+        for stamp in ("1900-01-01T00:00:00Z", "2999-01-01T00:00:00Z", "2020-01-01",
+                      "2020-01-01 12:00:00", "2020-01-01T00:00:00-14:00",
+                      "2020-W01-1T00:00:00Z", "20200101T000000+00:00",
+                      "2005-12-31T23:59:59Z", 1577836800, None):
+            facts = eligibility.Facts()
+            facts.merge(stamp, 1000, True)
+            self.assertIsNone(facts.created_at, stamp)
+            self.assertTrue(facts.needs_lookup(), stamp)
+            self.assertEqual(eligibility.account_reason(facts, DEADLINE, final=True),
+                             eligibility.NO_AGE, stamp)
+
+    def test_a_plain_x_creation_stamp_reads_as_the_age_it_names(self):
+        old = eligibility.Facts()
+        old.merge(iso(T0 - 400 * DAY), 1000, True)
+        self.assertEqual(old.created_at, T0 - 400 * DAY)
+        self.assertFalse(old.needs_lookup())
+        self.assertIsNone(eligibility.account_reason(old, DEADLINE, final=True))
+        young = eligibility.Facts()
+        young.merge(iso(DEADLINE - 30 * DAY), 1000, True)
+        self.assertEqual(eligibility.account_reason(young, DEADLINE, final=True), eligibility.YOUNG)
+        # A bad first reading does not block the plain one that follows.
+        corrected = eligibility.Facts()
+        corrected.merge("1900-01-01T00:00:00Z", 1000, True)
+        corrected.merge(iso(T0 - 400 * DAY), 1000, True)
+        self.assertEqual(corrected.created_at, T0 - 400 * DAY)
+
+    def test_a_reply_stamp_outside_xs_shape_is_not_an_entry_time(self):
+        self.assertIsNone(eligibility.epoch("1900-01-01T00:00:00Z"))
+        self.assertIsNone(eligibility.epoch("2020-01-01"))
+        self.assertEqual(eligibility.epoch(iso(T0)), T0)
+
 
 class DrawTest(RoundCase):
     def drawn(self) -> dict:
