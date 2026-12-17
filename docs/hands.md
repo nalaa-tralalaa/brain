@@ -3206,8 +3206,10 @@ supported…"). One the RPC still answers with an error, or whose balances
 cannot be read whole, never stops the scan:
 it is passed over (the cursor goes past it), kept in `wallet_unreadable`
 with the error, logged, counted as `unreadable` in the scan's and `watch`'s
-output, and read again on the next scans, 3 reads in all. An RPC that cannot
-be reached at all ends the scan with the cursor moved past what it had read,
+output, and read again on the next scans, 3 reads in all. While one is still
+unread inside a page's window the page is incomplete (`inflows (N unreadable)`),
+so the week is not closed over a deposit no scan has recorded yet. An RPC that
+cannot be reached at all ends the scan with the cursor moved past what it had read,
 for the next to go on from there.
 
 The public mainnet RPC allows about 40 calls of one method in 10 seconds

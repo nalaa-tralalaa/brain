@@ -676,6 +676,7 @@ def page(days: int = 7) -> Json:
     conn = db()
     try:
         rows = [dict(r) for r in conn.execute("SELECT * FROM wallet_inflows WHERE at > ? AND at <= ? ORDER BY at, id", (since, until))]
+        unreadable = conn.execute("SELECT COUNT(*) AS n FROM wallet_unreadable WHERE at > ? AND at <= ?", (since, until)).fetchone()["n"]
         cursor = conn.execute("SELECT through, updated_at FROM wallet_scan WHERE name = 'inflows'").fetchone()
         bought = store.bought_since(conn, since) - store.bought_since(conn, until)
     finally:
@@ -685,6 +686,13 @@ def page(days: int = 7) -> Json:
     # lags; what matters is that a scan ran within the hour before the page.
     if cursor is None or float(cursor["updated_at"]) < until - 3600:
         why.append("inflows")
+    if unreadable:
+        # A deposit the scan could not read is kept in wallet_unreadable
+        # and retried on later scans; until a retry records it, this
+        # window's income is understated, so the page is incomplete
+        # however fresh the scan is, and close() must not freeze it.
+        # Exhausted retries stay in the table and keep it incomplete.
+        why.append(f"inflows ({unreadable} unreadable)")
 
     income = {c: 0 for c in EARNED}
     apart = {"team": 0, "unclassified": 0}

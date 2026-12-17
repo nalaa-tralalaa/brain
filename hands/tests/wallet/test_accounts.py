@@ -632,6 +632,27 @@ class AccountsTest(Scratch):
         self.at(T0 + 2 * HOUR)
         self.assertIn("inflows", accounts.page(7)["incomplete"])
 
+    def test_an_unreadable_deposit_in_the_window_makes_the_page_incomplete_and_unclosable(self):
+        # The scan keeps a deposit it cannot read in wallet_unreadable and
+        # walks on; the page must not call the week complete while that
+        # deposit is still unread, or close() would freeze a week missing
+        # it. A retry that reads it records the deposit and completes.
+        bad = usdc_tx(STRANGER, 1_000_000)
+        bad["meta"]["postTokenBalances"][1]["uiTokenAmount"] = {"amount": "lots"}
+        self.deposit(1, T0 - HOUR, bad)
+        with self.assertLogs("teeny_hands.wallet.accounts", "WARNING"):
+            accounts.scan()
+        got = accounts.page(7)
+        self.assertFalse(got["complete"])
+        self.assertEqual(got["incomplete"], ["inflows (1 unreadable)"])
+        with self.assertRaises(hand.Refused) as no:
+            accounts.close()
+        self.assertEqual(no.exception.detail["rule"], "incomplete")
+        self.assertEqual(accounts.closed_pages(), [])
+        self.ledger.txs[sig(1)] = usdc_tx(STRANGER, 1_000_000)
+        accounts.scan()
+        self.assertTrue(accounts.page(7)["complete"])
+
     # --- closing the week ----------------------------------------------------------------------
 
     def test_the_week_is_closed_once_on_a_monday(self):
