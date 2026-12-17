@@ -138,6 +138,16 @@ class JudgeTest(RoundCase):
         self.refused("tag", {"round_id": 1, "entry_id": alice, "reasons": "r", "text": "alice wins"})
         self.refused("entry", {"round_id": 1, "entry_id": 999, "reasons": "r", "text": "drop #1"})
 
+    def test_the_judge_refuses_a_pick_whose_reply_changed(self):
+        self.at(DEADLINE + HOUR)
+        rounds.entries()
+        alice = self.entry_id("alice")
+        picks = rounds.announcements()["to_judge"][0]["entries"]
+        self.assertEqual([p["post_id"] for p in picks if p["entry_id"] == alice],
+                         [self.entry("alice")["post_id"]])
+        self.refused("stale_entry", {"round_id": 1, "entry_id": alice, "post_id": "999999",
+                                     "reasons": "r", "text": "drop #1 alice"})
+
     def test_the_pick_is_threaded_under_the_round_post(self):
         self.judged("alice")
         posted = self.web.requests("POST", "/2/tweets")[-1].json()
@@ -279,6 +289,26 @@ class EligibilityTest(RoundCase):
         self.assertIsNone(eligibility.epoch("1900-01-01T00:00:00Z"))
         self.assertIsNone(eligibility.epoch("2020-01-01"))
         self.assertEqual(eligibility.epoch(iso(T0)), T0)
+
+    def test_an_entry_whose_reply_stamp_no_longer_reads_as_an_x_time_is_not_eligible(self):
+        # An entry collected when its reply stamp still read as a time
+        # keeps its row after the stamp stops reading as one (a parser
+        # change, a corrected stamp): screening re-reads the reply stamp,
+        # so the stale entry is refused and claims no address.
+        self.opened()
+        self.four_good()
+        rounds.entries()
+        conn = store.db()
+        try:
+            conn.execute("UPDATE x_mentions SET created_at = '2020-01-01' WHERE id = ?",
+                         (self.entry("alice")["post_id"],))
+            conn.commit()
+            _, reasons, _ = rounds.screen(conn, store.get(conn, 1))
+        finally:
+            conn.close()
+        self.assertEqual(reasons[self.entry_id("alice")],
+                         "reply time is not an X time before the deadline")
+        self.assertIsNone(reasons[self.entry_id("bob")])
 
 
 class DrawTest(RoundCase):

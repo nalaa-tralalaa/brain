@@ -352,13 +352,27 @@ def screen(conn: sqlite3.Connection, row: sqlite3.Row) -> tuple[list[sqlite3.Row
     from ..world.collect import classify
 
     entries = conn.execute("SELECT * FROM giveaway_entries WHERE round_id = ? ORDER BY created_at, id", (row["id"],)).fetchall()
+    # collect() only refreshes authors who still have a qualifying reply,
+    # so an entry collected under an older reading of its reply stamp
+    # outlives that reading: re-read the entry's own reply stamp here. A
+    # stamp that no longer reads as an X time before the deadline is not
+    # entry evidence, however the entry was collected.
+    stale: set[int] = set()
+    if _table(conn, "x_mentions"):
+        stamps = {str(r["id"]): r["created_at"] for r in conn.execute(
+            "SELECT id, created_at FROM x_mentions WHERE conversation_id = ?", (row["post_id"],))}
+        for entry in entries:
+            if str(entry["post_id"]) in stamps:
+                at = eligibility.epoch(stamps[str(entry["post_id"])])
+                if at is None or at >= row["deadline"]:
+                    stale.add(entry["id"])
     facts = _facts(conn, entries)
     dupes = eligibility.duplicates(dict(e) for e in entries)
     first_by_address: dict[str, int] = {}
     reasons: dict[int, str | None] = {}
     me = publish.own_handle()
     for entry in entries:
-        reason = eligibility.local_reason(
+        reason = "reply time is not an X time before the deadline" if entry["id"] in stale else eligibility.local_reason(
             entry, own_handle=me, agent=classify("x", entry["handle"]) == "agent", duplicate=entry["id"] in dupes,
             facts=facts[entry["id"]], deadline=row["deadline"],
         )
@@ -440,6 +454,9 @@ def judge(body: Any) -> Json:
                 raise hand.Refused("no such entry in this round", rule="entry")
             if entry["handle"].lower() == publish.own_handle():
                 raise hand.Refused("Teeny cannot win its own round", rule="own")
+            wanted_post = body.get("post_id")
+            if wanted_post is not None and str(wanted_post) != str(entry["post_id"]):
+                raise hand.Refused("that entry's reply changed since it was picked; pick again from the current entries", rule="stale_entry")
             _, reasons_by_id, _ = screen(conn, row)
             why = reasons_by_id.get(entry_id)
             if why:
@@ -882,7 +899,7 @@ def announcements() -> Json:
             if (status == "open" and now >= row["deadline"] and row["best_reply_raw"] and row["best_entry_id"] is None
                     and not row["best_skipped"] and now < row["deadline"] + JUDGE_GRACE_HOURS * store.HOUR):
                 entries_rows, reasons, _ = screen(conn, row)
-                picks = [{"entry_id": e["id"], "handle": e["handle"], "text": e["text"][:JUDGE_TEXT_CHARS]}
+                picks = [{"entry_id": e["id"], "handle": e["handle"], "post_id": e["post_id"], "text": e["text"][:JUDGE_TEXT_CHARS]}
                          for e in entries_rows if reasons[e["id"]] is None][:JUDGE_ENTRIES]
                 if picks:
                     out["to_judge"].append({**brief, "prompt": row["prompt"],
