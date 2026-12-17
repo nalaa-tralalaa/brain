@@ -221,7 +221,14 @@ def _payment(header: str) -> Json:
         payload = json.loads(base64.b64decode(header, validate=True))
     except (binascii.Error, ValueError):
         raise hand.Refused("X-PAYMENT is not base64 JSON", rule="payload") from None
-    if not isinstance(payload, dict) or payload.get("x402Version") != X402_VERSION or payload.get("scheme") != "exact":
+    if not isinstance(payload, dict):
+        raise hand.Refused("X-PAYMENT is not an x402 v1 exact payment", rule="payload")
+    version = payload.get("x402Version")
+    # The version only as the integer 1 the protocol sends: True and 1.0
+    # compare equal to 1 in Python, but neither is the version a genuine
+    # x402 v1 client names, and the payload is re-serialized to the
+    # facilitator as sent.
+    if type(version) is not int or version != X402_VERSION or payload.get("scheme") != "exact":
         raise hand.Refused("X-PAYMENT is not an x402 v1 exact payment", rule="payload")
     return payload
 

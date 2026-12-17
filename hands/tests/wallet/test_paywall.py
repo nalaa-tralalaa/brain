@@ -69,6 +69,11 @@ def header(network: str = "solana") -> str:
     return base64.b64encode(json.dumps(payload).encode()).decode()
 
 
+def header_with_version(version) -> str:
+    payload = {"x402Version": version, "scheme": "exact", "network": "solana", "payload": {"transaction": "base64-signed-by-the-buyer"}}
+    return base64.b64encode(json.dumps(payload).encode()).decode()
+
+
 class PaywallTest(Scratch):
     settings = {"WALLET_CLUSTER": "mainnet", "X402_ENDPOINT": "1"}
 
@@ -136,6 +141,9 @@ class PaywallTest(Scratch):
     def test_refusals_get_402_and_no_inflow(self):
         cases = [
             ("garbage", None, "X-PAYMENT is not base64 JSON"),
+            (header_with_version(True), None, "X-PAYMENT is not an x402 v1 exact payment"),
+            (header_with_version(1.0), None, "X-PAYMENT is not an x402 v1 exact payment"),
+            (header_with_version("1"), None, "X-PAYMENT is not an x402 v1 exact payment"),
             (header("solana-devnet"), None, "wrong network"),
             (header(), {"verify": {"isValid": False}}, "the payment did not verify"),
             (header(), {"verify": {"isValid": True}, "settle": {"success": False}}, "the payment did not settle"),
