@@ -282,7 +282,10 @@ docs.x.com/x-api/activity/event-payloads) becomes one `x_follows` row per
 follower (`user_id`, `username`, `followed_at`, `unfollowed_at`, the
 follower's `user_created_at`, `followers` and `verified`), moved only by an
 event newer than the last it took (`event_at`), so a replayed follow cannot
-undo a later unfollow. The account's own follows of others are dropped.
+undo a later unfollow. An event's time is read only as the stamp X sends, a
+full UTC timestamp ending in Z and not dated ahead of its arrival; any
+other spelling stands at the arrival time, so a future or respelled stamp
+cannot freeze a row against every later event. The account's own follows of others are dropped.
 `teeny_hands.x.follows.follow_state(ids)` reads only that table:
 `{id: True | False | None}`, None for an account with no event seen (it
 followed before the subscription, or never). None of this reads X; a

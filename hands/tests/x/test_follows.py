@@ -86,6 +86,12 @@ class Deliveries(Scratch):
 
 
 class FollowEventsTest(Deliveries):
+    def setUp(self):
+        super().setUp()
+        # X's sample deliveries are stamped 7-9 October, after T0: the
+        # clock stands past them, as it does when a live delivery arrives.
+        self.at(T0 + 30 * 86400.0)
+
     def test_a_follow_of_the_account_is_recorded_with_what_x_said_about_the_follower(self):
         status, body = self.post(follow_event("follow.follow", FREN, TEENY))
         self.assertEqual((status, body["follows"], body["queued"]), (200, 1, 0))
@@ -114,6 +120,38 @@ class FollowEventsTest(Deliveries):
         self.post(follow_event("follow.unfollow", FREN, TEENY, at="2026-10-08T00:00:00.000Z"))
         self.post(follow)
         self.assertEqual(follows.follow_state(["7"]), {"7": False})
+
+    def test_a_future_or_respelled_event_time_cannot_freeze_a_follow(self):
+        # Only the stamp X sends is an event time. A follow stamped 2999,
+        # or with its wall time respelled by an offset, used to set
+        # `event_at` ahead of the real unfollow after it: the unfollow
+        # read as stale and the follower stayed "following" for the
+        # giveaway's follow gate. An unreadable or future stamp stands
+        # at its arrival instead.
+        self.at(1791417600.0)  # 2026-10-08T00:00:00Z
+        self.post(follow_event("follow.follow", FREN, TEENY, at="2999-01-01T00:00:00Z"))
+        self.at(1791460800.0)  # 2026-10-08T12:00:00Z
+        self.post(follow_event("follow.unfollow", FREN, TEENY, at="2026-10-08T12:00:00.000Z"))
+        self.assertEqual(follows.follow_state(["7"]), {"7": False})
+        self.at(1791547200.0)  # 2026-10-09T12:00:00Z
+        self.post(follow_event("follow.follow", FREN, TEENY, at="2026-10-09T12:00:00.000-14:00"))
+        self.at(1791590400.0)  # 2026-10-10T00:00:00Z
+        self.post(follow_event("follow.unfollow", FREN, TEENY, at="2026-10-10T00:00:00.000Z"))
+        self.assertEqual(follows.follow_state(["7"]), {"7": False})
+        self.at(1791633600.0)  # 2026-10-10T12:00:00Z
+        self.post(follow_event("follow.follow", FREN, TEENY, at="2026-10-10T12:00:00.000Z"))
+        self.assertEqual(follows.follow_state(["7"]), {"7": True})
+        self.at(1791676800.0)  # 2026-10-11T00:00:00Z
+        self.post(follow_event("follow.unfollow", FREN, TEENY, at="2026-10-11T00:00:00.000+14:00"))
+        self.assertEqual(follows.follow_state(["7"]), {"7": False})
+
+    def test_an_event_time_is_read_only_in_the_stamp_x_sends(self):
+        self.assertEqual(follows._epoch("2026-10-07T19:17:36.304Z"), 1791400656.304)
+        self.assertEqual(follows._epoch("2026-10-08T00:00:00Z"), 1791417600.0)
+        for stamp in ("2026-10-08", "2026-10-08T00:00:00", "2026-10-08T00:00:00+00:00",
+                      "2026-10-08T00:00:00-14:00", "2026-10-08 00:00:00Z", "20261008T000000Z",
+                      "not-a-date", "", None, 1791417600):
+            self.assertIsNone(follows._epoch(stamp), stamp)
 
     def test_the_account_following_somebody_is_not_a_follower(self):
         self.post(follow_event("follow.follow", TEENY, FREN))
