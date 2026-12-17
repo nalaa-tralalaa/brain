@@ -134,6 +134,22 @@ class PostJobTest(Scratch, Quiet):
         self.assertEqual((actions._changes(True), actions._changes("headline"), actions._changes(["headline"])), (None, None, None))
         self.assertEqual(actions._changes({"executable": "contribution", "financial": [5, True]}),
                          {"presentation": [], "executable": [], "financial": []})  # fmt: skip
+        # Absent is not empty: no object reads as None, an object missing a
+        # category reports no changes in it.
+        self.assertIsNone(actions._changes(None))
+        self.assertEqual(actions._changes({}), {"presentation": [], "executable": [], "financial": []})
+        self.assertEqual(actions._changes({"financial": ["terms"]}),
+                         {"presentation": [], "executable": [], "financial": ["terms"]})  # fmt: skip
+        # A category this hand does not know that names fields is not dropped
+        # into "nothing changed": the reading is absent. One naming nothing
+        # does not spoil the three known readings.
+        self.assertIsNone(actions._changes({"payout": ["amount"], "presentation": ["headline"]}))
+        self.assertEqual(actions._changes({"payout": [], "presentation": ["headline"]}),
+                         {"presentation": ["headline"], "executable": [], "financial": []})  # fmt: skip
+        # Only field names are kept, each once: empties, spaced strings and
+        # repeats name no field.
+        self.assertEqual(actions._changes({"presentation": ["headline", "", " ", "two words", "headline", "name"]}),
+                         {"presentation": ["headline", "name"], "executable": [], "financial": []})  # fmt: skip
         self.signin()
         self.a_project()
         self.slop.route("PUT", PUT, {"project": {**manifest(), "revision": 4}, "setup": SETUP_STATUS,

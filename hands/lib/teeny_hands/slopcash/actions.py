@@ -187,19 +187,40 @@ def post_job(path: str, reason: str | None, confirm: bool) -> Json:
     }
 
 
+def _words(value: Any) -> list[str]:
+    """The field names a changes category holds: the words that name a field
+    (an identifier, dotted where the field is nested), each once, in the
+    order sent. Anything else in the list — a number, a bool, an empty or
+    spaced string, a repeat — names no field and is not a change."""
+    if not isinstance(value, list):
+        return []
+    words: list[str] = []
+    for word in value:
+        if isinstance(word, str) and word not in words and all(part.isidentifier() for part in word.split(".")):
+            words.append(word)
+    return words
+
+
 def _changes(value: Any) -> Json:
     """The changes a confirmed post-job answer reports, read in the shape
     slop.cash sends them: an object holding the presentation, executable and
     financial field names each as a list of words. Anything else — a bool, a
     bare word, a list, a category sent as one word or holding entries that
-    are not words — is not the changes, and reads as absent or as the words
-    it does hold, never as the change it is not."""
+    name no field — is not the changes, and reads as absent or as the field
+    names it does hold, never as the change it is not.
+
+    Absent and empty stay distinct: no object at all reads as None (slop.cash
+    did not report the changes), while an object missing a category reports
+    no changes in that category. A category this hand does not know that
+    still names fields — a financial change under a renamed heading — is not
+    dropped into three empty lists: the whole reading is absent, so the
+    operator is told the changes could not be read, never that nothing
+    changed."""
     if not isinstance(value, Mapping):
         return None
-    return {
-        key: [word for word in value.get(key) if isinstance(word, str)] if isinstance(value.get(key), list) else []
-        for key in ("presentation", "executable", "financial")
-    }
+    if any(_words(words) for key, words in value.items() if key not in ("presentation", "executable", "financial")):
+        return None
+    return {key: _words(value.get(key)) for key in ("presentation", "executable", "financial")}
 
 
 # --- setup ---------------------------------------------------------------------------------
