@@ -3197,6 +3197,13 @@ output, and read again on the next scans, 3 reads in all. An RPC that cannot
 be reached at all ends the scan with the cursor moved past what it had read,
 for the next to go on from there.
 
+A signature's block time is read only as the whole second the chain sends,
+neither negative nor in the future. A page carrying anything else is
+unreadable, never the end of the page: read as the end, one unreadable
+block time would drop every deposit after it and the cursor would move
+past them for good, and a time past every real one would become the
+cursor and blind every later scan.
+
 The public mainnet RPC allows about 40 calls of one method in 10 seconds
 from one address, so transactions are read 0.3 s apart, and a call answered
 HTTP 429 is waited out (the `Retry-After` it gives, else 2, 4, 8 s; at most

@@ -409,6 +409,32 @@ class AccountsTest(Scratch):
         finally:
             conn.close()
 
+    def test_a_block_time_no_chain_sends_is_unreadable_not_the_end_of_the_page(self):
+        # getSignaturesForAddress sends blockTime as a whole second in
+        # the past. Read as the end of the page, one blockTime that is
+        # not a number dropped every deposit after it and the cursor
+        # moved past them for good; a NaN slipped past the cursor test
+        # and crashed the ledger's insert; a time past every real one
+        # became the cursor and blinded every later scan.
+        self.deposit(1, T0 - 2 * HOUR, usdc_tx(STRANGER, 1_000_000))
+        self.deposit(2, T0 - HOUR, usdc_tx(STRANGER, 2_000_000))
+        page = self.ledger.by_address[TOKEN_ACCOUNT]
+        page.insert(1, {"signature": sig(99), "slot": 1, "err": None, "blockTime": None})
+        with self.assertRaises(hand.HandError):
+            accounts.scan()
+        self.assertEqual(self.rows(), [])
+        # The cursor never moved past the deposits the bad page hid:
+        # given a readable page, the next scan records both.
+        del page[1]
+        self.assertEqual(accounts.scan()["count"], 2)
+        for block_time in (True, -5, "soon", str(int(T0 - HOUR)), T0 - HOUR + 0.5,
+                           float("nan"), float("inf"), 10**30, int(T0 + DAY)):
+            self.ledger.by_address[TOKEN_ACCOUNT] = [
+                {"signature": sig(3), "slot": 1, "err": None, "blockTime": block_time}]
+            with self.subTest(block_time=block_time), self.assertRaises(hand.HandError):
+                accounts.scan()
+        self.assertEqual(len(self.rows()), 2)
+
     def test_a_transaction_that_could_not_be_read_into_a_deposit_is_read_again(self):
         # A token balance the RPC sent unreadable fails the scan; the next
         # scan, given good data, must read it again and record the deposit.

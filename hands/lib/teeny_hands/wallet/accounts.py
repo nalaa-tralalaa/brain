@@ -187,6 +187,25 @@ def _call(cluster: str, method: str, params: list[Any], deadline: float | None =
     return solana.rpc(cluster, method, params)
 
 
+def _block_time(entry: Mapping[str, Any]) -> float:
+    """One signature entry's blockTime, as the whole second the chain
+    sends: a JSON integer, neither negative nor in the future (a
+    confirmed transaction was processed in the past). Anything else is
+    unreadable, in the same channel as a signature that cannot be read,
+    and the scan's cursor stays where it was for the next scan to read
+    the page again. Read as the end of the page, a blockTime that is not
+    a number would drop every deposit after it on the page and the
+    cursor would move past them for good; a NaN slips past the
+    `at <= since` test (its comparisons are false) and crashes the
+    ledger's insert, and a time past every real one (an infinity, a
+    year-3000 second) would be stored as the cursor and blind every
+    later scan."""
+    at = entry.get("blockTime")
+    if isinstance(at, bool) or not isinstance(at, int) or not 0 <= at <= hand.now():
+        raise hand.HandError("Solana RPC sent a block time it could not read")
+    return float(at)
+
+
 def _signatures(cluster: str, address: str, since: float, deadline: float | None = None) -> tuple[list[tuple[float, str]], bool]:
     """(blockTime, signature) of successful transactions touching `address`
     after `since`, and whether there were more than MAX_PAGES pages."""
@@ -202,11 +221,11 @@ def _signatures(cluster: str, address: str, since: float, deadline: float | None
         for entry in page:
             if not isinstance(entry, Mapping) or not isinstance(entry.get("signature"), str):
                 raise hand.HandError("Solana RPC sent a signature it could not read")
-            at = entry.get("blockTime")
-            if not isinstance(at, (int, float)) or at <= since:
+            at = _block_time(entry)
+            if at <= since:
                 return out, False
             if entry.get("err") is None:
-                out.append((float(at), entry["signature"]))
+                out.append((at, entry["signature"]))
         if len(page) < PAGE:
             return out, False
         before = page[-1]["signature"]
