@@ -275,7 +275,10 @@ A delivery also carries the post's author (`includes.users`, or `user` in
 the older `tweet_create_events` shape). Its account age, follower count and
 verified badge are kept on the row (`author_created_at`, ISO 8601;
 `author_followers`; `author_verified`, 0 or 1), null when the delivery did
-not carry them or the row came from the mentions timeline. Somebody following
+not carry them or the row came from the mentions timeline. The post's own
+stamp is kept the same way: a v1.1 `created_at` is converted to ISO 8601
+before it reaches the row, so every reader of `x_mentions.created_at` sees
+one shape. Somebody following
 or unfollowing the account (`follow.follow` / `follow.unfollow`, payload
 `{source, target}` with `source` the follower,
 docs.x.com/x-api/activity/event-payloads) becomes one `x_follows` row per

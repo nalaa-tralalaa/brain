@@ -152,6 +152,30 @@ class WebhookTest(Scratch):
         self.assertEqual(row["text"], "@tinyterminal_ the full text")
         self.assertEqual(json.loads(row["post"])["inReplyToId"], "599")
 
+    def test_the_older_shape_stores_the_posts_stamp_as_iso(self):
+        # A v1.1 tweet's created_at ("Wed Oct 10 ...") is the shape no
+        # downstream reader parses: stored raw, a giveaway's collect reads
+        # it as no time at all and drops the reply, so a genuine entry
+        # arriving by the older shape never counted. The author's stamp
+        # already went through _iso; the post's now does too.
+        delivery = {
+            "for_user_id": "1000",
+            "tweet_create_events": [
+                {"id_str": "613", "text": "@tinyterminal_ entry",
+                 "created_at": "Wed Oct 10 20:19:24 +0000 2018",
+                 "user": {"id_str": "7", "screen_name": "fren",
+                          "created_at": "Tue Mar 21 20:50:14 +0000 2006"},
+                 "in_reply_to_user_id_str": "1000",
+                 "in_reply_to_status_id_str": "599"},
+            ],
+        }
+        self.post(delivery)
+        row = hand.db().execute(
+            "SELECT created_at, post FROM x_mentions WHERE id = '613'"
+        ).fetchone()
+        self.assertEqual(row["created_at"], "2018-10-10T20:19:24.000Z")
+        self.assertEqual(json.loads(row["post"])["createdAt"], "2018-10-10T20:19:24.000Z")
+
     def test_answers_its_health_check(self):
         self.assertEqual(self.receiver.handle("GET", "/health", {}, b""), (200, {"ok": True}))
 

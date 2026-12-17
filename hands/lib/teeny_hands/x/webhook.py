@@ -161,7 +161,12 @@ def posts_from_delivery(delivery: Any, me_id: str) -> list[Json]:
             for key, value in (
                 ("authorId", user.get("id_str")),
                 ("authorUsername", user.get("screen_name")),
-                ("createdAt", tweet.get("created_at")),
+                # The post's stamp gets the same v1.1 -> ISO conversion as
+                # the author's below: stored raw, the v1.1 shape is
+                # unreadable to every downstream reader (a giveaway's
+                # collect drops the reply outright), so a genuine entry
+                # arriving by this shape never counted.
+                ("createdAt", _iso(tweet.get("created_at"))),
                 ("inReplyToUserId", tweet.get("in_reply_to_user_id_str")),
                 ("inReplyToId", tweet.get("in_reply_to_status_id_str")),
             ):
