@@ -280,6 +280,22 @@ class GiphyTest(Uploading):
             publish.post({"anchor": "hn:1", "text": "gm", "gif_id": "big"})
         self.assertEqual(self.x.requests("GET", "/media/big.gif"), [])
 
+    def test_a_rendition_size_past_float_range_is_skipped_not_a_crash(self):
+        # A JSON int size of 10**400 makes float() raise OverflowError,
+        # which the size read must skip like any unusable size: the
+        # attach verb refuses cleanly instead of crashing.
+        self.giphy("huge", f"{self.x.base}/media/huge.gif", size=10**400)
+        with self.assertRaises(hand.Refused):
+            publish.post({"anchor": "hn:1", "text": "gm", "gif_id": "huge"})
+        self.assertEqual(self.x.requests("GET", "/media/huge.gif"), [])
+        self.assertEqual(self.x.requests("POST", "/2/tweets"), [])
+
+    def test_a_bool_rendition_size_is_not_a_one_byte_rendition(self):
+        self.giphy("boolish", f"{self.x.base}/media/boolish.gif", size=True)
+        with self.assertRaises(hand.Refused):
+            publish.post({"anchor": "hn:1", "text": "gm", "gif_id": "boolish"})
+        self.assertEqual(self.x.requests("GET", "/media/boolish.gif"), [])
+
     def test_without_a_giphy_key_a_gif_is_refused(self):
         self.configure(GIPHY_API_KEY=None, GIPHY_API_BASE=self.x.base)
         with self.assertRaises(hand.Refused):

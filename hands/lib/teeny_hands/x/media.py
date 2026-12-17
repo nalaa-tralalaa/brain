@@ -267,9 +267,15 @@ def _rendition(gif: Mapping[str, Any]) -> str | None:
         image = images.get(name)
         if not isinstance(image, Mapping) or not isinstance(image.get("url"), str) or not image["url"]:
             continue
+        raw_size = image.get("size")
+        if isinstance(raw_size, bool):
+            continue
         try:
-            size = float(image.get("size") or 0)
-        except (TypeError, ValueError):
+            size = float(raw_size or 0)
+        except (TypeError, ValueError, OverflowError):
+            # A JSON int past float range (10**400) raises OverflowError,
+            # not ValueError: skip that rendition like any unusable size
+            # instead of crashing the attach verb.
             continue
         if 0 < size <= GIF_MAX_BYTES:
             return image["url"]
