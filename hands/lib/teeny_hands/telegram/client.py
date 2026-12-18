@@ -7,6 +7,7 @@ else in the hands builds one. Every method is a POST with a JSON body.
 
 from __future__ import annotations
 
+import math
 from typing import Any, Mapping
 
 from .. import hand
@@ -39,9 +40,21 @@ class Bot:
 
 def _retry(body: Mapping[str, Any]) -> float | None:
     params = body.get("parameters")
-    if isinstance(params, Mapping) and isinstance(params.get("retry_after"), (int, float)):
-        return float(params["retry_after"])
-    return None
+    if not isinstance(params, Mapping):
+        return None
+    value = params.get("retry_after")
+    # Telegram sends whole seconds. A bool (isinstance(True, int) holds),
+    # an infinite or negative wait, or a whole number too large for a
+    # float is unreadable: the send path turns this into
+    # int(retry_after) + 1, which crashes on an infinite wait and names
+    # a wait already over on a negative one.
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    try:
+        seconds = float(value)
+    except OverflowError:
+        return None
+    return seconds if math.isfinite(seconds) and seconds >= 0 else None
 
 
 def bot() -> Bot:

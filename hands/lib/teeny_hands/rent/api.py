@@ -11,6 +11,7 @@ the tool's own code and short message.
 from __future__ import annotations
 
 import json
+import math
 import urllib.parse
 from typing import Any, Mapping
 
@@ -45,6 +46,22 @@ def base() -> str:
     if parts.scheme != "https" and (parts.hostname or "") not in _LOCAL:
         raise hand.HandError("RENTAHUMAN_API_BASE must be https")
     return value
+
+
+def _retry_after(details: Mapping[str, Any]) -> float | None:
+    """The wait a rate-limit refusal names, read only as the plain finite
+    number of seconds RentAHuman sends. A bool, a word, an infinite or
+    negative wait, or a whole number too large for a float is no wait:
+    carried raw into the refusal, an infinite one leaves as the
+    `Infinity` token no strict JSON reader accepts."""
+    value = details.get("retryAfterSeconds")
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    try:
+        seconds = float(value)
+    except OverflowError:
+        return None
+    return seconds if math.isfinite(seconds) and seconds >= 0 else None
 
 
 def _clip(text: Any, key: str) -> str:
@@ -104,6 +121,6 @@ def tool(name: str, arguments: Mapping[str, Any] | None = None, *, write: bool =
         retry_safe = error.get("isRetrySafe")
         if code == "rate_limited":
             details = error.get("details") if isinstance(error.get("details"), Mapping) else {}
-            raise hand.Refused("RentAHuman says to slow down", retry_after=details.get("retryAfterSeconds"))
+            raise hand.Refused("RentAHuman says to slow down", retry_after=_retry_after(details))
         raise ToolError(name, code, message, retry_safe if isinstance(retry_safe, bool) else None, error.get("details"))
     return payload

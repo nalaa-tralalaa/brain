@@ -64,6 +64,38 @@ class RestTest(unittest.TestCase):
             self.api.call("GET", "/deep", auth=False)
         self.assertEqual(caught.exception.status, 429)
 
+    def test_a_429_wait_is_read_only_as_the_plain_seconds_it_is(self):
+        # The genuine shapes keep their wait: plain header digits, a
+        # body's seconds, a body's minutes scaled.
+        _Handler.routes = {"/slow": (429, {"Retry-After": "30"}, b'{"error": "slow down"}')}
+        with self.assertRaises(RestError) as caught:
+            self.api.call("GET", "/slow", auth=False)
+        self.assertEqual(caught.exception.retry_after, 30.0)
+        _Handler.routes = {"/slow": (429, {}, b'{"retry_after_minutes": 2}')}
+        with self.assertRaises(RestError) as caught:
+            self.api.call("GET", "/slow", auth=False)
+        self.assertEqual(caught.exception.retry_after, 120.0)
+
+    def test_an_unreadable_429_wait_is_no_wait_not_a_crash(self):
+        # float() reads "inf" and "1e400" as an infinite wait and a body
+        # may carry Infinity or a whole number no float holds; every
+        # hand turns retry_after into int(...) + 1, which an infinite
+        # wait crashes. An unreadable wait is None, never a traceback.
+        for headers, body in (
+            ({"Retry-After": "inf"}, b'{"error": "slow down"}'),
+            ({"Retry-After": "1e400"}, b'{"error": "slow down"}'),
+            ({"Retry-After": "1_0"}, b'{"error": "slow down"}'),
+            ({}, b'{"retry_after_seconds": Infinity}'),
+            ({}, b'{"retry_after_seconds": 1' + b"0" * 400 + b"}"),
+            ({}, b'{"retry_after_minutes": 1e308}'),
+            ({}, b'{"retry_after_seconds": -3}'),
+        ):
+            _Handler.routes = {"/slow": (429, headers, body)}
+            with self.assertRaises(RestError) as caught:
+                self.api.call("GET", "/slow", auth=False)
+            self.assertEqual(caught.exception.status, 429)
+            self.assertIsNone(caught.exception.retry_after)
+
 
 if __name__ == "__main__":
     unittest.main()

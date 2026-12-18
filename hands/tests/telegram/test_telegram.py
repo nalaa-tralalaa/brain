@@ -15,7 +15,7 @@ REPO = HERE.parents[2]
 
 from x.support import FakeX  # noqa: E402
 from teeny_hands import hand, stimuli  # noqa: E402
-from teeny_hands.telegram import actions, inbox  # noqa: E402
+from teeny_hands.telegram import actions, client, inbox  # noqa: E402
 
 import tempfile  # noqa: E402
 import unittest  # noqa: E402
@@ -284,6 +284,15 @@ class TelegramTest(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("Unauthorized", out["error"])
         self.assertNotIn(TOKEN, json.dumps(out) + err)
+
+    def test_a_429_wait_is_read_only_as_the_plain_seconds_telegram_sends(self):
+        # The send path turns retry_after into int(...) + 1: an infinite
+        # or NaN wait crashed that refusal, a negative one named a wait
+        # already over, and True read as one second (isinstance(True,
+        # int) holds). An unreadable wait is no wait at all.
+        self.assertEqual(client._retry({"parameters": {"retry_after": 30}}), 30.0)
+        for hostile in (True, float("inf"), float("nan"), -5, 10**400, "30"):
+            self.assertIsNone(client._retry({"parameters": {"retry_after": hostile}}), hostile)
 
     def test_the_cli_sends_from_stdin(self):
         self.seen(msg(1, OWNER, 10, "hey", sender_id=OWNER))

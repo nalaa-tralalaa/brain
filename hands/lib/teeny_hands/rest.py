@@ -21,6 +21,7 @@ What it promises, as hands/gh's client does:
 from __future__ import annotations
 
 import json
+import math
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -80,18 +81,38 @@ def _message(parsed: Any, key: str | None = None) -> str | None:
     return None
 
 
+def _wait_seconds(value: Any, scale: float = 1.0) -> float | None:
+    """A wait a service named, read only as the plain finite number of
+    seconds it sends. A bool, a word, an infinite or negative wait, or a
+    whole number too large to hold as a float is no wait at all: every
+    hand that takes a 429 turns this into `int(retry_after) + 1`, and an
+    infinite or unholdable wait crashes that refusal instead."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    try:
+        seconds = float(value) * scale
+    except OverflowError:
+        return None
+    return seconds if math.isfinite(seconds) and seconds >= 0 else None
+
+
 def _retry_after(headers: Any, parsed: Any) -> float | None:
     raw = headers.get("Retry-After") if headers is not None else None
-    if raw:
-        try:
-            return max(0.0, float(raw))
-        except ValueError:
-            pass
+    if isinstance(raw, str):
+        # HTTP spells a delay as plain digits. float() would also take
+        # "inf", "1e400" and "1_0", and the infinite wait it makes of
+        # them crashes the int() every 429 handler applies to it.
+        text = raw.strip()
+        if text and all("0" <= ch <= "9" for ch in text):
+            try:
+                return float(int(text))
+            except (ValueError, OverflowError):
+                pass
     if isinstance(parsed, Mapping):
         for key, scale in (("retry_after_seconds", 1.0), ("retry_after_minutes", 60.0)):
-            value = parsed.get(key)
-            if isinstance(value, (int, float)) and not isinstance(value, bool):
-                return max(0.0, float(value) * scale)
+            seconds = _wait_seconds(parsed.get(key), scale)
+            if seconds is not None:
+                return seconds
     return None
 
 
