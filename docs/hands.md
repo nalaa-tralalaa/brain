@@ -1548,13 +1548,17 @@ optional, only raises GitHub's read rate limit, and is sent only to
 `api.github.com`. Posting a review comment on GitHub stays with
 `hands/gh comment`. Submission fields read exactly: a title, author,
 state, timestamp, URL, base ref, mergeable state or head sha GitHub
-sent as something other than text, a submission number or Slopbot
-comment id sent as anything but a positive integer, a changed-file or
-line count sent as anything but a non-negative integer, reads as
-`null` (absent) rather than as the value it is not; text GitHub sent
-empty reads as empty text, draft reads true only as sent `true`, and
-merged reads true when GitHub sends `merged: true` or a textual
-`merged_at`. The counts differ in what an absent read does: a
+sent as something other than text, a Slopbot comment id sent as
+anything but a positive integer, a changed-file or line count sent
+as anything but a non-negative integer, reads as `null` (absent)
+rather than as the value it is not; text GitHub sent empty reads as
+empty text, draft reads true only as sent `true`, and merged reads
+true when GitHub sends `merged: true` or a textual `merged_at`. The
+submission number is the one exception: a number GitHub sent as
+anything but a positive integer (for example `true`) omits that
+submission from the listing entirely, because the listing keys and
+fetches each row by its number; it is not listed with a null
+number. The counts differ in what an absent read does: a
 malformed `additions` or `deletions` reads as `null` and is not
 replaced from the files; only `changed_files` (the number of files
 read) and `total_changed_lines` (the sum of the per-file counts, used
