@@ -1552,8 +1552,9 @@ sent as something other than text, a submission number or Slopbot
 comment id sent as anything but a positive integer, a changed-file or
 line count sent as anything but a non-negative integer, reads as
 `null` (absent) rather than as the value it is not; text GitHub sent
-empty reads as empty text, draft and merged read true only as sent
-`true`, and a count that reads absent falls back to the files read.
+empty reads as empty text, draft reads true only as sent `true`,
+merged reads true when GitHub sends `merged: true` or a textual
+`merged_at`, and a count that reads absent falls back to the files read.
 
 | Verb | | Does |
 |---|---|---|
