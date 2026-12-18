@@ -165,7 +165,12 @@ def scan(days: int = 2, topics: Sequence[str] | None = None, max_items: int = 10
     for name in ("hn", "lobsters", "github", "arxiv"):
         group = [i for i in fresh if i["source"] == name and not i.get("about_me")]
         if name == "hn":
-            group.sort(key=lambda i: (-(i.get("score") or 0), -(i.get("comments") or 0)))
+            # Loudest first; an unreadable score (None, sources._count)
+            # is no reading at all and sorts behind every measured
+            # one, a genuine negative included, instead of posing
+            # as a measured zero ahead of it.
+            group.sort(key=lambda i: (i.get("score") is None, -(i.get("score") or 0),
+                                      i.get("comments") is None, -(i.get("comments") or 0)))
         out["heard"][name] = [brief(i) for i in group[:max_items]]
     out["watching"] = watching
     out["repeats_left_out"] = len(items) - len(fresh)

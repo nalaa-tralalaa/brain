@@ -84,9 +84,10 @@ class SourcesTest(Scratch):
     def test_a_count_that_is_not_a_plain_integer_reads_as_no_measured_loudness(self):
         # A float int() would truncate, a word, a bool, and a count past
         # what SQLite holds must not reach the ledger or the scan's sort:
-        # each reads as 0 beside the genuine counts, never as the crash
-        # or the truncated number nobody sent. A negative score is a
-        # measured reading (a downvoted story) and stays.
+        # each reads as None, no reading at all, beside the genuine
+        # counts -- never as the crash, the truncated number nobody
+        # sent, or a measured zero. A negative score is a measured
+        # reading (a downvoted story) and stays.
         page = [
             {"short_id": "a", "title": "floaty", "score": 12.9, "comment_count": "4",
              "comments_url": "https://lobste.rs/s/a", "url": "https://example.com/a"},
@@ -100,7 +101,7 @@ class SourcesTest(Scratch):
         self.sources(lobsters=page)
         got = sources.lobsters(4)
         self.assertEqual([(i["ref"], i["score"], i["comments"]) for i in got],
-                         [("a", 0, 0), ("b", 0, 0), ("c", -3, 2), ("d", 42, 7)])
+                         [("a", None, None), ("b", None, None), ("c", -3, 2), ("d", 42, 7)])
 
 
 class ScanTest(Scratch):
@@ -139,6 +140,16 @@ class ScanTest(Scratch):
         self.assertTrue(all(s.query["numericFilters"] == f"created_at_i>{int(T0 - 2 * DAY)}" for s in searches))
         self.assertNotIn("tags", next(s for s in searches if s.query["query"] == "teenydroid").query)
         self.assertEqual(next(s for s in searches if s.query["query"] == "x402").query["tags"], "story")
+
+    def test_an_unreadable_score_sorts_behind_a_measured_negative_one(self):
+        # The bounded heard list is loudest first: a fractional score
+        # is no reading and must not take the last slot from a story
+        # genuinely measured at -3 by posing as a zero.
+        self.algolia({"AI agents": [hit(80, "Agents floaty", points=-4.5),
+                                    hit(81, "Agents downvoted", points=-3)]})
+        got = scan.scan(days=2, max_items=5)
+        self.assertEqual([i["link"] for i in got["heard"]["hn"]], [ITEM + "81", ITEM + "80"])
+        self.assertNotIn("score", got["heard"]["hn"][1])
 
     def test_my_new_name_is_heard_and_the_old_one_still_is(self):
         # #793: tiny_terminal is my name now; a story still saying teenydroid is about me too.
@@ -232,8 +243,9 @@ class DigestTest(Scratch):
         # int() raises OverflowError on an Infinity and the SQLite bind
         # refuses a count past 2**63; either used to kill the whole
         # record transaction (and the scan carrying it). Each unreadable
-        # shape now stores 0 beside the genuine scores, and a later
-        # measured reading still replaces it through MAX.
+        # shape now stores no reading at all beside the genuine
+        # scores (the digest omits it), and a later measured reading
+        # still lands through the loudest-reading merge.
         ledger.record([
             {"source": "hn", "ref": "1", "title": "inf", "score": float("inf"), "comments": float("nan")},
             {"source": "hn", "ref": "2", "title": "huge", "score": 10**30, "comments": 12.9},
@@ -242,12 +254,52 @@ class DigestTest(Scratch):
         ])
         got = ledger.digest(1, 5)["heard"]["hn"]
         self.assertEqual((got[0]["ref"], got[0]["score"], got[0]["comments"]), ("4", 42, 7))
-        self.assertEqual({i["ref"]: (i["score"], i["comments"]) for i in got[1:]},
-                         {"1": (0, 0), "2": (0, 0), "3": (0, 0)})
+        self.assertEqual({i["ref"]: (i.get("score"), i.get("comments")) for i in got[1:]},
+                         {"1": (None, None), "2": (None, None), "3": (None, None)})
         ledger.record([{"source": "hn", "ref": "1", "title": "inf", "score": 9}])
         got = ledger.digest(1, 5)["heard"]["hn"]
         self.assertEqual([(i["ref"], i["score"]) for i in got[:2]], [("4", 42), ("1", 9)])
 
+
+    def test_an_unreadable_rescan_never_raises_a_measured_negative_score(self):
+        # A float rescan of a downvoted story is no reading: it must
+        # not pose as a measured zero and lift the stored -3, in
+        # either rescan order, while a genuine zero still counts as
+        # the loudest measured reading. A negative comment count is
+        # likewise no reading, never stored.
+        ledger.record([{"source": "lobsters", "ref": "c", "title": "downvoted", "score": -3, "comments": 2}])
+        ledger.record([{"source": "lobsters", "ref": "c", "title": "downvoted", "score": -3.0, "comments": -1}])
+        ledger.record([{"source": "lobsters", "ref": "c", "title": "downvoted", "score": -3}])
+        ledger.record([{"source": "lobsters", "ref": "d", "title": "float first", "score": -4.5}])
+        ledger.record([{"source": "lobsters", "ref": "d", "title": "float first", "score": -4}])
+        got = {i["ref"]: (i.get("score"), i.get("comments")) for i in ledger.digest(1, 5)["heard"]["lobsters"]}
+        self.assertEqual(got, {"c": (-3, 2), "d": (-4, None)})
+        ledger.record([{"source": "lobsters", "ref": "c", "title": "downvoted", "score": 0}])
+        got = {i["ref"]: i["score"] for i in ledger.digest(1, 5)["heard"]["lobsters"]}
+        self.assertEqual(got["c"], 0)
+
+    def test_a_ledger_from_before_the_nullable_columns_is_rebuilt(self):
+        # A state/hands.db written when score/comments were NOT NULL
+        # DEFAULT 0 keeps its rows and their stored readings through
+        # the rebuild (a pre-rebuild 0 stays a stored 0; only readings
+        # heard after the rebuild can be told apart from it), and
+        # recording against the rebuilt table works.
+        conn = ledger.db()
+        try:
+            with hand.transaction(conn):
+                conn.execute("DROP TABLE listen_heard")
+                conn.execute("CREATE TABLE listen_heard (source TEXT NOT NULL, ref TEXT NOT NULL,"
+                             " title TEXT NOT NULL, url TEXT, link TEXT,"
+                             " score INTEGER NOT NULL DEFAULT 0, comments INTEGER NOT NULL DEFAULT 0,"
+                             " extra TEXT NOT NULL DEFAULT '{}', first_seen REAL NOT NULL,"
+                             " last_seen REAL NOT NULL, PRIMARY KEY (source, ref))")
+                conn.execute("INSERT INTO listen_heard VALUES ('hn', '9', 'old', NULL, NULL, 0, 0, '{}', ?, ?)",
+                             (T0, T0))
+        finally:
+            conn.close()
+        ledger.record([{"source": "hn", "ref": "9", "title": "old", "score": -2}])
+        got = ledger.digest(1, 5)["heard"]["hn"]
+        self.assertEqual([(i["ref"], i.get("score")) for i in got], [("9", 0)])
 
     def test_a_sparse_rescan_does_not_erase_what_was_heard(self):
         # Heard first as about Teeny, then again under a topic only: the

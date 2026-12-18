@@ -88,17 +88,19 @@ def _clip(text: Any, limit: int) -> str:
     return text if len(text) <= limit else text[:limit].rstrip() + "…"
 
 
-def _count(value: Any, *, nonnegative: bool = False) -> int:
+def _count(value: Any, *, nonnegative: bool = False) -> int | None:
     """A score or count as the plain integer its source sends, within what
-    the ledger's INTEGER columns hold. Anything else -- a float `int()`
-    would truncate, a bool, a word, an Infinity `int()` raises on, a
-    count past 2**63 the SQLite bind refuses -- reads as 0, no measured
-    loudness, instead of crashing the scan that carries the genuine items
-    beside it. A score may be negative (a downvoted Lobsters story, an HN
-    comment); a comment or star count may not."""
+    the ledger's INTEGER columns hold, or None when the source sent no
+    such reading. Anything else -- a float `int()` would truncate, a
+    bool, a word, an Infinity `int()` raises on, a count past 2**63 the
+    SQLite bind refuses -- is unreadable, not zero: a measured 0 is a
+    reading, an unreadable one is not, and the two must stay apart so an
+    unreadable rescan cannot outrank or erase a genuine negative score.
+    A score may be negative (a downvoted Lobsters story, an HN comment);
+    a comment or star count may not."""
     if type(value) is not int or not (-(2**63) <= value <= 2**63 - 1):
-        return 0
-    return value if value >= 0 or not nonnegative else 0
+        return None
+    return value if value >= 0 or not nonnegative else None
 
 
 def _epoch(value: Any) -> int | None:
