@@ -81,6 +81,27 @@ class SourcesTest(Scratch):
         self.assertEqual(len(self.hn.requests("GET", "/lobsters/hottest.json")), 1)
         self.assertEqual(len(self.hn.requests("GET", "/arxiv/api/query")), 1)
 
+    def test_a_count_that_is_not_a_plain_integer_reads_as_no_measured_loudness(self):
+        # A float int() would truncate, a word, a bool, and a count past
+        # what SQLite holds must not reach the ledger or the scan's sort:
+        # each reads as 0 beside the genuine counts, never as the crash
+        # or the truncated number nobody sent. A negative score is a
+        # measured reading (a downvoted story) and stays.
+        page = [
+            {"short_id": "a", "title": "floaty", "score": 12.9, "comment_count": "4",
+             "comments_url": "https://lobste.rs/s/a", "url": "https://example.com/a"},
+            {"short_id": "b", "title": "huge", "score": 10**30, "comment_count": True,
+             "comments_url": "https://lobste.rs/s/b", "url": "https://example.com/b"},
+            {"short_id": "c", "title": "downvoted", "score": -3, "comment_count": 2,
+             "comments_url": "https://lobste.rs/s/c", "url": "https://example.com/c"},
+            {"short_id": "d", "title": "genuine", "score": 42, "comment_count": 7,
+             "comments_url": "https://lobste.rs/s/d", "url": "https://example.com/d"},
+        ]
+        self.sources(lobsters=page)
+        got = sources.lobsters(4)
+        self.assertEqual([(i["ref"], i["score"], i["comments"]) for i in got],
+                         [("a", 0, 0), ("b", 0, 0), ("c", -3, 2), ("d", 42, 7)])
+
 
 class ScanTest(Scratch):
     def setUp(self) -> None:
@@ -206,6 +227,26 @@ class DigestTest(Scratch):
         conn = ledger.db()
         self.addCleanup(conn.close)
         self.assertEqual(conn.execute("SELECT COUNT(*) FROM listen_heard").fetchone()[0], 0)
+
+    def test_an_unreadable_score_never_crashes_the_record_or_the_scan(self):
+        # int() raises OverflowError on an Infinity and the SQLite bind
+        # refuses a count past 2**63; either used to kill the whole
+        # record transaction (and the scan carrying it). Each unreadable
+        # shape now stores 0 beside the genuine scores, and a later
+        # measured reading still replaces it through MAX.
+        ledger.record([
+            {"source": "hn", "ref": "1", "title": "inf", "score": float("inf"), "comments": float("nan")},
+            {"source": "hn", "ref": "2", "title": "huge", "score": 10**30, "comments": 12.9},
+            {"source": "hn", "ref": "3", "title": "word", "score": "12", "comments": True},
+            {"source": "hn", "ref": "4", "title": "genuine", "score": 42, "comments": 7},
+        ])
+        got = ledger.digest(1, 5)["heard"]["hn"]
+        self.assertEqual((got[0]["ref"], got[0]["score"], got[0]["comments"]), ("4", 42, 7))
+        self.assertEqual({i["ref"]: (i["score"], i["comments"]) for i in got[1:]},
+                         {"1": (0, 0), "2": (0, 0), "3": (0, 0)})
+        ledger.record([{"source": "hn", "ref": "1", "title": "inf", "score": 9}])
+        got = ledger.digest(1, 5)["heard"]["hn"]
+        self.assertEqual([(i["ref"], i["score"]) for i in got[:2]], [("4", 42), ("1", 9)])
 
 
     def test_a_sparse_rescan_does_not_erase_what_was_heard(self):

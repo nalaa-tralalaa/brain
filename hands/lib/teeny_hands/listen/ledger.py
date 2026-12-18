@@ -45,10 +45,17 @@ def db():
 
 
 def _int(value: Any) -> int:
-    try:
-        return int(value or 0)
-    except (TypeError, ValueError):
+    """A score or count for the INTEGER columns: the plain integer a
+    source sent, within what SQLite holds. The sources already read
+    their counts this way (`sources._count`); this gate is the second
+    line, so a shape `int()` would truncate or raise on -- a float, a
+    bool, a word, an Infinity, a count past 2**63 -- can never crash
+    the record transaction or be stored as a number nobody sent. An
+    unreadable count reads as 0, no measured loudness: the brief omits
+    a 0 and a later measured reading replaces it through MAX."""
+    if type(value) is not int or not (-(2**63) <= value <= 2**63 - 1):
         return 0
+    return value
 
 
 def record(items: Iterable[Mapping[str, Any]]) -> dict[tuple[str, str], float]:

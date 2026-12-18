@@ -88,6 +88,19 @@ def _clip(text: Any, limit: int) -> str:
     return text if len(text) <= limit else text[:limit].rstrip() + "…"
 
 
+def _count(value: Any, *, nonnegative: bool = False) -> int:
+    """A score or count as the plain integer its source sends, within what
+    the ledger's INTEGER columns hold. Anything else -- a float `int()`
+    would truncate, a bool, a word, an Infinity `int()` raises on, a
+    count past 2**63 the SQLite bind refuses -- reads as 0, no measured
+    loudness, instead of crashing the scan that carries the genuine items
+    beside it. A score may be negative (a downvoted Lobsters story, an HN
+    comment); a comment or star count may not."""
+    if type(value) is not int or not (-(2**63) <= value <= 2**63 - 1):
+        return 0
+    return value if value >= 0 or not nonnegative else 0
+
+
 def _epoch(value: Any) -> int | None:
     """An ISO 8601 time as seconds since the epoch, or None."""
     try:
@@ -136,7 +149,7 @@ def hn(query: str, days: int, max_results: int, topic: str | None = None, tags: 
         title = r.get("title") or r.get("story_title") or ""
         item: Json = {"source": "hn", "ref": str(r.get("id")), "title": _clip(title, TITLE_CHARS),
                       "url": r.get("url") or r.get("link"), "link": r.get("link"), "by": r.get("by"),
-                      "score": r.get("points") or 0, "comments": r.get("num_comments") or 0, "at": r.get("time")}
+                      "score": _count(r.get("points")), "comments": _count(r.get("num_comments"), nonnegative=True), "at": r.get("time")}
         if r.get("type") == "comment":
             item["kind"] = "comment"
             item["summary"] = _clip(r.get("text"), SUMMARY_CHARS)
@@ -163,7 +176,7 @@ def lobsters(max_results: int) -> list[Json]:
         link = s.get("comments_url") or s.get("short_id_url")
         out.append({"source": "lobsters", "ref": str(s["short_id"]), "title": _clip(s["title"], TITLE_CHARS),
                     "url": s.get("url") or link, "link": link, "by": s.get("submitter_user"),
-                    "score": s.get("score") or 0, "comments": s.get("comment_count") or 0,
+                    "score": _count(s.get("score")), "comments": _count(s.get("comment_count"), nonnegative=True),
                     "at": _epoch(s.get("created_at")),
                     "tags": [t for t in s.get("tags") or [] if isinstance(t, str)][:5]})
         if len(out) >= max_results:
@@ -194,7 +207,7 @@ def github(max_results: int, topic: str = GITHUB_TOPIC, days: int = GITHUB_DAYS)
         out.append({"source": "github", "ref": name, "title": _clip(title, TITLE_CHARS),
                     "url": r.get("html_url"), "link": r.get("html_url"),
                     "by": (r.get("owner") or {}).get("login") if isinstance(r.get("owner"), Mapping) else None,
-                    "score": r.get("stargazers_count") or 0, "comments": 0, "at": _epoch(r.get("created_at")),
+                    "score": _count(r.get("stargazers_count"), nonnegative=True), "comments": 0, "at": _epoch(r.get("created_at")),
                     "topic": topic, **({"language": r["language"]} if r.get("language") else {})})
     return out
 
