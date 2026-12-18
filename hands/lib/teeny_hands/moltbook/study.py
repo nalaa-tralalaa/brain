@@ -30,6 +30,7 @@ to CONTENT_CHARS.
 
 from __future__ import annotations
 
+import math
 from datetime import datetime, timezone
 from typing import Any, Mapping
 
@@ -82,19 +83,24 @@ def _number(value: Any) -> int:
 
 def _known_number(value: Any) -> int | None:
     """A count the payload actually sent; absent or unreadable stays None,
-    never the measured zero `_number` would invent."""
-    return int(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else None
+    never the measured zero `_number` would invent. A non-finite float
+    (a lenient JSON parser's NaN or Infinity) is unreadable, not a crash."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return int(value) if math.isfinite(value) else None
 
 
 def _feed_score(post: Mapping[str, Any]) -> int | None:
     """A feed post's score: its `score`, else upvotes minus downvotes (the
     shape `metrics._score` already reads), else None when the feed sent
-    neither -- unknown, not a measured 0."""
+    neither -- unknown, not a measured 0. The vote difference needs both
+    counts: upvotes alone would read the unsent downvotes as a measured
+    0, the same invention this avoids everywhere else."""
     score = _known_number(post.get("score"))
     if score is None:
         up, down = _known_number(post.get("upvotes")), _known_number(post.get("downvotes"))
-        if up is not None:
-            score = up - (down or 0)
+        if up is not None and down is not None:
+            score = up - down
     return score
 
 

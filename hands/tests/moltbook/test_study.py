@@ -76,6 +76,36 @@ class StudyTest(Scratch):
         self.assertIsNone(out["top"][-1]["comment_count"])
         self.assertEqual(out["top"][1]["score"], 0)  # a measured 0 stays a measured 0
 
+    def test_upvotes_without_downvotes_stay_unknown_not_a_zero_downvote(self):
+        # The vote difference needs both counts: upvotes alone would
+        # read the unsent downvotes as a measured 0 and outrank a fully
+        # measured post on invented evidence.
+        up_only = a_post("uponly", 0)
+        del up_only["score"]
+        del up_only["downvotes"]
+        up_only["upvotes"] = 40
+        self.feeds([up_only, a_post("measured", 30), a_post("zero", 0)])
+        out = study.study()
+        self.assertEqual([(p["id"], p["score"]) for p in out["top"]],
+                         [("measured", 30), ("zero", 0), ("uponly", None)])
+
+    def test_a_non_finite_count_stays_unknown_instead_of_crashing(self):
+        # A lenient JSON parser can hand over NaN or Infinity; int()
+        # would raise on both, so they read as unreadable, like absent.
+        nan_post = a_post("nan", 0)
+        nan_post["score"] = float("nan")
+        nan_post["upvotes"] = nan_post["downvotes"] = float("nan")
+        nan_post["comment_count"] = float("nan")
+        inf_post = a_post("inf", 0)
+        inf_post["score"] = float("inf")
+        inf_post["upvotes"] = float("inf")
+        self.feeds([nan_post, inf_post, a_post("measured", 5)])
+        out = study.study()
+        self.assertEqual(out["top"][0]["id"], "measured")
+        self.assertEqual({p["id"]: p["score"] for p in out["top"]},
+                         {"measured": 5, "nan": None, "inf": None})
+        self.assertIsNone([p for p in out["top"] if p["id"] == "nan"][0]["comment_count"])
+
     def test_the_same_post_from_both_sorts_keeps_its_measured_reading(self):
         # Hot arrives first without a score; top carries the same post
         # measured. The measured reading governs, comment count included.
