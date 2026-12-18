@@ -89,11 +89,18 @@ def _clip(text: Any, limit: int) -> str:
 
 
 def _epoch(value: Any) -> int | None:
-    """An ISO 8601 time as seconds since the epoch, or None."""
+    """An ISO 8601 time as seconds since the epoch, or None.
+
+    A zone-less time names no instant: reading it in the host's zone would
+    move the same feed entry by hours between machines, so it is unreadable.
+    """
     try:
-        return int(dt.datetime.fromisoformat(str(value).replace("Z", "+00:00")).timestamp())
+        parsed = dt.datetime.fromisoformat(str(value).replace("Z", "+00:00"))
     except (TypeError, ValueError):
         return None
+    if parsed.tzinfo is None:
+        return None
+    return int(parsed.timestamp())
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):

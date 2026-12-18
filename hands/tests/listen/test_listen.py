@@ -21,6 +21,11 @@ ITEM = "https://news.ycombinator.com/item?id="
 
 
 class SourcesTest(Scratch):
+
+    def test_a_zone_less_time_is_unreadable_rather_than_read_in_the_hosts_zone(self):
+        self.assertIsNone(sources._epoch("2026-12-18T12:00:00"))
+        self.assertEqual(sources._epoch("2026-12-18T12:00:00Z"), sources._epoch("2026-12-18T19:00:00+07:00"))
+        self.assertIsNone(sources._epoch("not a time"))
     def test_lobsters_is_its_hottest_page_in_order_with_the_discussion_link(self):
         self.sources()
         got = sources.lobsters(2)
