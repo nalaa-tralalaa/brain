@@ -120,6 +120,31 @@ class SalesTest(Scratch):
         conn.close()
         self.assertEqual([tuple(r) for r in purpose], [("refund", "paid")])
 
+    def test_a_scan_that_cannot_read_the_chain_still_makes_a_failed_request_due_its_refund(self):
+        # The paid-to-refund-due step reads only the ledger: the request
+        # and payment rows are already here. A token-account list the
+        # scan cannot read stops the scan, and must not stop that step
+        # with it, or the customer waits on a chain read their refund
+        # does not need.
+        self.deposit(PRICE, "request 2")
+        sales.match()
+        self.assertEqual(self.rows()[0]["status"], "paid")
+        requests.mark(2, "failed", "could not build it")
+        self.chain.answers["getTokenAccountsByOwner"] = {"value": [{"pubkey": "not an address!!", "account": {}}]}
+        out = sales.run()
+        self.assertIn("scan_error", out["match"])
+        self.assertEqual(out["match"]["refunds_due"], 1)
+        # The refund is due and stays due: paying it still needs the
+        # wallet's balance, which this same unreadable list stops pay
+        # from reading. Nothing moves on a guess.
+        self.assertEqual(self.rows()[0]["status"], "refund_due")
+        self.assertEqual(self.executes(), [])
+        # Once the list reads again, the due refund drains as usual.
+        self.chain.answers["getTokenAccountsByOwner"] = token_accounts(1000 * 10**6, USDC_MAINNET)
+        sales.refund()
+        self.assertEqual(self.rows()[0]["status"], "refunded")
+        self.assertEqual(len(self.executes()), 1)
+
     def test_a_deposit_for_a_skipped_request_is_due_back_at_once(self):
         requests.skip({"id": 2, "reason": "not for us"})
         self.deposit(PRICE, "request 2")

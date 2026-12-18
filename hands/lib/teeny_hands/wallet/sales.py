@@ -121,11 +121,21 @@ def _set(conn, row_id: int, status: str, note: str | None = None, payment_id: in
 
 def match() -> Json:
     """Ties new deposits to the requests their memos name, and marks the
-    refunds now due. Scans first (read only)."""
+    refunds now due. Scans first (read only); a scan that cannot read
+    the chain does not stop the matching itself, because everything
+    after the scan reads only this hand's own ledger: deposits already
+    recorded still match, and a paid request that was not built still
+    becomes due its refund, so `run` can pay it in the same pass. The
+    scan's failure comes back in the result as `scan_error`, and the
+    deposits it could not read wait for the next scan that can."""
     if not hand.flag("PAID_REQUESTS", False):
         raise hand.Refused("paid build requests are off: PAID_REQUESTS=1 in secrets/teeny.env", rule="off")
     price = prices()["build_request"]
-    accounts.scan()
+    scan_error: str | None = None
+    try:
+        accounts.scan()
+    except hand.HandError as exc:
+        scan_error = str(exc)
     matched: list[Json] = []
     conn = db()
     try:
@@ -162,7 +172,10 @@ def match() -> Json:
                 (hand.now(), *NOT_BUILT)).rowcount
     finally:
         conn.close()
-    return {"matched": matched, "refunds_due": due}
+    out: Json = {"matched": matched, "refunds_due": due}
+    if scan_error is not None:
+        out["scan_error"] = scan_error
+    return out
 
 
 def paid_waiting(conn) -> list[int]:

@@ -497,6 +497,35 @@ class AccountsTest(Scratch):
         self.chain.answers["getTokenAccountsByOwner"] = token_accounts(0, USDC_MAINNET)
         self.assertEqual(accounts.scan()["count"], 1)
 
+    def test_the_signature_listing_pages_back_to_the_boundary_not_a_page_count(self):
+        # Seven deposits, listed two signatures a page. A listing that
+        # stopped at a page count would return only the newest few, and
+        # once those were read the cursor would walk past the older
+        # deposits it never listed. The listing pages back to the
+        # boundary instead, so repeated scans record every deposit,
+        # oldest first, however deep the listing has to go.
+        for n in range(1, 8):
+            self.deposit(n, T0 - HOUR + n, usdc_tx(STRANGER, n * 1_000_000))
+        def paged(params: list[Any]) -> list[dict[str, Any]]:
+            listed = self.ledger.by_address.get(params[0], [])
+            options = params[1]
+            start = 0
+            if options.get("before"):
+                start = next(i for i, e in enumerate(listed) if e["signature"] == options["before"]) + 1
+            return listed[start:start + options["limit"]]
+
+        self.chain.answers["getSignaturesForAddress"] = paged
+        # MAX_PAGES is the old page-count cap, patched where it exists:
+        # at two pages of two it would list only the newest four.
+        with mock.patch.object(accounts, "PAGE", 2), mock.patch.object(accounts, "MAX_TXS", 3), \
+                mock.patch.object(accounts, "MAX_PAGES", 2, create=True):
+            first = accounts.scan()
+            self.assertEqual((first["count"], first["left"]), (3, 4))
+            for _ in range(5):
+                if not accounts.scan()["left"]:
+                    break
+        self.assertEqual(sorted(r["signature"] for r in self.rows()), sorted(sig(n) for n in range(1, 8)))
+
     # --- the page ------------------------------------------------------------------------------
 
     def fill_week(self) -> None:

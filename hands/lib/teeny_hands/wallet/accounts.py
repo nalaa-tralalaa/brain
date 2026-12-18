@@ -62,10 +62,13 @@ DUST = 3
 MEMO_CHARS = 500
 MEMO_PROGRAMS = ("MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr", "Memo1UhkJRfHyvLMcVucJwxXeuD728EqVDDwQDxFMNo")
 #: The most transactions one scan reads (one already in the ledger is not
-#: read, and not counted), and the most signature pages per
-#: account. More wait for the next scan, from where this one stopped.
+#: read, and not counted). More wait for the next scan, from where this
+#: one stopped. The signature listing itself pages back to the scan's
+#: boundary, bounded by the scan's deadline rather than a page count:
+#: a listing cut short at a page count would leave older signatures
+#: unlisted, and the cursor, which can only protect signatures the
+#: listing returned, would walk past their deposits.
 MAX_TXS = 200
-MAX_PAGES = 10
 PAGE = 100
 FIRST_WINDOW_DAYS = 30
 #: A transaction the RPC answers with an error for is passed over (the scan
@@ -194,12 +197,18 @@ def _call(cluster: str, method: str, params: list[Any], deadline: float | None =
     return solana.rpc(cluster, method, params)
 
 
-def _signatures(cluster: str, address: str, since: float, deadline: float | None = None) -> tuple[list[tuple[float, str]], bool]:
+def _signatures(cluster: str, address: str, since: float, deadline: float | None = None) -> list[tuple[float, str]]:
     """(blockTime, signature) of successful transactions touching `address`
-    after `since`, and whether there were more than MAX_PAGES pages."""
+    after `since`. The listing pages back to `since` itself, however many
+    pages that takes within the scan's deadline: it never stops at a page
+    count with older signatures still unlisted, because the scan's cursor
+    can only hold back signatures this listing returned, and an unlisted
+    deposit older than the newest pages would be walked past for good. A
+    listing the deadline or the RPC cuts short raises instead, and the
+    scan's cursor stays where it was."""
     out: list[tuple[float, str]] = []
     before: str | None = None
-    for _ in range(MAX_PAGES):
+    while True:
         options: Json = {"limit": PAGE, "commitment": "confirmed"}
         if before:
             options["before"] = before
@@ -211,13 +220,12 @@ def _signatures(cluster: str, address: str, since: float, deadline: float | None
                 raise hand.HandError("Solana RPC sent a signature it could not read")
             at = entry.get("blockTime")
             if not isinstance(at, (int, float)) or at <= since:
-                return out, False
+                return out
             if entry.get("err") is None:
                 out.append((float(at), entry["signature"]))
         if len(page) < PAGE:
-            return out, False
+            return out
         before = page[-1]["signature"]
-    return out, True
 
 
 def _transaction(cluster: str, signature: str, deadline: float | None = None) -> Any:
@@ -380,9 +388,13 @@ def scan() -> Json:
     wallet's own address.
 
     At most MAX_TXS transactions a scan, read PACE_SECS apart, in at most
-    SCAN_BUDGET_SECS. A scan the RPC cuts short (still HTTP 429 after
-    RATE_TRIES calls) or the budget ends keeps what it read, moves the cursor
-    past it, and answers how many are `left` for the next scan
+    SCAN_BUDGET_SECS. The signature listing for each address pages back
+    to the boundary the scan started from, so every deposit in the
+    window is listed before the cursor may move; a listing cut short
+    fails the scan with its cursor unmoved. A scan the RPC cuts short
+    (still HTTP 429 after RATE_TRIES calls) or the budget ends keeps what
+    it read, moves the cursor past it, and answers how many are `left`
+    for the next scan
     (`rate_limited` when it was the RPC); only one that could read nothing
     at all fails, and leaves the scan's record untouched — except that a
     first scan stopped by an unreadable token-account list records the
@@ -401,7 +413,6 @@ def scan() -> Json:
         try:
             since = _through(conn)
             found: dict[str, float] = {}
-            truncated = False
             try:
                 addresses = [own, *_token_accounts(cluster, own, mint, deadline)]
             except UnreadableTokenAccounts:
@@ -411,9 +422,7 @@ def scan() -> Json:
                 _record_first_boundary(conn, since)
                 raise
             for address in addresses:
-                sigs, more = _signatures(cluster, address, since, deadline)
-                truncated = truncated or more
-                for at, sig in sigs:
+                for at, sig in _signatures(cluster, address, since, deadline):
                     found.setdefault(sig, at)
             for row in conn.execute("SELECT signature, at FROM wallet_unreadable WHERE tries < ?", (UNREADABLE_TRIES,)):
                 found.setdefault(row["signature"], float(row["at"]))
@@ -487,7 +496,7 @@ def scan() -> Json:
         log.warning("inflows scan: the RPC rate-limited getTransaction after %d of %d; %d left for the next scan",
                     done, len(everything), left)
     return {"new": new, "count": len(new), "unreadable": unreadable, "through": _iso(through),
-            "truncated": truncated or left > 0, "rate_limited": limited is not None, "left": left,
+            "truncated": left > 0, "rate_limited": limited is not None, "left": left,
             "team_known": team is not None}
 
 

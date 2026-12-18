@@ -3231,6 +3231,12 @@ RPC as one. On the first scan, that failure also records the boundary the
 scan started from — without counting as a scan — so the retry reads from
 the same boundary instead of one recomputed 30 days back, which would age
 a boundary deposit out of the window while the entry stays unreadable.
+When the list does read again, the signature listing for each address
+pages back to that boundary however many pages it takes within the
+scan's time budget, never stopping at a page count: the cursor can only
+hold back signatures the listing returned, so a listing cut short would
+let it walk past older deposits it never listed, including ones that
+piled up while the list was unreadable.
 
 **Dust.** Address poisoning sends a trifle (0.000001 SOL, a hundredth of a
 cent of USDC) from a lookalike of a real counterparty, the same first and
@@ -3287,7 +3293,11 @@ things, each off until its switch:
   `under_price` and stays a tip. For a `skipped` or `failed` request it is
   `refund_due`; so is a `paid` one whose request was since skipped or
   failed. Code reads only a number out of the memo; team money is never a
-  sale.
+  sale. A scan that cannot read the chain (an unreadable token-account
+  list, an RPC that will not answer) does not stop the match: the
+  matching and the `paid` to `refund_due` step read only the ledger, so
+  they still run, the result carries the scan's failure as `scan_error`,
+  and the refund below can pay in the same pass.
 - **Refund** (`REQUEST_REFUNDS=1`). Each `refund_due` row is paid through
   `pay` with purpose `refund` and ref `request-payment:<id>`. `pay`'s own
   rules for it: that row is due (`refund`), the recipient is the address
