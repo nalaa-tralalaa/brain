@@ -3,6 +3,8 @@ item, a bounded thread, a user, Algolia's search, and the read cache."""
 
 from __future__ import annotations
 
+import json
+
 from .support import HOUR, MINUTE, T0, Scratch, comment, story
 from teeny_hands import hand
 from teeny_hands.hn import reads
@@ -78,6 +80,28 @@ class ItemTest(Scratch):
             "link": "https://news.ycombinator.com/item?id=5",
         })
 
+    def test_an_item_id_that_is_not_a_usable_id_is_left_out_not_passed_on(self):
+        # The REST parser accepts Infinity/NaN, so a corrupt answer can
+        # carry one as an id: passed on raw it would leave in the JSON a
+        # reader parses (a token no strict parser accepts), and a bool,
+        # a word, or a nested object names no item on the link built
+        # from it. The id and its link are omitted instead; every
+        # genuine field beside them stays, and a usable id -- the int
+        # HN sends, or the digits naming one -- reads exactly as before.
+        for bad in (float("inf"), float("-inf"), float("nan"), True, {"x": 1}, [5], "soon", 42.0, 0, -5, 10**10):
+            got = reads.shape({"id": bad, "type": "story", "title": "x", "by": "ana", "score": 5})
+            self.assertNotIn("id", got, bad)
+            self.assertNotIn("link", got, bad)
+            self.assertEqual((got["title"], got["by"], got["score"]), ("x", "ana", 5), bad)
+            json.dumps(got, allow_nan=False)
+        got = reads.shape({"type": "story", "title": "x"})
+        self.assertNotIn("id", got)
+        self.assertNotIn("link", got)  # today this link ends id=None
+        for raw, want in ((42, 42), ("42", 42)):
+            got = reads.shape({"id": raw, "type": "story", "title": "x"})
+            self.assertEqual(got["id"], want)
+            self.assertEqual(got["link"], f"https://news.ycombinator.com/item?id={want}")
+
     def test_a_missing_or_deleted_item_is_an_error(self):
         self.hn.route("GET", "/v0/item/404.json", None)
         self.items({"id": 2, "deleted": True}, story(3, dead=True))
@@ -112,6 +136,21 @@ class ThreadTest(Scratch):
         self.assertEqual(got["comments"][2], {"id": 6, "by": "dang", "time": int(T0 - HOUR), "parent": 2, "depth": 2,
                                               "text": "second & last"})
         self.assertFalse(got["truncated"])
+
+    def test_a_comment_id_that_is_not_a_usable_id_is_left_out(self):
+        # A comment is fetched by a usable kid id, but the answer's own
+        # id can still be corrupt: the entry then carries no id, while
+        # its text and depth -- and the genuine comments beside it --
+        # stay.
+        self.items(story(10, "another root", kids=[11, 12]), comment(12, 10, "genuine"))
+        self.hn.route("GET", "/v0/item/11.json",
+                      {"id": float("inf"), "type": "comment", "by": "ana", "parent": 10,
+                       "text": "floaty", "time": int(T0 - HOUR)})
+        got = reads.thread("10", depth=3, max_items=30)
+        by_text = {c["text"]: c for c in got["comments"]}
+        self.assertNotIn("id", by_text["floaty"])
+        self.assertEqual(by_text["floaty"]["depth"], 1)
+        self.assertEqual(by_text["genuine"]["id"], 12)
 
     def test_a_kids_that_is_not_a_list_is_no_replies_not_a_crash(self):
         self.configure(HN_CACHE_ENABLED="0")

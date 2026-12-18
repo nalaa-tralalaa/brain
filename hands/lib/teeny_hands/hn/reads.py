@@ -119,10 +119,28 @@ def kids(item: Mapping[str, Any]) -> list[int]:
     return out
 
 
+def _item_id(value: Any) -> int | None:
+    """An item's own id as a usable HN id, or None when the answer sent
+    no such reading. Passed through raw, an id the JSON parser accepted
+    as Infinity or NaN would leave this module inside the JSON a reader
+    parses (a token no strict parser accepts), and a bool, a word, or a
+    nested object would name no item on the link built from it; the id
+    and its link are omitted instead, as an absent id's fields already
+    are. The reading is `client.item_id`'s, the one every other HN id
+    here is read by (`kids`, a comment's parent)."""
+    try:
+        return client.item_id(value)
+    except hand.HandError:
+        return None
+
+
 def shape(item: Mapping[str, Any]) -> Json:
     """An item for a reader: its text as plain text, and the page it is on."""
     out: Json = {}
-    for key in ("id", "type", "by", "time", "title", "url", "score", "descendants", "parent"):
+    item_id = _item_id(item.get("id"))
+    if item_id is not None:
+        out["id"] = item_id
+    for key in ("type", "by", "time", "title", "url", "score", "descendants", "parent"):
         if item.get(key) not in (None, ""):
             out[key] = item[key]
     clean = kids(item)
@@ -132,7 +150,8 @@ def shape(item: Mapping[str, Any]) -> Json:
         out["text"] = _clip(plain(item["text"]))
     if isinstance(item.get("title"), str):
         out["title"] = plain(item["title"])
-    out["link"] = f"{ITEM_PAGE}{item.get('id')}"
+    if item_id is not None:
+        out["link"] = f"{ITEM_PAGE}{item_id}"
     return out
 
 
@@ -202,7 +221,10 @@ def thread(value: Any, depth: int = 3, max_items: int = 30, api: RestApi | None 
     found, truncated = walk(root, depth, Budget(max_items), lambda i: raw_item(i, api))
     comments = []
     for got, level in found:
-        entry: Json = {k: got[k] for k in ("id", "by", "time", "parent") if k in got}
+        entry: Json = {k: got[k] for k in ("by", "time", "parent") if k in got}
+        comment_id = _item_id(got.get("id"))
+        if comment_id is not None:
+            entry["id"] = comment_id
         entry["depth"] = level
         entry["text"] = _clip(plain(got.get("text")))
         comments.append(entry)
