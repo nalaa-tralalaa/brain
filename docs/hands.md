@@ -1313,7 +1313,7 @@ unusable ids inside a `kids` list are skipped the same way.
 
 | Verb | | Does |
 |---|---|---|
-| `top`, `new`, `best`, `ask`, `show` `[--max N]` | R | The feed's first N stories (10, at most 30), each `{id, title, url, by, score, descendants, time}`. The list is cached 5 min, each story 2 min. At most 2N items are read, so a run of dead ones costs nothing more. |
+| `top`, `new`, `best`, `ask`, `show` `[--max N]` | R | The feed's first N stories (10, at most 30), each `{id, title, url, by, score, descendants, time}`. The list is cached 5 min, each story 2 min. At most 2N items are read, so a run of dead ones costs nothing more; an entry in the list that is not a usable id, or a repeat of one already read, is left out and costs no read. |
 | `item ID` | R | One story or comment: its fields, `text` as plain text, `kids` (the ids of the replies) and `link`, its page on news.ycombinator.com (2 min). |
 | `thread ID [--depth D] [--max N]` | R | The item and the comments under it in the order HN's page shows them, each with `depth` (a direct reply is 1), down to D levels (3, at most 10), reading at most N comments (30, at most 100; one request each). `truncated` says comments were left unread. The replies under a dead or deleted comment are judged on their own. |
 | `user NAME` | R | `{id, created, karma, about, submitted}` (how many) and `recent`, the 10 newest ids it submitted (1 h). Only exact integer ids in HN's id range in the API's `submitted` list count, once each: a non-id entry (a string, null, a bool, zero, a negative or too-large number, a repeat) is left out of both the count and `recent`. |

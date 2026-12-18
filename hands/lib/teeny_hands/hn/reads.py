@@ -147,6 +147,26 @@ def item(value: Any, api: RestApi | None = None) -> Json:
 _STORY_KEYS = ("id", "title", "url", "by", "score", "descendants", "time")
 
 
+def _feed_ids(ids: Any) -> list[int]:
+    """A feed list's usable ids, once each, in order. An entry that is not
+    a usable id (a float, a word, a bool, a number no item can have) is
+    dropped the way `kids` drops one, and a repeat with it, so one bad
+    entry neither fails the whole feed nor eats the hydration budget."""
+    if not isinstance(ids, list):
+        return []
+    out: list[int] = []
+    seen: set[int] = set()
+    for entry in ids:
+        try:
+            item_id = client.item_id(entry)
+        except hand.HandError:
+            continue
+        if item_id not in seen:
+            seen.add(item_id)
+            out.append(item_id)
+    return out
+
+
 def stories(feed: str, max_results: int, api: RestApi | None = None) -> Json:
     """A feed's first stories, hydrated. At most twice `max_results` items
     are read, so a run of dead ones cannot turn one read into hundreds."""
@@ -154,10 +174,10 @@ def stories(feed: str, max_results: int, api: RestApi | None = None) -> Json:
         raise hand.HandError(f"a feed is one of {', '.join(FEEDS)}")
     ids = CACHE.cached("feed", (feed,), lambda: _get(api, f"/{feed}stories.json"))
     out: list[Json] = []
-    for item_id in (ids if isinstance(ids, list) else [])[: 2 * max_results]:
+    for item_id in _feed_ids(ids)[: 2 * max_results]:
         if len(out) >= max_results:
             break
-        got = raw_item(client.item_id(item_id), api)
+        got = raw_item(item_id, api)
         if alive(got):
             shaped = shape(got)
             out.append({k: shaped[k] for k in _STORY_KEYS if k in shaped})

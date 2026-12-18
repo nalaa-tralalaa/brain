@@ -48,6 +48,24 @@ class FeedsTest(Scratch):
              "descendants": 0, "time": int(T0 - HOUR)},
         ])
 
+    def test_a_bad_feed_entry_is_left_out_not_the_whole_feed(self):
+        # One entry that is not a usable id (a float, a word, a bool, a
+        # number no item can have) used to raise and lose every story
+        # beside it; it is dropped the way a bad kids entry is, and a
+        # repeated id is read and listed once.
+        self.feed("top", ["x", 3, True, 3, 2.5, 9])
+        self.items(story(3, "Show HN: a crab"), story(9, "An old one"))
+        got = reads.stories("top", 5)
+        self.assertEqual([s["id"] for s in got["stories"]], [3, 9])
+
+    def test_bad_feed_entries_do_not_eat_the_hydration_budget(self):
+        # At most 2N items are read; entries dropped as unusable cost no
+        # read, so the stories after them are still reached.
+        self.feed("new", ["x", None, True, 1, 2, 3, 4])
+        self.items(story(1), story(2), story(3), story(4))
+        got = reads.stories("new", 2)
+        self.assertEqual([s["id"] for s in got["stories"]], [1, 2])
+
     def test_feeds_and_items_are_cached(self):
         self.feed("new", [1])
         self.items(story(1))
