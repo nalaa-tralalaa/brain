@@ -71,6 +71,33 @@ class SaidToTeenyTest(Inbox):
         # Too old to look at: its comments are never read.
         self.assertEqual(self.fetched(11), 0)
 
+    def test_a_reply_whose_identity_is_not_hns_shape_is_read_as_absent(self):
+        # A reply fetched by a good kid whose own payload id is a list,
+        # a reply whose author is an object, and my own comment whose
+        # payload id is a list: the list id crashed the story cache
+        # (unhashable), the object author was filed as its repr, and a
+        # missing id crashed the filing. Each identity is read only as
+        # the id or name HN sends; the genuine replies beside them file
+        # exactly as before.
+        self.hn.route("GET", "/v0/item/25.json",
+                      {"id": [25], "type": "comment", "parent": 20, "by": "cy",
+                       "text": "bad id", "time": int(T0 - HOUR)})
+        self.hn.route("GET", "/v0/item/26.json",
+                      {"id": 26, "type": "comment", "parent": 20, "by": {"name": "dee"},
+                       "text": "bad author", "time": int(T0 - HOUR)})
+        self.hn.route("GET", "/v0/item/30.json",
+                      {"id": [30], "type": "comment", "parent": 2, "by": ME,
+                       "text": "teeny's comment", "time": int(T0 - 2 * HOUR), "kids": [31]})
+        self.items(story(20, "Show HN: Teeny", by=ME, kids=[21, 25, 26]))
+        out = inbox.scan(days=7, max_items=10)
+        got = self.batch()
+        self.assertEqual(sorted(got), ["21", "26", "31"])
+        self.assertIsNone(got["26"]["who"])
+        self.assertEqual(got["31"]["payload"]["story_id"], None)
+        self.assertEqual(got["31"]["payload"]["parent_id"], None)
+        self.assertEqual(got["21"]["payload"], {"story_id": 20, "parent_id": 20, "url": link(21), "to_teeny": True})
+        self.assertEqual(out["added"], 3)
+
     def test_a_direct_reply_with_no_usable_time_is_not_filed(self):
         bad = comment(25, 20, "bad clock", by="cy")
         bad["time"] = "soon"
@@ -280,6 +307,30 @@ class WatchedThreadTest(Inbox):
         out = inbox.scan()
         self.assertEqual(out["added"], 2)
         self.assertEqual(sorted(self.batch()), ["52", "53"])
+        self.assertEqual(watch.listing()["watches"][0]["last_seen"], int(T0 + 20 * MINUTE))
+
+    def test_a_comment_whose_id_is_not_an_id_neither_crashes_nor_hides_the_genuine(self):
+        # A watched comment whose payload id is a list crashed the
+        # thread map (unhashable) and took the genuine comments beside
+        # it down with the scan; a parent read as infinity was filed in
+        # the payload as the Infinity token no strict JSON parser
+        # accepts. The list-id comment is not filed, the endless parent
+        # is filed as no parent, and the watch still moves on.
+        self.hn.route("GET", "/v0/item/51.json",
+                      {"id": [51], "type": "comment", "parent": 50, "by": "cy",
+                       "text": "bad id", "time": int(T0 + 10 * MINUTE)})
+        endless = comment(53, 52, "endless parent", by="bo", at=T0 + 20 * MINUTE)
+        endless["parent"] = float("inf")
+        self.items(story(50, "a thread worth following", kids=[51, 52]),
+                   comment(52, 50, "said after", by="ana", at=T0 + 15 * MINUTE, kids=[53]),
+                   endless)
+        self.at(T0 + 30 * MINUTE)
+        out = inbox.scan()
+        got = self.batch()
+        self.assertEqual(sorted(got), ["52", "53"])
+        self.assertEqual(got["53"]["payload"]["parent_id"], None)
+        self.assertEqual(got["52"]["payload"]["parent_id"], 50)
+        self.assertEqual(out["added"], 2)
         self.assertEqual(watch.listing()["watches"][0]["last_seen"], int(T0 + 20 * MINUTE))
 
     def test_only_comments_newer_than_last_seen_are_filed(self):
