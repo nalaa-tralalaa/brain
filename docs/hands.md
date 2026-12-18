@@ -99,7 +99,7 @@ run with `DRY_RUN=1` forced, fixed flags and `--` before any value:
 | `upload [--alt TEXT]` | A | Uploads a file under `state/media/` or `brain/assets/`. Returns a media id that this hand minted and recorded in `hands.db`. `post` attaches only ids from that table or a Giphy id, never a URL, and never both. A still (PNG, JPEG, WebP) over 5 MiB (5,242,880 bytes, X's "5 MB": 4,980,488 uploaded, 5,263,141 failed) is refused (`size`) before anything is sent; the media hands keep what they make under 5,000,000 for a margin. `--alt` sets the picture's alt text through X's media metadata route (`POST /2/media/metadata`) once it is uploaded: at most 1,000 characters, whitespace folded, no link, nothing the guard's lexicon holds (refused `alt`, no model, no hold), and not on a video. A refusal from X there is reported beside the media id (`alt_set: false`, `alt_error`), not raised, since the media is already X's. Under `DRY_RUN` the alt text is checked and echoed, nothing sent. |
 | `like` | A | Off unless `X_LIKES=1`: refused with `rule: likes_off`, under `DRY_RUN` too. X's developer guidelines say "Likes must be directly initiated by the authenticated user" and prohibit automated liking, and every caller of this verb is a model (`bin/act`'s `like` output, the mind's `like` intent), so none of its likes is user-initiated (docs/roadmap.md, P1). When on, it likes a mention (skipped under `DRY_RUN`); a like that went out is recorded once in `x_likes`, which bin/receipts reads. |
 | `unsay` | A | Deletes an own post. Previews unless `--confirm`. |
-| `metrics refresh` | J | Measures the account's own posts, quotes and replies of the last 14 days about 1h, 24h and 72h after they went out: likes, replies, reposts, quotes, impressions and bookmarks, one `x_post_metrics` row per checkpoint, never fetched again once recorded. Everything due is read in one lookup (`/2/tweets?ids=`) signed as the account, so X bills it as owned reads ($0.001 a post), at most 30 posts a run, newest first (`left` counts the rest). A late run records only the latest checkpoint due. A post X no longer has gets a row with no numbers and is listed in `missing`. A 429 ends the run. Reads only, so it records under `DRY_RUN` too. The pinned `metrics` job runs it hourly. |
+| `metrics refresh` | J | Measures the account's own posts, quotes and replies of the last 14 days about 1h, 24h and 72h after they went out: likes, replies, reposts, quotes, impressions and bookmarks, one `x_post_metrics` row per checkpoint, never fetched again once recorded. Everything due is read in one lookup (`/2/tweets?ids=`) signed as the account, so X bills it as owned reads ($0.001 a post), at most 30 posts a run, newest first (`left` counts the rest). A late run records only the latest checkpoint due. A post X no longer has gets a row with no numbers and is listed in `missing`. A counter X did not send, or sent in no readable shape (a `like_count` that is not a plain integer, say), stays absent from the post's metrics and lands as NULL in its row, never as a measured 0: readers treat that counter as unknown (see the `stats` board), while a counter X did send keeps its value even when another is missing. A 429 ends the run. Reads only, so it records under `DRY_RUN` too. The pinned `metrics` job runs it hourly. |
 | `metrics list [--days N] [--format F] [--kind K] [--checkpoint C]` | R | The latest row of each own post in the last N days (7), with kind, format, experiment, 120 chars; `--format F` only that format; `--kind K` keeps only that kind (`post` counts `studio` quotes too, not thread heads; `quote` skips them); `--checkpoint C` only that checkpoint. |
 | `twitr-connect HANDLE`, `twitr-accounts` | O | Links an X account to the wallet on twitr.sh (below), and lists the linked ones. Run by the operator, once. |
 | `subscribe --webhook-id ID [--confirm]` | O | Subscribes the registered webhook (X's id for it) to every X Activity event the webhook reads (`webhook.SUBSCRIBED_EVENTS`: `post.mention.create`, `post.reply.create`, `post.quote.create`, `follow.follow`, `follow.unfollow`, `chat.received`; the follow events with the `inbound` direction, the DM event for `direct` conversations), one `POST /2/activity/subscriptions` each, signed as the account (the DM event with the OAuth 2.0 user token, the only one X takes for it). Previews the request bodies unless `--confirm`. X treats a subscription it already has as a refresh, so it is safe to run again after an event type is added. |
@@ -1677,11 +1677,16 @@ model never does the arithmetic:
   beside it as `views`), on Moltbook score + comment count. Each surface
   lists the five `best` and five `worst` writes with their `format`, and
   `formats`, the average result per format, best first. An untagged write
-  counts under its kind, as `(reply)` or `(comment)`. A write whose latest
-  row left one of its result counters unknown (an X counter X did not send
-  is recorded unknown, never as a measured 0) has no result to rank or
-  average: it is left out of `best`, `worst` and `formats` and counted
-  apart as the surface's `unknown`.
+  counts under its kind, as `(reply)` or `(comment)`. On X, a write is
+  read at its newest checkpoint row that measured at least one counter
+  (a row with no numbers is a post X no longer has, not a measurement).
+  A counter X did not send is recorded unknown, never as a measured 0:
+  a write whose governing row left one of likes, replies, reposts or
+  quotes unknown has no result to rank or average, so it is left out
+  of `best`, `worst` and `formats` and counted apart as the surface's
+  `unknown`, while impressions that row did measure still count as its
+  `views` for a views experiment. Moltbook has no unknown count: a
+  counter its metrics row lacks still reads as 0 there.
 - `moltbook_daily`: the newest snapshot's `moltbook_ledger` metrics with
   their `date` ({} before the first).
 - `playbooks`: per `bin/act` playbook over the last N days, read from

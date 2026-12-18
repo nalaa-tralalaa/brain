@@ -194,7 +194,10 @@ def measure(conn: sqlite3.Connection, exp: Mapping[str, Any]) -> Json:
     that carries impressions."""
     until = min(hand.now(), float(exp["deadline_at"]))
     since = float(exp["proposed_at"])
-    read = board.x_writes if exp["surface"] == "x" else board.moltbook_writes
+    # X reads every measured write, not only the result-bearing ones:
+    # a views experiment still gets the impressions of a write whose
+    # engagement result is unknown.
+    read = board.x_measured if exp["surface"] == "x" else board.moltbook_writes
     writes = read(conn, since, until + 1)
     mine = [w for w in writes if _is_mine(w, exp)]
     written = sum(1 for w in board.written(conn, exp["surface"], since, until + 1) if _is_mine(w, exp))
@@ -204,7 +207,7 @@ def measure(conn: sqlite3.Connection, exp: Mapping[str, Any]) -> Json:
     def values(items: list[Json]) -> list[float]:
         if exp["metric"] == "views":
             return [float(w["views"]) for w in items if "views" in w]
-        return [float(w["result"]) for w in items]
+        return [float(w["result"]) for w in items if "result" in w]
 
     got, base = values(mine), values(rest)
     return {

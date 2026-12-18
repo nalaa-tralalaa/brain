@@ -99,6 +99,31 @@ class LabTest(unittest.TestCase):
         got = ledger.score()["scored"][0]
         self.assertEqual((got["avg"], got["baseline_avg"]), (30, 10))
 
+    def test_views_metric_counts_impressions_of_an_unknown_result(self):
+        # The tagged post's checkpoint carries impressions but no replies
+        # counter: its engagement result is unknown, yet a views
+        # experiment still gets the measured impressions as its sample.
+        ledger.propose(body(metric="views", posts=1))
+        conn = x_metrics.db()
+        posting_rules.record_post(conn, "1", "post", "post 1", created_at=T0 + 1000, format="take")
+        conn.execute("INSERT INTO x_post_metrics (post_id, checkpoint, at, likes, replies, reposts, quotes, impressions)"
+                     " VALUES ('1', 24, ?, 9, NULL, 0, 0, 120)", (T0 + DAY,))
+        self.at(T0 + DAY)
+        got = ledger.score()["scored"][0]
+        self.assertEqual((got["n"], got["avg"], got["pending"]), (1, 120, 0))
+
+    def test_result_metric_waits_on_an_unknown_result(self):
+        # The same write under a result experiment is not a sample yet:
+        # it stays pending instead of scoring an invented total.
+        ledger.propose(body(posts=1))
+        conn = x_metrics.db()
+        posting_rules.record_post(conn, "1", "post", "post 1", created_at=T0 + 1000, format="take")
+        conn.execute("INSERT INTO x_post_metrics (post_id, checkpoint, at, likes, replies, reposts, quotes, impressions)"
+                     " VALUES ('1', 24, ?, 9, NULL, 0, 0, 120)", (T0 + DAY,))
+        self.at(T0 + DAY)
+        got = ledger.score()["scored"][0]
+        self.assertEqual((got["n"], got["pending"]), (0, 1))
+
     def test_conclude_refuses_a_verdict_below_the_planned_posts(self):
         ledger.propose(body(posts=3))
         self.x_post("1", 9, T0 + 1000, fmt="take")

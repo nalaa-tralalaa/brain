@@ -259,6 +259,31 @@ class Outcomes(unittest.TestCase):
         self.assertEqual(posts["drew_people"], 2)
         self.assertEqual([p["text"] for p in posts["best"]][1], "a status report about my cron jobs")
 
+    def test_a_repost_count_without_a_like_count_still_drew_people(self):
+        # p2's newest checkpoint counted reposts but X sent no likes:
+        # the known positive signal is evidence it drew people, not a
+        # reason to discard the row and call it nobody.
+        conn = sqlite3.connect(self.db)
+        conn.execute("INSERT INTO x_post_metrics (post_id, checkpoint, at, likes, replies, reposts, quotes, impressions) "
+                     "VALUES ('p2', 72, ?, NULL, 0, 3, 0, 300)", (NOW - DAY,))
+        conn.commit()
+        conn.close()
+        posts = self.outcomes()["x"]["posts"]
+        self.assertEqual(posts["drew_nobody"], 0)
+        self.assertEqual(posts["drew_people"], 2)
+
+    def test_impressions_without_engagement_counters_are_not_nobody(self):
+        # X counted only impressions on p2: whether it drew anyone is
+        # unknown, so it is neither drew_people nor drew_nobody.
+        conn = sqlite3.connect(self.db)
+        conn.execute("INSERT INTO x_post_metrics (post_id, checkpoint, at, likes, replies, reposts, quotes, impressions) "
+                     "VALUES ('p2', 72, ?, NULL, NULL, NULL, NULL, 300)", (NOW - DAY,))
+        conn.commit()
+        conn.close()
+        posts = self.outcomes()["x"]["posts"]
+        self.assertEqual(posts["drew_nobody"], 0)
+        self.assertEqual(posts["drew_people"], 1)
+
     def test_strangers_words_are_never_quoted(self):
         self.assertNotIn("STRANGER", json.dumps(self.outcomes()))
 

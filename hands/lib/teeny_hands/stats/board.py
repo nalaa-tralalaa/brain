@@ -175,16 +175,30 @@ def _playbooks_line(days: int, rows: list[Json]) -> str:
 
 
 def x_writes(conn: sqlite3.Connection, since: float, until: float | None = None) -> list[Json]:
-    """Own X posts, quotes and replies written in [since, until) with their
-    latest measured row; unmeasured ones are left out, and so are writes
-    whose latest measured row left one of the four result counters unknown
-    (they have no result to rank or average)."""
+    """Own X posts, quotes and replies written in [since, until) whose
+    latest measured row counted all four result counters, so each carries
+    its `result`; unmeasured ones are left out, and so are writes whose
+    latest measured row left a result counter unknown (they have no result
+    to rank or average; `x_measured` keeps them for their views)."""
+    return [w for w in _x_writes(conn, since, until)[0] if "result" in w]
+
+
+def x_measured(conn: sqlite3.Connection, since: float, until: float | None = None) -> list[Json]:
+    """`x_writes` without the result filter: every write with a measured
+    row, the ones whose result is unknown carrying their measured
+    `views` and no `result`. The lab's views metric reads these: an
+    impression count X did send is evidence even when an engagement
+    counter went unsent."""
     return _x_writes(conn, since, until)[0]
 
 
 def _x_writes(conn: sqlite3.Connection, since: float, until: float | None = None) -> tuple[list[Json], int]:
-    """`x_writes`, with the writes left out for an unknown result counter
-    counted apart."""
+    """Every write with a measured row, and how many of them have no
+    result for an unknown counter. The row that governs is the newest
+    checkpoint that measured at least one counter: a row with no numbers
+    is a post X no longer has, not a measurement, and a partial row (a
+    counter X did not send) is a measurement with that counter unknown,
+    never a zero."""
     tables = _tables(conn)
     if not {"x_posts", "x_post_metrics"} <= tables:
         return [], 0
@@ -193,7 +207,9 @@ def _x_writes(conn: sqlite3.Connection, since: float, until: float | None = None
         f" {_column(conn, 'x_posts', 'format', 'p')} AS format, {_column(conn, 'x_posts', 'experiment', 'p')} AS experiment,"
         " m.checkpoint, m.likes, m.replies, m.reposts, m.quotes, m.impressions"
         " FROM x_posts p JOIN x_post_metrics m ON m.post_id = p.id"
-        " JOIN (SELECT post_id, max(checkpoint) AS checkpoint FROM x_post_metrics WHERE likes IS NOT NULL"
+        " JOIN (SELECT post_id, max(checkpoint) AS checkpoint FROM x_post_metrics"
+        "       WHERE likes IS NOT NULL OR replies IS NOT NULL OR reposts IS NOT NULL"
+        "          OR quotes IS NOT NULL OR impressions IS NOT NULL OR bookmarks IS NOT NULL"
         "       GROUP BY post_id) newest ON newest.post_id = m.post_id AND newest.checkpoint = m.checkpoint"
         " WHERE p.created_at >= ? AND p.created_at < ? ORDER BY p.created_at DESC",
         (since, until if until is not None else hand.now() + DAY),
@@ -202,12 +218,14 @@ def _x_writes(conn: sqlite3.Connection, since: float, until: float | None = None
     unknown = 0
     for r in rows:
         counters = [r[k] for k in ("likes", "replies", "reposts", "quotes")]
-        if any(c is None for c in counters):
-            unknown += 1
-            continue
         item: Json = {"id": r["id"], "kind": r["kind"], "format": r["format"], "experiment": r["experiment"],
-                      "text": _cut(r["text"]), "result": sum(int(c) for c in counters),
-                      "checkpoint": r["checkpoint"], "at": r["created_at"]}
+                      "text": _cut(r["text"]), "checkpoint": r["checkpoint"], "at": r["created_at"]}
+        if any(c is None for c in counters):
+            # No result to rank or average, but impressions X did send
+            # stay on the write as views: they are measured evidence.
+            unknown += 1
+        else:
+            item["result"] = sum(int(c) for c in counters)
         if r["impressions"] is not None:
             item["views"] = int(r["impressions"])
         out.append(item)
@@ -312,14 +330,18 @@ def rank(writes: Iterable[Json], top: int = TOP) -> tuple[list[Json], list[Json]
 
 
 def _surface(writes: list[Json], unknown: int = 0) -> Json:
-    best, worst = rank(writes)
+    # Only writes with a result are measured, ranked and averaged; the
+    # rest are the `unknown` counted apart (Moltbook writes always carry
+    # a result, so the filter is a no-op there).
+    scored = [w for w in writes if "result" in w]
+    best, worst = rank(scored)
     shown = lambda w: {k: v for k, v in w.items() if v is not None and k != "at"}  # noqa: E731
-    out: Json = {"measured": len(writes), "best": [shown(w) for w in best], "worst": [shown(w) for w in worst],
-                 "formats": by_format(writes)}
+    out: Json = {"measured": len(scored), "best": [shown(w) for w in best], "worst": [shown(w) for w in worst],
+                 "formats": by_format(scored)}
     if unknown:
         out["unknown"] = unknown
-    if writes:
-        out["avg"] = _num(sum(w["result"] for w in writes) / len(writes))
+    if scored:
+        out["avg"] = _num(sum(w["result"] for w in scored) / len(scored))
     return out
 
 

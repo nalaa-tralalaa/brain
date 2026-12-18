@@ -154,7 +154,14 @@ def x_outcomes(db: Ledgers, since: float, now: float) -> Json | None:
 
     drew = sorted((r for r in rated if drew_people(r)),
                   key=lambda r: (-r["people"], -r["replies"], -((r.get("x_counted") or {}).get("likes") or 0)))
-    nobody = [r for r in rated if not drew_people(r) and r["settled"]]
+
+    def engagement_unknown(r: Json) -> bool:
+        # X counted the post but sent none of likes, reposts or quotes:
+        # whether it drew anyone is unknown, not nobody.
+        c = r.get("x_counted")
+        return c is not None and all(c.get(k) is None for k in ("likes", "reposts", "quotes"))
+
+    nobody = [r for r in rated if not drew_people(r) and not engagement_unknown(r) and r["settled"]]
     answered, silent = [], []
     for r in replies:
         if r["conversation_id"] is None:
@@ -180,10 +187,15 @@ def x_outcomes(db: Ledgers, since: float, now: float) -> Json | None:
 
 
 def _x_counted(db: Ledgers) -> dict[str, Json]:
-    """What X counted on each post at its latest checkpoint (hands/x
-    metrics: 1h, 24h, 72h), by post id. A post X no longer has is left out."""
+    """What X counted on each post at its latest measured checkpoint
+    (hands/x metrics: 1h, 24h, 72h), by post id. A checkpoint row with
+    no numbers is a post X no longer has and does not govern; a partial
+    row (a counter X did not send) governs with that counter unknown,
+    so a known repost or quote count is never discarded for a missing
+    like count."""
     rows = db.rows("SELECT post_id, likes, reposts, quotes, impressions FROM x_post_metrics m WHERE checkpoint = "
-                   "(SELECT max(checkpoint) FROM x_post_metrics WHERE post_id = m.post_id) AND likes IS NOT NULL")
+                   "(SELECT max(checkpoint) FROM x_post_metrics WHERE post_id = m.post_id AND "
+                   "(likes IS NOT NULL OR reposts IS NOT NULL OR quotes IS NOT NULL OR impressions IS NOT NULL))")
     return {r["post_id"]: {k: r[k] for k in X_COUNTERS} for r in rows}
 
 

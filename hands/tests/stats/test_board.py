@@ -162,6 +162,43 @@ class BoardTest(unittest.TestCase):
         line = board.board()["lines"][1]
         self.assertTrue(line.startswith("X last 7d: 2 measured, 1 unknown, avg result 3;"), line)
 
+    def test_an_unknown_result_still_keeps_its_measured_views(self):
+        # X sent impressions but no replies counter: no result to rank,
+        # but the impressions are measured evidence a views read keeps.
+        conn = x_metrics.db()
+        posting_rules.record_post(conn, "1", "post", "post 1", created_at=T0 - DAY)
+        conn.execute("INSERT INTO x_post_metrics (post_id, checkpoint, at, likes, replies, reposts, quotes, impressions)"
+                     " VALUES ('1', 24, ?, 9, NULL, 0, 0, 100)", (T0,))
+        self.assertEqual(board.x_writes(conn, T0 - 7 * DAY), [])
+        measured = board.x_measured(conn, T0 - 7 * DAY)
+        self.assertEqual([(w["id"], w.get("views"), "result" in w) for w in measured], [("1", 100, False)])
+        out = board.board()["x"]
+        self.assertEqual((out["measured"], out["unknown"]), (0, 1))
+
+    def test_the_newest_measured_row_governs_even_without_likes(self):
+        # A partial 72h row (reposts counted, likes unsent) is the latest
+        # measurement: the write counts unknown, and the complete 24h
+        # result is not ranked as if it were current.
+        conn = x_metrics.db()
+        posting_rules.record_post(conn, "1", "post", "post 1", created_at=T0 - DAY)
+        conn.execute("INSERT INTO x_post_metrics (post_id, checkpoint, at, likes, replies, reposts, quotes, impressions)"
+                     " VALUES ('1', 24, ?, 4, 1, 0, 0, 50), ('1', 72, ?, NULL, 1, 5, 0, 80)", (T0 - DAY, T0))
+        out = board.board()["x"]
+        self.assertEqual((out["measured"], out["unknown"]), (0, 1))
+        self.assertEqual([(w["checkpoint"], w.get("views")) for w in board.x_measured(conn, T0 - 7 * DAY)], [(72, 80)])
+
+    def test_a_row_with_no_numbers_does_not_replace_a_measurement(self):
+        # X no longer has the post at 72h: that row is not a measurement,
+        # so the 24h result still governs.
+        conn = x_metrics.db()
+        posting_rules.record_post(conn, "1", "post", "post 1", created_at=T0 - DAY)
+        conn.execute("INSERT INTO x_post_metrics (post_id, checkpoint, at, likes, replies, reposts, quotes, impressions)"
+                     " VALUES ('1', 24, ?, 4, 1, 0, 0, 50), ('1', 72, ?, NULL, NULL, NULL, NULL, NULL)", (T0 - DAY, T0))
+        out = board.board()["x"]
+        self.assertEqual(out["measured"], 1)
+        self.assertEqual(out["best"][0]["result"], 5)
+        self.assertNotIn("unknown", out)
+
     def test_moltbook_posts_and_comments(self):
         conn = moltbook_rules.db()
         conn.execute("INSERT INTO moltbook_posts (post_id, at, submolt, title, status, format)"
