@@ -58,10 +58,13 @@ class SignInTest(Scratch):
 
         self.assertEqual(client.sent_login("teenydroid"), "teenydroid")
         self.assertEqual(client.sent_login("a"), "a")
+        self.assertEqual(client.sent_login("a" * 39), "a" * 39)
+        self.assertEqual(client.sent_login("teeny-droid"), "teeny-droid")
         for bad in (5, True, ["ana"], {"login": "ana"}, None, "", "not a login", "teenydroid\n",
-                    "teenydroid ", "@teenydroid", "-teenydroid", "a" * 40, "teeny\x1b[31mdroid"):
+                    "teenydroid ", "@teenydroid", "-teenydroid", "a" * 40, "teeny\x1b[31mdroid",
+                    "teenydroid-", "teeny--droid", "a--b", "a-", "--"):
             self.assertIsNone(client.sent_login(bad), bad)
-        for bad in (5, True, ["ana"], "not a login", "teenydroid\nnot a login"):
+        for bad in (5, True, ["ana"], "not a login", "teenydroid\nnot a login", "teeny--droid", "teenydroid-"):
             self.signin(login=bad)
             session, err = self.sign_in()
             self.assertIsNone(session.login, bad)

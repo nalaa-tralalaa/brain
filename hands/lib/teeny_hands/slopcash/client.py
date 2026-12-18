@@ -104,8 +104,13 @@ def sent_login(value: Any) -> str | None:
     """A GitHub login an answer sent (the join's `actor.login`), only in
     the shape GitHub sends one; anything else is no login. Unlike
     `login()` this never raises and never falls back to a default: the
-    sign-in already succeeded, and the name is only reported."""
-    return value if isinstance(value, str) and _LOGIN.fullmatch(value) else None
+    sign-in already succeeded, and the name is only reported. GitHub
+    never sends a login ending in a hyphen or with two hyphens in a
+    row, so those spellings are no login either, even though the
+    looser `_LOGIN` shape `--steward` accepts lets them by."""
+    if isinstance(value, str) and _LOGIN.fullmatch(value) and "--" not in value and not value.endswith("-"):
+        return value
+    return None
 
 
 def repo(value: Any) -> str:
