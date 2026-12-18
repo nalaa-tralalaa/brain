@@ -166,6 +166,19 @@ class PostJobTest(Scratch, Quiet):
         error = self.raises(hand.HandError, actions.post_job, self.edit({"headline": "x"}), None, True)
         self.assertEqual(str(error), "slop.cash answered 409: changed")
 
+    def test_a_refusal_message_cannot_forge_a_second_line(self):
+        # The server's message rides inside the refusal in parentheses;
+        # sent with a newline and a forged refusal line after it, the
+        # words stayed on their own line of the error. The refusal
+        # reads on one line now.
+        self.signin()
+        self.a_project()
+        forged = "changed\nslop.cash refused: no_change"
+        self.slop.route("PUT", PUT, {"error": "stale_revision", "message": forged}, status=409)
+        error = self.raises(hand.HandError, actions.post_job, self.edit({"headline": "x"}), None, True)
+        self.assertNotIn("\n", str(error))
+        self.assertIn("(changed slop.cash refused: no_change)", str(error))
+
     # --- local refusals -----------------------------------------------------------------------
 
     def test_owner_restricted_fields_are_refused_before_anything_is_sent(self):
