@@ -229,25 +229,25 @@ def _submission_text(value: Any) -> str | None:
     return value if isinstance(value, str) else None
 
 
-def _submission_number(value: Any) -> int | None:
-    """A submission number read exactly, or None: a positive integer,
-    never a bool. A number sent as a word, a bool or a list was reported
-    as the submission number it is not, and comment lookups keyed on it
-    used that bogus value."""
+def _positive_int(value: Any) -> int | None:
+    """A positive integer read exactly, or None: never a bool. A
+    submission number or a Slopbot comment id sent as a word, a bool or
+    a list was reported as the number or comment it is not, and comment
+    lookups keyed on a bogus number used that value."""
     return value if isinstance(value, int) and not isinstance(value, bool) and value >= 1 else None
 
 
-def _comment_id(value: Any) -> int | None:
-    """A comment id read exactly, or None: a positive integer, never a
-    bool. A bool or a word in the id's place was reported as the comment
-    Slopbot left, as if it named one."""
-    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 1 else None
+def _count(value: Any) -> int | None:
+    """A count read exactly, or None: a non-negative integer, never a
+    bool. A changed-file or line count sent as a word, a bool or a
+    negative was reported as the count it is not."""
+    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
 
 
 def _slopbot(entry: Mapping[str, Any]) -> Json:
     body = entry.get("body") if isinstance(entry.get("body"), str) else ""
     headline = _HEADLINE.search(body)
-    entry = {**entry, "id": _comment_id(entry.get("id")),
+    entry = {**entry, "id": _positive_int(entry.get("id")),
              "created_at": _submission_text(entry.get("created_at")),
              "updated_at": _submission_text(entry.get("updated_at")),
              "html_url": _submission_text(entry.get("html_url"))}  # fmt: skip
@@ -272,7 +272,7 @@ def _slopbot_comments(repo: str, number: int) -> list[Json]:
 def _summary(repo: str, pr: Mapping[str, Any]) -> Json:
     body = pr.get("body") if isinstance(pr.get("body"), str) else ""
     user = pr.get("user") if isinstance(pr.get("user"), Mapping) else {}
-    pr = {**pr, "number": _submission_number(pr.get("number")),
+    pr = {**pr, "number": _positive_int(pr.get("number")),
           "title": _submission_text(pr.get("title")),
           "html_url": _submission_text(pr.get("html_url")),
           "state": _submission_text(pr.get("state")),
@@ -286,11 +286,11 @@ def _summary(repo: str, pr: Mapping[str, Any]) -> Json:
         "author": _dig(pr, "user", "login"),
         "url": pr.get("html_url"),
         "state": pr.get("state"),
-        "draft": bool(pr.get("draft")),
-        "merged": bool(pr.get("merged")) or pr.get("merged_at") is not None,
+        "draft": pr.get("draft") is True,
+        "merged": pr.get("merged") is True or _submission_text(pr.get("merged_at")) is not None,
         "created_at": pr.get("created_at"),
         "updated_at": pr.get("updated_at"),
-        "head_sha": _dig(pr, "head", "sha"),
+        "head_sha": _submission_text(_dig(pr, "head", "sha")),
         "made_via_slopcash": bool(FOOTER.search(body)),
     }
 
@@ -306,7 +306,7 @@ def submissions(state: str, max_results: int, repo: str | None = None) -> Json:
         for repo in repos:
             query = [("state", state), ("per_page", str(max_results)), ("sort", "updated"), ("direction", "desc")]
             for pr in client.github_get(f"/repos/{repo}/pulls", query) or []:
-                if isinstance(pr, Mapping) and _submission_number(pr.get("number")) is not None:
+                if isinstance(pr, Mapping) and _positive_int(pr.get("number")) is not None:
                     found.append((repo, pr))
         found.sort(key=lambda item: str(item[1].get("updated_at") or ""), reverse=True)
         out = []
@@ -352,7 +352,7 @@ def _files(repo: str, number: int) -> tuple[list[Json], bool]:
         batch = [f for f in got or [] if isinstance(f, Mapping)]
         for f in batch:
             row = {"path": f.get("filename"), "status": f.get("status"),
-                   "additions": f.get("additions") or 0, "deletions": f.get("deletions") or 0}  # fmt: skip
+                   "additions": _count(f.get("additions")) or 0, "deletions": _count(f.get("deletions")) or 0}  # fmt: skip
             if f.get("previous_filename"):
                 row["previous_path"] = f["previous_filename"]
             files.append(row)
@@ -363,8 +363,8 @@ def _files(repo: str, number: int) -> tuple[list[Json], bool]:
 
 def _changed_lines(pr: Mapping[str, Any], files: list[Json]) -> int:
     """GitHub's own count (complete past the file pages), else the files'."""
-    added, deleted = pr.get("additions"), pr.get("deletions")
-    if isinstance(added, int) and isinstance(deleted, int):
+    added, deleted = _count(pr.get("additions")), _count(pr.get("deletions"))
+    if added is not None and deleted is not None:
         return added + deleted
     return sum(f["additions"] + f["deletions"] for f in files)
 
@@ -393,9 +393,9 @@ def submission(number: int, repo: str | None) -> Json:
             "mergeable_state": pr.get("mergeable_state"),
             "files": files,
             "files_truncated": truncated,
-            "changed_files": pr.get("changed_files", len(files)),
-            "additions": pr.get("additions"),
-            "deletions": pr.get("deletions"),
+            "changed_files": _count(pr.get("changed_files")) if _count(pr.get("changed_files")) is not None else len(files),
+            "additions": _count(pr.get("additions")),
+            "deletions": _count(pr.get("deletions")),
             "total_changed_lines": _changed_lines(pr, files),
             "touched_paths": sorted(paths),
             "checks": _checks(name, out["head_sha"]) if out["head_sha"] else {"state": "none"},

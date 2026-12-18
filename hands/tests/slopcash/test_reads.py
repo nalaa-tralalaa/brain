@@ -164,21 +164,29 @@ class SubmissionsTest(Scratch):
         # reads as before, and a missing field still reads as absent.
         self.assertEqual((reads._submission_text("open"), reads._submission_text(5), reads._submission_text(True)),
                          ("open", None, None))  # fmt: skip
-        self.assertEqual((reads._comment_id(3), reads._comment_id(True), reads._comment_id("3"), reads._comment_id(0)),
+        # One shared positive-integer read serves the comment id and the
+        # submission number alike: a word, a bool or a list in either
+        # place reads as absent, in the summary and in the listing filter
+        # alike (a bool passed the old isinstance filter and keyed a
+        # comment lookup on True).
+        self.assertEqual((reads._positive_int(3), reads._positive_int(True), reads._positive_int("3"), reads._positive_int(0)),
                          (3, None, None, None))  # fmt: skip
-        # The number gets the same discipline: a word, a bool or a list in
-        # its place reads as absent, in the summary and in the listing
-        # filter alike (a bool passed the old isinstance filter and keyed
-        # a comment lookup on True).
-        self.assertEqual((reads._submission_number(9), reads._submission_number(True),
-                          reads._submission_number("9"), reads._submission_number([9]),
-                          reads._submission_number(0)), (9, None, None, None, None))  # fmt: skip
+        self.assertEqual((reads._positive_int(9), reads._positive_int(True),
+                          reads._positive_int("9"), reads._positive_int([9]),
+                          reads._positive_int(0)), (9, None, None, None, None))  # fmt: skip
+        # Counts read as non-negative integers, never a bool, and empty
+        # text stays empty text rather than reading as absent.
+        self.assertEqual((reads._count(0), reads._count(230), reads._count(True), reads._count("3"), reads._count(-1)),
+                         (0, 230, None, None, None))  # fmt: skip
+        self.assertEqual(reads._summary(REPO, {**pull(9, "ana", "a fix", "plain"), "title": ""})["title"], "")
         for bogus in ("9", True, [9], 0, None):
             self.assertIsNone(reads._summary(REPO, {**pull(9, "ana", "a fix", "plain"), "number": bogus})["number"])
         self.assertEqual(reads._summary(REPO, pull(9, "ana", "a fix", "plain"))["number"], 9)
         doctored = pull(9, "ana", "a fix", "plain")
         doctored.update({"title": 5, "user": {"login": ["ana"]}, "state": True,
-                         "created_at": 20261111, "updated_at": None, "html_url": {"href": "x"}})  # fmt: skip
+                         "created_at": 20261111, "updated_at": None, "html_url": {"href": "x"},
+                         "head": {"sha": 123, "ref": "fix-9"}, "draft": "yes", "merged": "false",
+                         "merged_at": 20261111})  # fmt: skip
         bool_numbered = {**pull(11, "ana", "bool number", "plain"), "number": True}
         self.gh.route("GET", f"/repos/{REPO}/pulls", [doctored, bool_numbered, pull(7, "ana", "gate: refuse symlinks", "plain")])
         self.gh.route("GET", f"/repos/{REPO}/issues/9/comments", [
@@ -188,6 +196,7 @@ class SubmissionsTest(Scratch):
         nine = next(s for s in out["submissions"] if s["number"] == 9)
         self.assertEqual((nine["title"], nine["author"], nine["state"], nine["url"]), (None, None, None, None))
         self.assertEqual((nine["created_at"], nine["updated_at"]), (None, None))
+        self.assertEqual((nine["head_sha"], nine["draft"], nine["merged"]), (None, False, False))
         self.assertEqual((nine["slopbot"]["id"], nine["slopbot"]["created_at"], nine["slopbot"]["url"]), (None, None, None))
         self.assertEqual(nine["slopbot"]["headline"], "Slopbot review complete — no finding")
         self.assertEqual({s["number"] for s in out["submissions"]}, {9, 7})
@@ -241,6 +250,27 @@ class SubmissionTest(Scratch):
         self.assertEqual([c["id"] for c in out["slopbot"]], [1, 3])
         self.assertLessEqual(len(out["body"]), 4001)
         self.assertFalse(out["made_via_slopcash"])
+
+    def test_the_single_submissions_own_fields_read_exactly(self):
+        # The single-submission path pins its own reads: a base ref sent
+        # as a number, a mergeable state sent as a bool, a head sha sent
+        # as a number, a draft sent as a word, counts sent as a word, a
+        # bool or a negative, and a Slopbot updated_at sent as a number
+        # all read as absent (the counts fall back to the files read),
+        # beside the well-formed reading the gate-facts test pins.
+        doctored = {**pull(7, "ana", "gate", "body", additions=230, deletions=20, changed_files=3),
+                    "base": {"ref": 5}, "mergeable_state": True, "head": {"sha": 123, "ref": "fix-7"},
+                    "draft": "yes", "changed_files": "3", "additions": True, "deletions": -1}  # fmt: skip
+        self.gh.route("GET", f"/repos/{REPO}/pulls/7", doctored)
+        self.gh.route("GET", f"/repos/{REPO}/issues/7/comments", [
+            {**comment(3, SLOPBOT, SLOPBOT_REVIEW), "updated_at": 5}])  # fmt: skip
+        out = reads.submission(7, None)
+        self.assertEqual((out["base"], out["mergeable_state"], out["head_sha"]), (None, None, None))
+        self.assertEqual((out["draft"], out["checks"]["state"]), (False, "none"))
+        self.assertEqual((out["changed_files"], out["additions"], out["deletions"]), (3, None, None))
+        self.assertEqual(out["total_changed_lines"], 250)
+        self.assertEqual(out["slopbot"][0]["updated_at"], None)
+        self.assertEqual(out["slopbot"][0]["headline"], "Slopbot review complete — no finding")
 
     def test_a_repository_the_project_does_not_list_is_refused(self):
         with self.assertRaises(hand.HandError):

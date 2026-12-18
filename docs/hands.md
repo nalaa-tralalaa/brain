@@ -1547,10 +1547,13 @@ because slop.cash has none by design. Reads are public. `GITHUB_TOKEN` is
 optional, only raises GitHub's read rate limit, and is sent only to
 `api.github.com`. Posting a review comment on GitHub stays with
 `hands/gh comment`. Submission fields read exactly: a title, author,
-state, timestamp, URL, base ref or mergeable state GitHub sent as
-something other than text, a submission number or Slopbot comment id
-sent as anything but a positive integer, reads as `null` (absent)
-rather than as the value it is not.
+state, timestamp, URL, base ref, mergeable state or head sha GitHub
+sent as something other than text, a submission number or Slopbot
+comment id sent as anything but a positive integer, a changed-file or
+line count sent as anything but a non-negative integer, reads as
+`null` (absent) rather than as the value it is not; text GitHub sent
+empty reads as empty text, draft and merged read true only as sent
+`true`, and a count that reads absent falls back to the files read.
 
 | Verb | | Does |
 |---|---|---|
