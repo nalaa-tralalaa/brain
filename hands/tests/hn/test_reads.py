@@ -78,6 +78,25 @@ class ItemTest(Scratch):
             "link": "https://news.ycombinator.com/item?id=5",
         })
 
+    def test_a_count_that_is_not_a_plain_integer_is_left_out_not_passed_on(self):
+        # An Infinity the JSON parser accepted, a word, a float, a
+        # negative reply count, a stamp past int64: passed through raw
+        # each would leave in the JSON a reader parses (an Infinity
+        # token no strict parser accepts, a word in a numeric field).
+        # Each is omitted instead, as an absent field already is; a
+        # negative score is a measured reading and stays.
+        self.items(story(8, score=float("inf"), descendants="12", time=10**30),
+                   comment(9, 8, "floaty", score=12.9, time="soon"),
+                   comment(10, 8, "downvoted", score=-3))
+        got = reads.item("8")["item"]
+        self.assertNotIn("score", got)
+        self.assertNotIn("descendants", got)
+        self.assertNotIn("time", got)
+        got = reads.item("9")["item"]
+        self.assertNotIn("score", got)
+        self.assertNotIn("time", got)
+        self.assertEqual(reads.item("10")["item"]["score"], -3)
+
     def test_a_missing_or_deleted_item_is_an_error(self):
         self.hn.route("GET", "/v0/item/404.json", None)
         self.items({"id": 2, "deleted": True}, story(3, dead=True))
@@ -203,6 +222,23 @@ class UserAndSearchTest(Scratch):
             reads.search("x", None, 5, days=0)
         with self.assertRaises(hand.HandError):
             reads.search("x", None, 5, days=31)
+
+    def test_a_search_hit_count_that_is_not_a_plain_integer_is_left_out(self):
+        # The same reading on Algolia's side: a NaN points, a bool
+        # comment count, and a stamp past int64 are omitted, never
+        # passed on into the search JSON (hands/listen reads its
+        # `time` from here as an item's `at`).
+        self.hn.route("GET", "/api/v1/search", {"hits": [
+            {"objectID": "11", "_tags": ["story"], "title": "x", "points": float("nan"),
+             "num_comments": True, "created_at_i": 10**30},
+            {"objectID": "12", "_tags": ["comment"], "comment_text": "y", "points": -2,
+             "num_comments": 3, "created_at_i": int(T0 - HOUR)},
+        ]})
+        got = reads.search("counts", None, 5)["results"]
+        self.assertNotIn("points", got[0])
+        self.assertNotIn("num_comments", got[0])
+        self.assertNotIn("time", got[0])
+        self.assertEqual((got[1]["points"], got[1]["num_comments"], got[1]["time"]), (-2, 3, int(T0 - HOUR)))
 
     def test_a_search_hit_with_a_superscript_id_is_kept_as_text(self):
         # "²".isdigit() is True but int("²") raises ValueError; a malformed

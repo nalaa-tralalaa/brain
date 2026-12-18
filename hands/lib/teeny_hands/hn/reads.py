@@ -119,12 +119,47 @@ def kids(item: Mapping[str, Any]) -> list[int]:
     return out
 
 
+def _plain_int(value: Any, *, nonnegative: bool = False) -> int | None:
+    """A count as the plain integer HN sends, within what a JSON reader
+    and an int64 hold, or None when the answer sent no such reading.
+    Anything else -- a float, a bool, a word, an Infinity or NaN the
+    JSON parser accepted, a count past 2**63 -- is unreadable: passed
+    through raw it would leave this module inside the JSON a reader
+    parses (an `Infinity` token no strict parser accepts, a word in a
+    numeric field), so the field is omitted instead, as an absent one
+    already is. A score may be negative (a downvoted comment); a reply
+    count may not."""
+    if type(value) is not int or not (-(2**63) <= value <= 2**63 - 1):
+        return None
+    return value if value >= 0 or not nonnegative else None
+
+
+def _epoch(value: Any) -> int | None:
+    """An item's time as the epoch seconds HN sends, or None: a float,
+    a word, or a stamp past int64 is no time HN sent (`inbox._time`
+    applies the same reading, with clock slack, before filing)."""
+    return _plain_int(value, nonnegative=True)
+
+
+def _parent(value: Any) -> int | None:
+    """A comment's parent as a usable item id, or None."""
+    try:
+        return client.item_id(value)
+    except hand.HandError:
+        return None
+
+
 def shape(item: Mapping[str, Any]) -> Json:
     """An item for a reader: its text as plain text, and the page it is on."""
     out: Json = {}
-    for key in ("id", "type", "by", "time", "title", "url", "score", "descendants", "parent"):
+    for key in ("id", "type", "by", "title", "url"):
         if item.get(key) not in (None, ""):
             out[key] = item[key]
+    for key, reading in (("time", _epoch(item.get("time"))), ("score", _plain_int(item.get("score"))),
+                         ("descendants", _plain_int(item.get("descendants"), nonnegative=True)),
+                         ("parent", _parent(item.get("parent")))):
+        if reading is not None:
+            out[key] = reading
     clean = kids(item)
     if clean:
         out["kids"] = clean
@@ -202,7 +237,10 @@ def thread(value: Any, depth: int = 3, max_items: int = 30, api: RestApi | None 
     found, truncated = walk(root, depth, Budget(max_items), lambda i: raw_item(i, api))
     comments = []
     for got, level in found:
-        entry: Json = {k: got[k] for k in ("id", "by", "time", "parent") if k in got}
+        entry: Json = {k: got[k] for k in ("id", "by") if k in got}
+        for key, reading in (("time", _epoch(got.get("time"))), ("parent", _parent(got.get("parent")))):
+            if reading is not None:
+                entry[key] = reading
         entry["depth"] = level
         entry["text"] = _clip(plain(got.get("text")))
         comments.append(entry)
@@ -241,7 +279,10 @@ def user(name: str, api: RestApi | None = None) -> Json:
     if not isinstance(got, Mapping):
         raise hand.HandError(f"no Hacker News user {name}")
     ids = submitted_ids(got)
-    out: Json = {k: got[k] for k in ("id", "created", "karma") if k in got}
+    out: Json = {k: got[k] for k in ("id",) if k in got}
+    for key, reading in (("created", _epoch(got.get("created"))), ("karma", _plain_int(got.get("karma")))):
+        if reading is not None:
+            out[key] = reading
     out["submitted"] = len(ids)
     out["recent"] = sorted(ids, reverse=True)[:USER_RECENT]
     if got.get("about"):
@@ -255,10 +296,14 @@ def _hit(hit: Mapping[str, Any]) -> Json:
     kind = next((t for t in tags if t in ("story", "comment", "poll", "job")), None)
     if kind:
         out["type"] = kind
-    for key, name in (("title", "title"), ("url", "url"), ("author", "by"), ("points", "points"),
-                      ("num_comments", "num_comments"), ("created_at_i", "time")):
+    for key, name in (("title", "title"), ("url", "url"), ("author", "by")):
         if hit.get(key) not in (None, ""):
             out[name] = hit[key]
+    for name, reading in (("points", _plain_int(hit.get("points"))),
+                          ("num_comments", _plain_int(hit.get("num_comments"), nonnegative=True)),
+                          ("time", _epoch(hit.get("created_at_i")))):
+        if reading is not None:
+            out[name] = reading
     text = plain(hit.get("story_text") or hit.get("comment_text"))
     if text:
         out["text"] = _clip(text)
