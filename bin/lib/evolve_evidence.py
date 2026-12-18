@@ -156,10 +156,12 @@ def x_outcomes(db: Ledgers, since: float, now: float) -> Json | None:
                   key=lambda r: (-r["people"], -r["replies"], -((r.get("x_counted") or {}).get("likes") or 0)))
 
     def engagement_unknown(r: Json) -> bool:
-        # X counted the post but sent none of likes, reposts or quotes:
-        # whether it drew anyone is unknown, not nobody.
+        # X counted the post but left one of likes, reposts or quotes
+        # unsent: whether it drew anyone is unknown, not nobody, even
+        # when the counters it did send are measured zeros. A known
+        # positive counter still drew people (drew_people runs first).
         c = r.get("x_counted")
-        return c is not None and all(c.get(k) is None for k in ("likes", "reposts", "quotes"))
+        return c is not None and any(c.get(k) is None for k in ("likes", "reposts", "quotes"))
 
     nobody = [r for r in rated if not drew_people(r) and not engagement_unknown(r) and r["settled"]]
     answered, silent = [], []
@@ -192,10 +194,14 @@ def _x_counted(db: Ledgers) -> dict[str, Json]:
     no numbers is a post X no longer has and does not govern; a partial
     row (a counter X did not send) governs with that counter unknown,
     so a known repost or quote count is never discarded for a missing
-    like count."""
+    like count. Measured means any of the six stored counters, the
+    board's own predicate: a later row carrying only replies or
+    bookmarks governs too, so an earlier positive count is never
+    revived as current evidence."""
     rows = db.rows("SELECT post_id, likes, reposts, quotes, impressions FROM x_post_metrics m WHERE checkpoint = "
                    "(SELECT max(checkpoint) FROM x_post_metrics WHERE post_id = m.post_id AND "
-                   "(likes IS NOT NULL OR reposts IS NOT NULL OR quotes IS NOT NULL OR impressions IS NOT NULL))")
+                   "(likes IS NOT NULL OR replies IS NOT NULL OR reposts IS NOT NULL OR quotes IS NOT NULL "
+                   "OR impressions IS NOT NULL OR bookmarks IS NOT NULL))")
     return {r["post_id"]: {k: r[k] for k in X_COUNTERS} for r in rows}
 
 

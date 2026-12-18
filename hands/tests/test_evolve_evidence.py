@@ -284,6 +284,36 @@ class Outcomes(unittest.TestCase):
         self.assertEqual(posts["drew_nobody"], 0)
         self.assertEqual(posts["drew_people"], 1)
 
+    def test_partial_zero_engagement_is_unknown_not_nobody(self):
+        # p2's checkpoint measured reposts and quotes as 0 but X sent no
+        # like count: the unknown counter could still hide people, so
+        # the post is neither drew_people nor drew_nobody.
+        conn = sqlite3.connect(self.db)
+        conn.execute("INSERT INTO x_post_metrics (post_id, checkpoint, at, likes, replies, reposts, quotes, impressions) "
+                     "VALUES ('p2', 72, ?, NULL, 0, 0, 0, 300)", (NOW - DAY,))
+        conn.commit()
+        conn.close()
+        posts = self.outcomes()["x"]["posts"]
+        self.assertEqual(posts["drew_nobody"], 0)
+        self.assertEqual(posts["drew_people"], 1)
+        self.assertEqual([p["text"] for p in posts["best"]], ["gm tiny humans, what are you building today?"])
+
+    def test_a_bookmarks_only_checkpoint_governs_over_stale_likes(self):
+        # p2 was liked at 24h; at 72h X sent only bookmarks. The later
+        # row is the measurement (the board's predicate counts all six
+        # counters), so the stale likes no longer make it drew_people,
+        # and the unknown counters keep it out of drew_nobody too.
+        conn = sqlite3.connect(self.db)
+        conn.execute("INSERT INTO x_post_metrics (post_id, checkpoint, at, likes, replies, reposts, quotes, impressions, bookmarks) "
+                     "VALUES ('p2', 24, ?, 4, 0, 0, 0, 200, 0)", (NOW - 2 * DAY,))
+        conn.execute("INSERT INTO x_post_metrics (post_id, checkpoint, at, likes, replies, reposts, quotes, impressions, bookmarks) "
+                     "VALUES ('p2', 72, ?, NULL, NULL, NULL, NULL, NULL, 1)", (NOW - DAY,))
+        conn.commit()
+        conn.close()
+        posts = self.outcomes()["x"]["posts"]
+        self.assertEqual(posts["drew_nobody"], 0)
+        self.assertEqual(posts["drew_people"], 1)
+
     def test_strangers_words_are_never_quoted(self):
         self.assertNotIn("STRANGER", json.dumps(self.outcomes()))
 

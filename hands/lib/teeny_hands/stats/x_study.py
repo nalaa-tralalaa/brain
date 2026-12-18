@@ -2,11 +2,17 @@
 "x: what worked and what flopped"): the Moltbook study's counterpart.
 
 Teeny's own X writes over 7 and 14 days, each with its latest measured row
-(`board.x_writes`), grouped by kind and producer and, for originals, by
+(`board.x_measured`), grouped by kind and producer and, for originals, by
 format: how many were measured, the average impressions and the average
 engagements (likes + replies + reposts + quotes). Then the best and worst
 originals of the 14 days with their words clipped, and who the replies
 reached: how many accounts, and the regulars (answered on two days or more).
+
+Impressions and reply reach read every measured write: a reply whose
+governing row left an engagement counter unknown still carries the
+impressions X sent and the account it answered. Engagement averages and
+the best/worst ranking read only writes with a result, since an unknown
+counter is not a zero to average or rank.
 
 Counted in code from the ledger; nothing here is a model's number. Until
 2026-11-23 the dream saw Moltbook's results by format but nothing of X's,
@@ -47,9 +53,11 @@ def _avg(values: list[float]) -> int | float:
 
 
 def _writes(conn: sqlite3.Connection, since: float, until: float) -> list[Json]:
-    """board.x_writes in [since, until) with each write's producer and, for a
-    reply, the account it answered (from x_mentions), when the ledger has them."""
-    writes = board.x_writes(conn, since, until)
+    """board.x_measured in [since, until) with each write's producer and, for a
+    reply, the account it answered (from x_mentions), when the ledger has them.
+    Measured, not result-bearing only: views and reply reach are evidence a
+    result-unknown write still carries."""
+    writes = board.x_measured(conn, since, until)
     if not writes:
         return []
     cols = {r[1] for r in conn.execute("PRAGMA table_info(x_posts)")}
@@ -64,17 +72,26 @@ def _writes(conn: sqlite3.Connection, since: float, until: float) -> list[Json]:
     return writes
 
 
+def _eng(writes: Iterable[Json]) -> list[float]:
+    """The engagement results a group actually measured: a write whose
+    governing row left a counter unknown has no result to average."""
+    return [float(w["result"]) for w in writes if "result" in w]
+
+
 def _group_line(label: str, writes: list[Json]) -> str:
     views = [float(w["views"]) for w in writes if "views" in w]
+    eng = _eng(writes)
     return (f"{label} n={len(writes)} avg views {_avg(views) if views else '-'}"
-            f" eng {_avg([float(w['result']) for w in writes])}")
+            f" eng {_avg(eng) if eng else '-'}")
 
 
 def _groups(writes: Iterable[Json], key) -> list[tuple[str, list[Json]]]:
     out: dict[str, list[Json]] = {}
     for w in writes:
         out.setdefault(key(w), []).append(w)
-    return sorted(out.items(), key=lambda kv: -_avg([float(w["result"]) for w in kv[1]]))
+    # Best engagement first; a group with no measured result ranks last,
+    # never as a measured zero.
+    return sorted(out.items(), key=lambda kv: (0, -_avg(_eng(kv[1]))) if _eng(kv[1]) else (1, 0))
 
 
 def _spread(groups: list, most: int = GROUPS_SHOWN) -> list:
@@ -132,7 +149,10 @@ def summary_lines(got: Json | None = None) -> list[str]:
         lines.append(f"X replies, last {min(WINDOWS)}d: {len(replies)} measured to {len(days_of)} accounts;"
                      f" {len(regulars)} regulars (answered on 2+ days)" + (f": {shown}" if shown else ""))
     longest = windows.get(max(WINDOWS)) or []
-    originals = sorted((w for w in longest if w["kind"] in ORIGINALS), key=lambda w: (-w["result"], -w.get("views", 0)))
+    # Best and worst rank engagement, so only originals with a result:
+    # a result-unknown original still counted toward views above.
+    originals = sorted((w for w in longest if w["kind"] in ORIGINALS and "result" in w),
+                       key=lambda w: (-w["result"], -w.get("views", 0)))
     if originals:
         lines += [f"X best original, last {max(WINDOWS)}d: {_post_line(w)}" for w in originals[:TOP]]
         worst = [w for w in reversed(originals) if w not in originals[:TOP]][:TOP]

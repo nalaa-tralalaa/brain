@@ -4101,6 +4101,20 @@ is scored is not Teeny's to change.
 | `list [--status open\|concluded\|all] [--limit N]` | R | The experiments, newest first, open ones by default, each open one with its numbers as of now (computed, not stored) and `due`. |
 | `lessons [--max N]` | R | The concluded experiments' lessons, newest first (10, at most 20), with verdict and numbers. |
 
+**Partial checkpoints.** An X write is read at its newest checkpoint row
+that measured at least one counter (the board's rule, under `stats`). A
+counter that row did not send is unknown, never a measured 0, and the
+metric decides what that write contributes. A `views` experiment samples
+the impressions the governing row measured, including on a write whose
+engagement result is unknown: impressions X sent are evidence even when
+a like count went unsent. A `result` experiment samples only writes whose
+governing row measured likes, replies, reposts and quotes; a write with
+one of those unknown has no result yet and stays `pending` (written but
+not measured on the metric), exactly like a write still waiting for its
+first row, until a later checkpoint measures them all. The baseline
+reads the same way, so an unknown result is never averaged as a zero on
+either side.
+
 Who calls it: the mind's `propose_experiment` and `conclude_experiment`
 intents (`MIND_EXPERIMENTS_PER_DAY`, default 2, at most 5;
 `MIND_CONCLUSIONS_PER_DAY`, default 5, at most 10; 0 turns either off), the

@@ -124,6 +124,29 @@ class XStudyTest(unittest.TestCase):
         self.assertEqual(shown["format"], "show")
         self.assertEqual(x_metrics.listing(7, "show")["metrics"], [])
 
+    def test_a_result_unknown_write_still_counts_views_and_reply_reach(self):
+        # A governing row that left likes unsent gives the write no
+        # engagement result, but its impressions and, for a reply, the
+        # account it answered are measured evidence: they count toward
+        # avg views and reply reach, never toward an engagement average
+        # or the best/worst ranking.
+        now = T0 + 10 * DAY
+        self.post("1", 10, 100, now - DAY, fmt="post")
+        self.post("px", 0, 900, now - DAY, fmt="post")
+        self.post("r1", 0, 10, now - DAY, kind="reply", to="ana")
+        self.post("r2", 0, 40, now - 2 * DAY, kind="reply", to="ana")
+        self.post("r3", 0, 60, now - DAY, kind="reply", to="bo")
+        self.conn.execute("UPDATE x_post_metrics SET likes = NULL WHERE post_id IN ('px', 'r2', 'r3')")
+        self.conn.commit()
+        lines = x_study.summary_lines()
+        text = "\n".join(lines)
+        self.assertIn("X by kind/producer, last 7d: post/legacy n=2 avg views 500 eng 11", text)
+        self.assertIn("X by kind/producer, last 7d: reply/legacy n=3 avg views 36.7 eng 1", text)
+        self.assertIn("X replies, last 7d: 3 measured to 2 accounts; 1 regulars (answered on 2+ days): @ana", text)
+        best = [l for l in lines if l.startswith("X best original")]
+        self.assertEqual(len(best), 1)
+        self.assertIn('"words of 1"', best[0])
+
     def test_nothing_measured_is_no_lines(self):
         self.assertEqual(x_study.summary_lines(), [])
 
