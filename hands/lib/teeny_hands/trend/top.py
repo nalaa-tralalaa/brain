@@ -163,6 +163,25 @@ def _keep(key: str, answer: Json) -> None:
         old.unlink(missing_ok=True)
 
 
+def _beats(story: Json, have: Json) -> bool:
+    """True when STORY should replace HAVE for one cluster: a measured
+    score (zero included) beats an unread one, and between measured
+    scores the higher wins. A story whose Digg Score could not be read
+    carries no `score` at all (`story_row`): unknown, not zero, so it
+    must not tie a measured zero and win by arriving first."""
+    if "score" not in have:
+        return "score" in story
+    if "score" not in story:
+        return False
+    return story["score"] > have["score"]
+
+
+def _rank_key(story: Json) -> tuple[int, int]:
+    """Measured scores first, highest first; a story with no readable
+    score last, below a measured zero rather than tied with it."""
+    return (0, -story["score"]) if "score" in story else (1, 0)
+
+
 def top(slot: str | None, limit: int, leading: int, most_posts: int, fresh: bool = False) -> Json:
     """The AI and tech leaderboards (LIMIT each), merged by Digg Score with a
     story on both kept once, and the first MOST_POSTS X posts of each of the
@@ -199,13 +218,13 @@ def top(slot: str | None, limit: int, leading: int, most_posts: int, fresh: bool
                 dropped += 1
                 continue
             have = stories.get(story["cluster"])
-            if have is None or story.get("score", 0) > have.get("score", 0):
+            if have is None or _beats(story, have):
                 stories[story["cluster"]] = story
     if not stories:
         reason = reasons[0] if reasons and len(set(reasons)) == 1 else ("failed" if reasons else "empty")
         words = "; ".join(u["error"] for u in unavailable) or "Digg listed no story"
         raise hand.HandError(f"no story could be read: {words}", reason=reason, unavailable=unavailable)
-    ranked = sorted(stories.values(), key=lambda s: -s.get("score", 0))
+    ranked = sorted(stories.values(), key=_rank_key)
     for story in ranked[:leading]:
         try:
             story["posts"], lost = x_posts(story["cluster"], most_posts)

@@ -34,6 +34,29 @@ class TopTest(Scratch):
         self.assertEqual(got["stories"][0]["cluster"], cluster(1))
         self.assertEqual((got["unavailable"], got["cached"], got["source"]), ([], False, "digg"))
 
+    def test_a_story_whose_score_could_not_be_read_ranks_below_a_measured_zero(self):
+        # story_row leaves `score` out when Digg's diggScore is not an
+        # integer: unknown, not a measured zero. Ranking used to read the
+        # missing score as 0, so the unknown story tied the measured zero
+        # and ranked ahead of it merely by arriving first.
+        self.board("ai", row(5, "ai", 0, diggScore=None), row(6, "ai", 0), row(7, "ai", 40))
+        self.board("tech")
+        got = top.top("k", 10, 0, 3)
+        self.assertEqual([s["id"] for s in got["stories"]], ["s7", "s6", "s5"])
+        self.assertNotIn("score", got["stories"][2])
+        self.assertEqual(got["stories"][1]["score"], 0)
+
+    def test_a_measured_zero_replaces_an_unread_score_for_one_story(self):
+        # The same cluster on two boards: the first read's score could not
+        # be read, the second measured zero. Dedupe used to keep the
+        # unread record (0 is not greater than 0), publishing the unknown
+        # over the measured one.
+        self.board("ai", row(5, "ai", 0, diggScore=None))
+        self.board("tech", row(5, "tech", 0))
+        got = top.top("k", 10, 0, 3)
+        self.assertEqual(len(got["stories"]), 1)
+        self.assertEqual((got["stories"][0]["score"], got["stories"][0]["topic"]), (0, "tech"))
+
     def test_only_the_leading_stories_carry_their_first_x_posts(self):
         got = top.top("k", 10, 2, 2)
         lead, second, third = got["stories"][:3]
