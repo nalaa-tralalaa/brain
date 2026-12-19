@@ -142,6 +142,19 @@ class ReadsTest(Scratch):
         self.assertIn("author:tiny-terminal type:pr created:>=2026-09-07", queries)
 
 
+    def test_activity_survives_search_answers_without_an_items_list(self):
+        self.gh.route("GET", "/search/issues", {"items": 7})
+        self.gh.route(
+            "GET",
+            "/search/commits",
+            {"items": [{"sha": 42, "repository": {"full_name": "a/b"},
+                        "commit": {"message": "first", "committer": {"date": "2026-09-13"}}}]},
+        )
+        out = reads.activity(7)
+        self.assertEqual((out["prs"], out["merged"]), ([], []))
+        self.assertEqual(out["commits"][0]["sha"], "")
+
+
 class FeedbackTest(Scratch):
     def test_threads_reviews_and_comments_come_back_shaped_and_clipped(self):
         long = "y" * (reads.FEEDBACK_CLIP + 50)

@@ -49,6 +49,11 @@ def contributing(owner: str, name: str, gh: GitHubApi | None = None) -> Json:
     return {"repo": f"{owner}/{name}", **cache.cached("contributing", (owner.lower(), name.lower()), fetch)}
 
 
+def _items(payload: Json) -> list:
+    items = payload.get("items")
+    return items if isinstance(items, list) else []
+
+
 def _repo_of(item: Json) -> str | None:
     url = item.get("repository_url")
     if isinstance(url, str) and "/repos/" in url:
@@ -70,13 +75,14 @@ def _pr_item(item: Json) -> Json:
 
 
 def _commit_item(item: Json) -> Json:
+    sha = item.get("sha")
     commit = item.get("commit") if isinstance(item.get("commit"), dict) else {}
     committer = commit.get("committer") if isinstance(commit.get("committer"), dict) else {}
     repository = item.get("repository") if isinstance(item.get("repository"), dict) else {}
     message = commit.get("message") if isinstance(commit.get("message"), str) else ""
     return {
         "repo": repository.get("full_name"),
-        "sha": (item.get("sha") or "")[:12],
+        "sha": sha[:12] if isinstance(sha, str) else "",
         "message": message.splitlines()[0] if message else "",
         "date": committer.get("date"),
         "html_url": item.get("html_url"),
@@ -91,9 +97,9 @@ def activity(days: int, gh: GitHubApi | None = None) -> Json:
 
     def fetch() -> Json:
         client = _gh(gh)
-        opened = client.search_issues(f"author:{me} type:pr created:>={since}", 50).get("items") or []
-        merged = client.search_issues(f"author:{me} type:pr is:merged merged:>={since}", 50).get("items") or []
-        commits = client.search_commits(f"author:{me} committer-date:>={since}", 50).get("items") or []
+        opened = _items(client.search_issues(f"author:{me} type:pr created:>={since}", 50))
+        merged = _items(client.search_issues(f"author:{me} type:pr is:merged merged:>={since}", 50))
+        commits = _items(client.search_commits(f"author:{me} committer-date:>={since}", 50))
         return {
             "prs": [_pr_item(i) for i in opened if isinstance(i, dict)],
             "merged": [_pr_item(i) for i in merged if isinstance(i, dict)],
