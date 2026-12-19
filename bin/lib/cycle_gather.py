@@ -441,6 +441,21 @@ def _latest_outcome(entry: Json) -> Json | None:
     return max(scored, key=lambda kv: kv[0])[1] if scored else None
 
 
+def _issue_number(value: Any) -> int | None:
+    """A filed issue's number as a plain count, or None: the int GitHub
+    gave it, or that int written in plain ASCII digits. Anything else (a
+    word, a float, a bool) names no issue a grade could be looked up for."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value if value >= 1 else None
+    if isinstance(value, str):
+        text = value.strip().lstrip("#")
+        if text.isascii() and text.isdigit() and len(text) <= 19:
+            return int(text) or None
+    return None
+
+
 def tried_before(state: Path, today: str) -> Json:
     """What I already tried: each earlier cycle's issues with the verdict the
     cycles after it gave them, and bin/evolve's changes that failed
@@ -459,16 +474,21 @@ def tried_before(state: Path, today: str) -> Json:
             filed = json.loads((day / "filed.json").read_text())
         except (OSError, ValueError, RecursionError):
             continue
-        for item in filed.get("issues") or []:
-            n = item.get("number")
-            if not n:
+        # A filed.json that is not an object of issue objects, or an issue
+        # whose number is not a plain count, is torn data to skip, like the
+        # scorecard rows _scorecard skips: it must not lose the whole
+        # section, and a float or bool number must not borrow the grade of
+        # the issue int() would round it to.
+        for item in (filed.get("issues") or []) if isinstance(filed, dict) else []:
+            n = _issue_number(item.get("number")) if isinstance(item, dict) else None
+            if n is None:
                 continue
             metric = item.get("metric") if isinstance(item.get("metric"), dict) else {}
             issues.append({"issue": n, "cycle": day.name, "title": _short(item.get("title"), MAX_TRIED_CHARS),
                            "frozen": bool(item.get("frozen")),
                            "metric": {k: _short(metric.get(k), 160) for k in ("name", "baseline", "target")
                                       if metric.get(k)},
-                           **(grades.get(int(n)) or {"verdict": "ungraded"})})
+                           **(grades.get(n) or {"verdict": "ungraded"})})
     entries: dict[str, Json] = {}
     try:
         with open(state / "evolve" / "archive.jsonl", encoding="utf-8") as fh:

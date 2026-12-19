@@ -213,6 +213,31 @@ class TriedBeforeTest(Tmp):
         by = {i["issue"]: i for i in got["cycle_issues"]}
         self.assertEqual(sorted(by), [690])
 
+    def test_a_filed_issue_whose_number_is_not_a_plain_count_is_skipped_not_a_crash(self):
+        # filed.json is read back a cycle later: a torn one can name an
+        # issue by a word, a float or a bool, carry an item that is not an
+        # object, or not be an object itself. int() on those crashed
+        # tried_before (or borrowed issue 690's grade for 690.7), losing
+        # the whole section; each is skipped like a torn scorecard row,
+        # and a number written in plain digits still names its issue.
+        self.day("2026-11-29", filed_json={"issues": [{"number": 690, "title": "Cap mention age"},
+                                                       {"number": "691", "title": "Add a gm catch-up"},
+                                                       {"number": "abc", "title": "a word"},
+                                                       {"number": "²", "title": "a superscript"},
+                                                       {"number": 690.7, "title": "a float"},
+                                                       {"number": True, "title": "a bool"},
+                                                       {"number": [692], "title": "a list"},
+                                                       "693"]},
+                 plan_json={"scorecard": [{"issue": 690, "verdict": "no-effect", "by": "a person",
+                                           "note": "merged, the metric did not move"}]})
+        self.day("2026-11-30", filed_json=[{"number": 700, "title": "not an object"}])
+        self.day("2026-12-01", filed_json={"issues": {"number": 701, "title": "not a list"}})
+        got = cycle_gather.tried_before(self.state, "2026-12-02")
+        by = {i["issue"]: i for i in got["cycle_issues"]}
+        self.assertEqual(sorted(by), [690, 691])
+        self.assertEqual(by[690]["verdict"], "no-effect")
+        self.assertEqual(by[691]["verdict"], "ungraded")
+
     def test_a_scorecard_nested_too_deeply_is_skipped_not_a_crash(self):
         deep = "[" * 20000 + "]" * 20000
         self.day("2026-11-29", filed_json={"issues": [{"number": 690, "title": "Cap mention age"}]},
