@@ -566,8 +566,13 @@ def _j_of(record: Any) -> float | None:
         return None
     for key in ("J", "j", "score"):
         value = record.get(key)
-        if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value):
-            return float(value)
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            try:
+                number = float(value)
+            except OverflowError:
+                continue
+            if math.isfinite(number):
+                return number
     return None
 
 
@@ -575,7 +580,13 @@ def _when_of(record: Mapping[str, Any]) -> float | None:
     for key in ("at", "date", "day", "ts", "time"):
         value = record.get(key)
         if isinstance(value, (int, float)) and not isinstance(value, bool):
-            return float(value) / (1000 if value > 1e11 else 1)
+            try:
+                number = float(value)
+            except OverflowError:
+                continue
+            if not math.isfinite(number):
+                continue
+            return number / (1000 if number > 1e11 else 1)
         if isinstance(value, str) and value:
             text = value.strip().replace("Z", "+00:00")
             try:

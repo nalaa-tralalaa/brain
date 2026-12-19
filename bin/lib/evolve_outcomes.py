@@ -394,7 +394,13 @@ class Sources:
 
 def _epoch(value: Any) -> float | None:
     if isinstance(value, (int, float)) and not isinstance(value, bool):
-        return float(value) / (1000 if value > 1e11 else 1)
+        try:
+            number = float(value)
+        except OverflowError:
+            return None
+        if not math.isfinite(number):
+            return None
+        return number / (1000 if number > 1e11 else 1)
     if isinstance(value, str) and value:
         try:
             when = dt.datetime.fromisoformat(value.strip().replace("Z", "+00:00"))

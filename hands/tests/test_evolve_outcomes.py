@@ -124,6 +124,41 @@ class RunLogLinesThatDoNotParse(unittest.TestCase):
         self.assertEqual(sorted(eo.read_archive(self.path)), ["g1\ufffd"])
 
 
+class EpochReadersOnTornNumbers(unittest.TestCase):
+    """evolve._when_of, evolve._j_of, evolve_outcomes._epoch: a torn
+    record's number is no time and no score, never a crash. JSON reads a
+    400-digit integer as an int past float range (float() and even
+    math.isfinite raise OverflowError on it) and 1e999 as infinity; the
+    run logs these readers score are read back on every scoring, so one
+    torn `at` must not take the scoring down."""
+
+    def test_a_huge_integer_is_no_time_not_a_crash(self):
+        self.assertIsNone(eo._epoch(10**400))
+        self.assertIsNone(evolve._when_of({"at": 10**400}))
+        self.assertIsNone(evolve._j_of({"J": 10**400}))
+
+    def test_a_non_finite_number_is_no_time_not_infinity(self):
+        for value in (json.loads("1e999"), float("-inf"), float("nan")):
+            self.assertIsNone(eo._epoch(value))
+            self.assertIsNone(evolve._when_of({"at": value}))
+            self.assertIsNone(evolve._j_of({"J": value}))
+
+    def test_a_torn_at_falls_through_to_the_next_key(self):
+        self.assertEqual(evolve._when_of({"at": 10**400, "date": "2026-12-19"}),
+                         evolve._when_of({"date": "2026-12-19"}))
+        self.assertEqual(evolve._j_of({"J": float("inf"), "score": 3}), 3.0)
+
+    def test_sound_numbers_read_as_before(self):
+        self.assertEqual(eo._epoch(1765000000), 1765000000.0)
+        self.assertEqual(eo._epoch(1765000000000), 1765000000.0)
+        self.assertEqual(evolve._when_of({"at": 1765000000000}), 1765000000.0)
+        self.assertEqual(evolve._when_of({"at": "2026-12-19T06:00:00Z"}),
+                         evolve._when_of({"at": "2026-12-19T06:00:00+00:00"}))
+        self.assertEqual(evolve._j_of({"J": 0.75}), 0.75)
+        self.assertIsNone(eo._epoch(True))
+        self.assertIsNone(evolve._when_of({"at": "soon"}))
+
+
 class Validate(unittest.TestCase):
     """A check is closed and validated in code at proposal time: what the
     code cannot count is sent back to the proposer, never stored."""
