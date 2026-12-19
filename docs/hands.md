@@ -1571,6 +1571,18 @@ in argv, the environment, a file, stdout, a log or an error. That is why these
 verbs belong to the operator and never to an agent. Reads are cached in
 `slopcash_cache`.
 
+**Refusals.** A slop.cash refusal is read by its code exactly: the body's
+`error` field counts only when it is the lowercase snake_case token
+slop.cash sends (at most 64 characters); a sentence, an empty string or a
+value with a second line after a newline is no code, and a well-shaped code
+this hand does not know still reads as itself. With a code, the refusal is
+one line: `slop.cash refused: <code>`, the server's own message in
+parentheses when it sent one (whitespace runs collapsed to single spaces,
+clipped to 200 characters, so a forged second line cannot start a line of
+the refusal), and what to do about that code when the hand knows it.
+Without a code, the transport's error stands instead, likewise collapsed
+to one line, keeping its `slop.cash answered <status>:` prefix.
+
 ## `mail`: the only holder of the AgentMail key
 
 Teeny's inbox (`AGENTMAIL_INBOX`) is on AgentMail (`https://api.agentmail.to/v0`,
