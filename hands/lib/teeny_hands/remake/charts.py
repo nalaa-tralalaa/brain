@@ -256,9 +256,15 @@ def _ranked(candidates: list[Json]) -> list[Json]:
     best: dict[str, Json] = {}
     for c in candidates:
         have = best.get(c["id"])
-        if have is None or (c["views"] or 0) > (have["views"] or 0):
+        # A count I could not read is unknown, not a measured zero: a
+        # measured count replaces an unknown one for the same video, and
+        # an unknown one never replaces a measured one.
+        if have is None or (c["views"] is not None and (have["views"] is None or c["views"] > have["views"])):
             best[c["id"]] = c
-    ordered = sorted(best.values(), key=lambda c: -(c["views"] or 0))
+    # Unknown views rank below every measured count, zero included:
+    # tied at zero, an unknown count took a measured one's place in
+    # the kept candidates merely by arriving first.
+    ordered = sorted(best.values(), key=lambda c: (c["views"] is None, -(c["views"] or 0)))
     return [{**{k: v for k, v in c.items() if k not in ("video_id", "live", "news", "restricted")}, "rank": n}
             for n, c in enumerate(ordered, 1)]
 

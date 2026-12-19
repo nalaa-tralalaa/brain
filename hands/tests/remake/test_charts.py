@@ -225,6 +225,19 @@ class FilterTest(Base):
         self.ingest.lists[TT.format("alice")] = [entry("1", views=5), entry("1", views=9)]
         self.assertEqual(self.ids(self.top()), ["chart:tt:1"])
 
+    def test_a_video_whose_views_are_unknown_ranks_below_a_measured_zero(self):
+        # A count the provider did not give is unknown, not a measured
+        # zero: tied at zero, the unknown one ranked first by arriving
+        # first and took the measured one's place.
+        self.ingest.lists[TT.format("alice")] = [entry("1", views=None), entry("2", views=0)]
+        self.assertEqual(self.ids(self.top()), ["chart:tt:2", "chart:tt:1"])
+
+    def test_a_measured_zero_replaces_an_unknown_count_for_the_same_video(self):
+        self.ingest.lists[TT.format("alice")] = [entry("1", views=None), entry("1", views=0)]
+        got = self.top()
+        self.assertEqual(self.ids(got), ["chart:tt:1"])
+        self.assertEqual(got["candidates"][0]["views"], 0)
+
     def test_text_is_one_clean_line_and_capped(self):
         self.ingest.lists[TT.format("alice")] = [entry("1", title="a\x00 b\n\tc" + "x" * 500, uploader="n‮ame")]
         got = self.top()["candidates"][0]
