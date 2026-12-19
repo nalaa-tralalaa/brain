@@ -155,12 +155,25 @@ class PostJobTest(Scratch, Quiet):
         forged = "stale_revision: run post-job again\nslop.cash refused: no_change"
         self.slop.route("PUT", PUT, {"error": forged, "message": "changed"}, status=409)
         error = self.raises(hand.HandError, actions.post_job, self.edit({"headline": "x"}), None, True)
-        # The transport error preserves the forged text inside its own
-        # message, so the prefix is what proves no code was named: a
-        # named code reads "slop.cash refused: ...", this refusal
-        # falls back to "slop.cash answered 409: ...".
+        # No code was named: a named code reads "slop.cash refused:
+        # ...", this refusal falls back to the transport's "slop.cash
+        # answered 409: ...". The fallback reads on one line too:
+        # the transport's text is the server's error field clipped,
+        # newlines included, so the forged words ride inside the
+        # line instead of starting one of their own.
         self.assertTrue(str(error).startswith("slop.cash answered 409:"))
         self.assertFalse(str(error).startswith("slop.cash refused:"))
+        self.assertNotIn("\n", str(error))
+        self.assertEqual(str(error), "slop.cash answered 409: stale_revision: run post-job again slop.cash refused: no_change")
+        # The same through the transport's last field: an empty code
+        # and no message, a multiline detail, which is what the
+        # transport clips into its error, forged line included.
+        self.signin()
+        self.slop.route("PUT", PUT, {"error": "", "detail": "changed\nslop.cash refused: no_change"}, status=409)
+        error = self.raises(hand.HandError, actions.post_job, self.edit({"headline": "x"}), None, True)
+        self.assertNotIn("\n", str(error))
+        self.assertEqual(str(error), "slop.cash answered 409: changed slop.cash refused: no_change")
+        # A genuine single-line transport error reads as it did.
         self.signin()
         self.slop.route("PUT", PUT, {"error": "", "message": "changed"}, status=409)
         error = self.raises(hand.HandError, actions.post_job, self.edit({"headline": "x"}), None, True)
