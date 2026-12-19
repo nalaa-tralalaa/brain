@@ -1391,8 +1391,11 @@ the adult boards cannot be put in.
 
 **What leaves the hand.** A comment is HTML: it reaches a reader as plain
 text, `<br>` a new line, greentext kept, `>>123` reply links and every
-address and key-like string taken out (`teeny_hands/scrub.py`), a
-software licence key among them: a licence, product, activation,
+address and key-like string taken out (`teeny_hands/scrub.py`); an email
+with a single-label domain (`bob@localhost`) or an IP-literal domain
+(`bob@[127.0.0.1]`) is taken out too, before host scrubbing can mangle
+it, while a package version (`react@18.2.0`) is not an address and stays. A
+software licence key is among them: a licence, product, activation,
 registration, subscription, CD, game or redeem key or code, behind
 the name it goes by, named after itself or bare in its grouped
 spelling, however its groups were spaced when pasted, however

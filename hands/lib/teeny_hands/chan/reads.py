@@ -86,10 +86,10 @@ def _word_char(char: str) -> bool:
 
 
 def _take_urls(line: str, screening: bool = False) -> str:
-    """LINE with every scheme-based URL taken out whole as
-    [url], scrub's shape; the displayed reading also takes
-    an email-shaped span running straight into the scheme
-    delimiter as part of the span."""
+    """LINE with every scheme-based URL and www. link taken
+    out whole as [url], scrub's shape; the displayed reading
+    also takes an email-shaped span running straight into
+    the scheme delimiter as part of the span."""
     pieces: list[str] = []
     pos = search = 0
     while True:
@@ -141,14 +141,198 @@ def _take_urls(line: str, screening: bool = False) -> str:
         pieces.append("[url]")
         pos = search = end
     pieces.append(line[pos:])
+    return _take_www("".join(pieces))
+
+
+def _take_www(line: str) -> str:
+    """LINE with every www. link taken out whole as [url],
+    scrub's shape: prose punctuation in front of it ("...www.",
+    "(www.", "see:www.") must not hide it, a dotted label in
+    front of the www. goes with the host, and an email holding
+    a www. (bob@www.example.com, www.bob@example.com) is left
+    for _take_emails to take out whole, so the local part
+    cannot leak. Trailing prose punctuation stays."""
+    pieces: list[str] = []
+    pos = search = 0
+    lowered = line.lower()
+    while True:
+        idx = lowered.find("www.", search)
+        if idx < 0:
+            break
+        start = idx
+        while start >= 2 and line[start - 1] == ".":
+            label = start - 1
+            while label and (_word_char(line[label - 1])
+                             or line[label - 1] == "-"):
+                label -= 1
+            if label == start - 1:
+                break
+            start = label
+        end = None
+        if not start or not (_word_char(line[start - 1])
+                             or line[start - 1] in "%+@-"):
+            run = idx + 4
+            while run < len(line) and (_word_char(line[run])
+                                       or line[run] in ".%+-"):
+                run += 1
+            if run >= len(line) or line[run] != "@":
+                stop = idx + 4
+                while stop < len(line) and not line[stop].isspace():
+                    stop += 1
+                while stop > idx + 4 and line[stop - 1] in ".,;:!?)]}'\"":
+                    stop -= 1
+                if stop > idx + 4:
+                    end = stop
+        if end is None or start < pos:
+            search = idx + 4
+            continue
+        pieces.append(line[pos:start])
+        pieces.append("[url]")
+        pos = search = end
+    pieces.append(line[pos:])
     return "".join(pieces)
+
+
+_HEX = frozenset("0123456789abcdefABCDEF")
+_DIGITS = frozenset("0123456789")
+#: Single-label domains that are a package tag, not an address.
+_PACKAGE_TAGS = frozenset(
+    ("latest", "next", "beta", "rc", "canary", "alpha", "dev"))
+
+
+def _hex_group(segment: str) -> bool:
+    return 1 <= len(segment) <= 4 and all(c in _HEX for c in segment)
+
+
+def _quad(segment: str) -> bool:
+    parts = segment.split(".")
+    return len(parts) == 4 and all(
+        1 <= len(part) <= 3 and all(c in _DIGITS for c in part)
+        for part in parts)
+
+
+def _quad_tail(segment: str) -> bool:
+    """A dotted quad, or a hex group carrying the quad's last
+    three parts as scrub's pattern spells it."""
+    if _quad(segment):
+        return True
+    head, dot, rest = segment.partition(".")
+    return bool(dot) and _hex_group(head) and _quad("0." + rest)
+
+
+def _bracket_domain_end(line: str, at: int) -> int | None:
+    """The end of a bracketed IP-literal domain at AT+1
+    (bob@[127.0.0.1], bob@[::1]), or None: the brackets hold
+    word, colon, percent, hyphen and dot characters with a
+    dot or colon among them, so a bracketed non-address like
+    note@[1] stays."""
+    if at + 1 >= len(line) or line[at + 1] != "[":
+        return None
+    close = line.find("]", at + 2)
+    if close < 0:
+        return None
+    inner = line[at + 2:close]
+    if not inner or not any(c in ".:" for c in inner) or any(
+            not (_word_char(c) or c in ":%-.") for c in inner):
+        return None
+    end = close + 1
+    if end < len(line) and (_word_char(line[end]) or line[end] == "-"):
+        return None
+    return end
+
+
+def _coloned_domain_end(line: str, at: int) -> int | None:
+    """The end of a bare IPv6 domain at AT+1 (bob@::1,
+    bob@2001::1, bob@::, bob@2001:db8::192.0.2.1), or None.
+    A full form holds hex groups, a compressed form holds
+    "::" with hex on at least one side or stands alone, and
+    dots count only inside an embedded dotted quad, so a
+    sentence-ending period stays. A clock-shaped domain
+    (meet@12:34:56) is not an address."""
+    end = at + 1
+    while end < len(line) and (line[end] in _HEX or line[end] in ":."):
+        end += 1
+    run = line[at + 1:end].rstrip(".")
+    if not run:
+        return None
+    end = at + 1 + len(run)
+    if end < len(line) and (_word_char(line[end]) or line[end] == "-"):
+        return None
+    segments = run.split(":")
+
+    def _digits(segment: str, low: int, high: int) -> bool:
+        return low <= len(segment) <= high and all(
+            c in _DIGITS for c in segment)
+
+    if len(segments) >= 2 and _digits(segments[0], 1, 2) \
+            and _digits(segments[1], 2, 2) and (
+                len(segments) == 2 or (
+                    len(segments) == 3
+                    and _digits(segments[2].split(".")[0], 2, 2)
+                    and ("." not in segments[2] or _digits(
+                        segments[2].split(".", 1)[1], 1, 99)))):
+        return None   # a clock time, not an IPv6 domain
+    if "::" in run:
+        left, _, right = run.partition("::")
+        if "::" in right:
+            return None
+        if not all(_hex_group(s) for s in left.split(":") if left):
+            return None
+        right_segments = right.split(":") if right else []
+        if right_segments and (
+                not all(_hex_group(s) for s in right_segments[:-1])
+                or not (_hex_group(right_segments[-1])
+                        or _quad_tail(right_segments[-1]))):
+            return None
+        return end
+    if run.count(":") < 2:
+        return None
+    if not all(_hex_group(s) for s in segments[:-1]):
+        return None
+    if segments[-1] == "" or _hex_group(segments[-1]) \
+            or _quad_tail(segments[-1]):
+        return end
+    return None
+
+
+def _label_domain_end(line: str, at: int, domain_end: int) -> int | None:
+    """The end of a bare IPv4 or single-label domain at AT+1
+    (bob@10.0.0.5, bob@localhost), or None. A package tag is
+    not an address: react@18, react@v18, a prerelease like
+    react@18-beta and pkg@next/beta/rc/canary/alpha/dev/
+    latest stay in any case, as do a clock time (meet@5pm)
+    and a digest (nginx@sha256:abcd). A label followed by a
+    dotted suffix is a dotted attempt that failed its TLD
+    and stays whole (bob@host.123)."""
+    run = line[at + 1:domain_end].rstrip(".")
+    if not run:
+        return None
+    end = at + 1 + len(run)
+    if _quad(run):
+        return end
+    if "." in run:
+        return None
+    label = run.lower()
+    if label in _PACKAGE_TAGS:
+        return None
+    if re.fullmatch(r"\d{1,2}[ap]m", label):
+        return None
+    if re.fullmatch(r"v?\d+(?:-[\w.-]+)?", label):
+        return None
+    if re.fullmatch(r"sha\d+", label):
+        return None
+    if end < len(line) and line[end] == "." and end + 1 < len(line) \
+            and (_word_char(line[end + 1]) or line[end + 1] == "-"):
+        return None
+    return end
 
 
 def _take_emails(line: str, scrub_shape: bool = False) -> str:
     """LINE with every email address taken out whole as
-    [address]: an address is an address, and scrub takes
-    URLs, IP addresses and key-like strings but an email
-    must not leave the hand either. I scan for the "@" and
+    [address], dotted domain or not: an address is an
+    address, and scrub takes URLs, IP addresses and
+    key-like strings but an email must not leave the hand
+    either. I scan for the "@" and
     walk out over the local and domain runs instead of
     matching with a pattern, for the same reason as
     _take_urls: a pattern retries its local scan at every
@@ -188,7 +372,14 @@ def _take_emails(line: str, scrub_shape: bool = False) -> str:
         if start is not None and start >= pos:
             # The domain run's last dot that leaves a
             # letter-only ending of two or more at a word
-            # boundary, as the greedy pattern would take.
+            # boundary, as the greedy pattern would take;
+            # the ending then runs over word characters and
+            # hyphens, so a hyphenated ending goes whole
+            # (alice@secret.example-archive). The dotted
+            # domain is tried before the bare forms below,
+            # so a domain that merely starts with four
+            # numeric labels (bob@10.0.0.5..example.com)
+            # goes whole instead of leaving its suffix.
             dot = domain_end
             while True:
                 dot = line.rfind(".", at + 1, dot)
@@ -198,11 +389,26 @@ def _take_emails(line: str, scrub_shape: bool = False) -> str:
                 while tld_end < domain_end \
                         and line[tld_end].isalpha():
                     tld_end += 1
-                if tld_end - dot >= 3 and (
-                        tld_end == len(line)
-                        or not _word_char(line[tld_end])):
+                if tld_end - dot >= 3:
+                    while tld_end < domain_end and (
+                            _word_char(line[tld_end])
+                            or line[tld_end] == "-"):
+                        tld_end += 1
                     end = tld_end
                     break
+            if end is None:
+                # A single-label, IP-literal or bare-IP
+                # domain (bob@localhost, bob@[127.0.0.1],
+                # bob@10.0.0.5, bob@2001::1) is an address
+                # too, local part included; taking it here,
+                # before scrub, keeps scrub's host pass
+                # from mangling it into a shape no email
+                # rule can then take out whole.
+                end = _bracket_domain_end(line, at)
+                if end is None:
+                    end = _coloned_domain_end(line, at)
+                if end is None:
+                    end = _label_domain_end(line, at, domain_end)
         if end is None:
             search = at + 1
             continue
@@ -590,7 +796,7 @@ def _plain(value: Any, screening: bool = False) -> str:
     # spaces, tabs or repeated spaces still reads as one key.
     lines = []
     for line in text.split("\n"):
-        line = _EMBEDDED.sub("[host]", " ".join(line.split()))
+        line = " ".join(line.split())
         if screening:
             # Scrub's own URL shape, no widening, and no
             # clip: masking a licence span shortens the
@@ -601,11 +807,17 @@ def _plain(value: Any, screening: bool = False) -> str:
             # The limit is past any expansion scrub's
             # placeholders can make, so nothing is clipped.
             line = _take_emails(_take_urls(line, screening=True))
+            # The embedded-quad IPv6 goes after the emails:
+            # taken first it would leave bob@ standing in
+            # front of the placeholder of an address whose
+            # domain is an embedded quad.
+            line = _EMBEDDED.sub("[host]", line)
             line = _take_emails(line, scrub_shape=True)
             line = scrub(_LONG_TOKEN.sub("[redacted]", line),
                          3 * len(line) + 10)
         else:
             line = _take_emails(_take_urls(line))
+            line = _EMBEDDED.sub("[host]", line)
             line = _take_licence_keys(line)
             line = _take_emails(line, scrub_shape=True)
             line = scrub(_LONG_TOKEN.sub("[redacted]", line),

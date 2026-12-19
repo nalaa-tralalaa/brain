@@ -34,6 +34,63 @@ class PlainTextTest(Scratch):
             reads.plain("mail josé@example.com or jane@exämple.com please"),
             "mail [address] or [address] please")
 
+    def test_an_email_with_a_single_label_or_ip_literal_domain_is_taken_out(self):
+        # bob@www.example.com: the www pass runs first, so without @
+        # in its guard the domain went as a link and "bob@"
+        # leaked; the email pass must take the address whole.
+        for text in ("bob@localhost", "bob@[127.0.0.1]", "bob@[::1]", "bob@[2001:db8::192.0.2.1]", "alice@secret.example-archive", "bobwww.example@host.net", "bob@www.example.com", "bob@WWW.example.com", "bob.www.example@host.net", "www.bob@example.com"):
+            self.assertEqual(
+                reads.plain("mail " + text + " please"), "mail [address] please", text
+            )
+
+    def test_a_package_version_is_not_an_email(self):
+        # react@18.2.0 is a package and its version, not an address:
+        # the single-label branch must not take a package tag out of it.
+        for text in ("install react@18.2.0 now", "install react@18 now",
+                     "install react@v18 now", "install pkg@next now",
+                     "install pkg@beta now", "install pkg@rc now",
+            "install pkg@canary now", "install react@latest now",
+            "install pkg@alpha now", "install pkg@dev now",
+            "install pkg@Latest now", "install react@18-beta now",
+            "see note@[1] now"):
+            self.assertEqual(reads.plain(text), text, text)
+        self.assertEqual(
+            reads.plain("see https://example.com/?u=bob@localhost now"),
+            "see [url] now")
+
+    def test_an_email_with_a_bare_ip_domain_is_taken_out(self):
+        # bob@10.0.0.5..example.com: the IPv4 prefix matched first
+        # and left "..example.com" behind. bob@2001::1 and bob@::
+        # are compressed IPv6 domains and go whole too.
+        for text in ("bob@10.0.0.5", "bob@::1", "bob@2001:db8::1", "bob@10.0.5.nip.io", "bob@::ffff:192.0.2.1", "bob@10.0.0.5..example.com", "bob@2001::1", "bob@::"):
+            self.assertEqual(
+                reads.plain("mail " + text + " please"),
+                "mail [address] please", text)
+        # A sentence-ending period after an IPv6 domain stays:
+        # dots count only inside an embedded quad.
+        self.assertEqual(
+            reads.plain("mail bob@2001:db8::1."),
+            "mail [address].")
+
+    def test_a_clock_time_after_an_at_sign_is_not_an_email(self):
+        # A clock time is not an IPv6 domain.
+        for text in ("meet@12:34:56", "meet@12:34"):
+            self.assertEqual(reads.plain(text), text, text)
+
+    def test_a_www_link_is_taken_out(self):
+        self.assertEqual(reads.plain("see www.example.com/a?b=1 ok"),
+                         "see [url] ok")
+        self.assertEqual(reads.plain("see www.reddit.com/r/x ok"),
+                         "see [url] ok")
+        # Prose punctuation in front of a www. link must not hide
+        # it: a dot in the guard let an ellipsis through.
+        self.assertEqual(reads.plain("see ...www.example.com/a?b=1 ok"),
+                         "see ...[url] ok")
+        self.assertEqual(reads.plain("see (www.example.com) ok"),
+                         "see ([url]) ok")
+        self.assertEqual(reads.plain("see:www.example.com/a ok"),
+                         "see:[url] ok")
+
     def test_a_malformed_domain_is_still_taken_out(self):
         # Everything the ASCII pattern took out must still go: a missed
         # address leaks it.
