@@ -411,8 +411,12 @@ def _scorecard(day: Path) -> dict[int, Json]:
         except (OSError, ValueError, AttributeError, RecursionError):
             continue
         for row in card if isinstance(card, list) else []:
-            if isinstance(row, dict) and str(row.get("issue", "")).lstrip("#").isdigit():
-                n = int(str(row["issue"]).lstrip("#"))
+            # A scorecard row names its issue by the same plain count as a
+            # filed issue: anything else (a superscript isdigit() accepts
+            # but int() rejects, a float, a bool) is a torn row to skip,
+            # not a crash that loses tried_before on every later cycle.
+            n = _issue_number(row.get("issue")) if isinstance(row, dict) else None
+            if n is not None:
                 out.setdefault(n, {"verdict": str(row.get("verdict") or "")[:20], "by": str(row.get("by") or "")[:20],
                                    "note": _short(row.get("note"), MAX_TRIED_CHARS)})
         if out:
@@ -424,9 +428,10 @@ def _scorecard(day: Path) -> dict[int, Json]:
     section = text.split("## Scorecard", 1)[1].split("\n## ", 1)[0] if "## Scorecard" in text else ""
     for line in section.splitlines():
         m = _SCORE_LINE.match(line)
-        if m:
-            out.setdefault(int(m.group(1)), {"verdict": m.group(2).lower(),
-                                             "note": _short(m.group(3).strip(" .,:-"), MAX_TRIED_CHARS)})
+        n = _issue_number(m.group(1)) if m else None
+        if n is not None:
+            out.setdefault(n, {"verdict": m.group(2).lower(),
+                               "note": _short(m.group(3).strip(" .,:-"), MAX_TRIED_CHARS)})
     return out
 
 
@@ -442,17 +447,23 @@ def _latest_outcome(entry: Json) -> Json | None:
 
 
 def _issue_number(value: Any) -> int | None:
-    """A filed issue's number as a plain count, or None: the int GitHub
-    gave it, or that int written in plain ASCII digits. Anything else (a
-    word, a float, a bool) names no issue a grade could be looked up for."""
+    """An issue number as a plain count, or None: the int GitHub gave
+    it, or that int written in plain ASCII digits (one leading # is
+    fine). Anything else (a word, a float, a bool) names no issue a
+    grade could be looked up for."""
     if isinstance(value, bool):
         return None
     if isinstance(value, int):
         return value if value >= 1 else None
     if isinstance(value, str):
-        text = value.strip().lstrip("#")
-        if text.isascii() and text.isdigit() and len(text) <= 19:
-            return int(text) or None
+        text = value.strip().removeprefix("#")
+        if text.isascii() and text.isdigit():
+            # The length limit guards the conversion, so it counts the
+            # digits that carry the number: a zero-padded writing still
+            # names its issue, and an all-zero one names none.
+            digits = text.lstrip("0")
+            if digits and len(digits) <= 19:
+                return int(digits)
     return None
 
 
@@ -474,12 +485,14 @@ def tried_before(state: Path, today: str) -> Json:
             filed = json.loads((day / "filed.json").read_text())
         except (OSError, ValueError, RecursionError):
             continue
-        # A filed.json that is not an object of issue objects, or an issue
-        # whose number is not a plain count, is torn data to skip, like the
-        # scorecard rows _scorecard skips: it must not lose the whole
-        # section, and a float or bool number must not borrow the grade of
-        # the issue int() would round it to.
-        for item in (filed.get("issues") or []) if isinstance(filed, dict) else []:
+        # A filed.json that is not an object whose issues are a list of
+        # issue objects, or an issue whose number is not a plain count,
+        # is torn data to skip, like the scorecard rows _scorecard
+        # skips: it must not lose the whole section or the evidence of
+        # the cycles around it, and a float or bool number must not
+        # borrow the grade of the issue int() would round it to.
+        filed_issues = filed.get("issues") if isinstance(filed, dict) else None
+        for item in filed_issues if isinstance(filed_issues, list) else []:
             n = _issue_number(item.get("number")) if isinstance(item, dict) else None
             if n is None:
                 continue

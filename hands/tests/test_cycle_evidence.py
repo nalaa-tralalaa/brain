@@ -219,24 +219,69 @@ class TriedBeforeTest(Tmp):
         # object, or not be an object itself. int() on those crashed
         # tried_before (or borrowed issue 690's grade for 690.7), losing
         # the whole section; each is skipped like a torn scorecard row,
-        # and a number written in plain digits still names its issue.
+        # and a number written in plain digits still names its issue. A
+        # double hash names none, a zero-padded writing names its issue,
+        # and an issues value that is not a list (a count, a bool) is
+        # torn data to skip without losing the cycles around it.
         self.day("2026-11-29", filed_json={"issues": [{"number": 690, "title": "Cap mention age"},
                                                        {"number": "691", "title": "Add a gm catch-up"},
+                                                       {"number": "#692", "title": "a hash"},
+                                                       {"number": "0" * 20 + "694", "title": "zero padded"},
                                                        {"number": "abc", "title": "a word"},
                                                        {"number": "²", "title": "a superscript"},
                                                        {"number": 690.7, "title": "a float"},
                                                        {"number": True, "title": "a bool"},
                                                        {"number": [692], "title": "a list"},
+                                                       {"number": "##693", "title": "a double hash"},
+                                                       {"number": "000", "title": "all zero"},
                                                        "693"]},
                  plan_json={"scorecard": [{"issue": 690, "verdict": "no-effect", "by": "a person",
                                            "note": "merged, the metric did not move"}]})
         self.day("2026-11-30", filed_json=[{"number": 700, "title": "not an object"}])
         self.day("2026-12-01", filed_json={"issues": {"number": 701, "title": "not a list"}})
-        got = cycle_gather.tried_before(self.state, "2026-12-02")
+        self.day("2026-12-02", filed_json={"issues": 1})
+        self.day("2026-12-03", filed_json={"issues": True})
+        self.day("2026-12-04", filed_json={"issues": [{"number": 700, "title": "after the torn days"}]})
+        got = cycle_gather.tried_before(self.state, "2026-12-05")
+        by = {i["issue"]: i for i in got["cycle_issues"]}
+        self.assertEqual(sorted(by), [690, 691, 692, 694, 700])
+        self.assertEqual(by[690]["verdict"], "no-effect")
+        self.assertEqual(by[691]["verdict"], "ungraded")
+        self.assertEqual(by[700]["verdict"], "ungraded")
+
+    def test_a_scorecard_row_whose_issue_is_not_a_plain_count_is_skipped_not_a_crash(self):
+        # A torn scorecard row names its issue the same torn ways a filed
+        # issue can: a superscript crashed _scorecard (isdigit() accepts
+        # what int() rejects), losing tried_before on every cycle that
+        # scanned that day, and a double hash borrowed issue 690's grade.
+        # Each row is skipped by the same plain-count rule, and a row
+        # written in plain digits still grades its issue.
+        self.day("2026-11-29", filed_json={"issues": [{"number": 690, "title": "Cap mention age"},
+                                                       {"number": 691, "title": "Add a gm catch-up"}]},
+                 plan_json={"scorecard": [{"issue": "²", "verdict": "hurt", "by": "a person", "note": "a superscript"},
+                                          {"issue": "##690", "verdict": "hurt", "by": "a person", "note": "a double hash"},
+                                          {"issue": 691.0, "verdict": "hurt", "by": "a person", "note": "a float"},
+                                          {"issue": True, "verdict": "hurt", "by": "a person", "note": "a bool"},
+                                          {"issue": "#690", "verdict": "no-effect", "by": "a person",
+                                           "note": "merged, the metric did not move"},
+                                          {"issue": "0" * 20 + "691", "verdict": "worked", "by": "a person",
+                                           "note": "zero padded"}]})
+        got = cycle_gather.tried_before(self.state, "2026-11-30")
         by = {i["issue"]: i for i in got["cycle_issues"]}
         self.assertEqual(sorted(by), [690, 691])
         self.assertEqual(by[690]["verdict"], "no-effect")
-        self.assertEqual(by[691]["verdict"], "ungraded")
+        self.assertEqual(by[691]["verdict"], "worked")
+
+    def test_an_audit_scorecard_line_whose_issue_is_not_a_plain_count_is_skipped(self):
+        # audit.md's scorecard lines go through the same plain-count
+        # rule: a line naming an issue with a run of digits too long to
+        # convert crashed _scorecard instead of grading nothing.
+        self.day("2026-11-29", filed_json={"issues": [{"number": 690, "title": "Cap mention age"}]})
+        self.day("2026-11-30", audit_md="# Audit\n\n## Scorecard\n\n- #" + "9" * 5000 + ": hurt. a torn line.\n"
+                                        "- #690: not-done. Nobody took it.\n\n## Progress\n")
+        got = cycle_gather.tried_before(self.state, "2026-12-01")
+        by = {i["issue"]: i for i in got["cycle_issues"]}
+        self.assertEqual(by[690]["verdict"], "not-done")
 
     def test_a_scorecard_nested_too_deeply_is_skipped_not_a_crash(self):
         deep = "[" * 20000 + "]" * 20000
