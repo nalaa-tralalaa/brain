@@ -12,6 +12,7 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+from unittest import mock
 
 from .support import TOKEN, Scratch
 from teeny_hands import stimuli
@@ -206,6 +207,54 @@ class NotificationsTest(Scratch):
         self.assertEqual(notifications.ingest()["stars"], 1)
         (got,) = self.inbox()
         self.assertEqual((got["kind"], got["ref"]), ("star", "tiny-terminal/crabs:5"))
+        self.assertEqual(got["text"], "2 new star(s) on tiny-terminal/crabs; it has 5 now.")
+        self.assertEqual(notifications.ingest()["stars"], 0)
+
+    def test_a_failed_filing_is_offered_again_not_lost(self):
+        # The stimulus is filed before the row that says "told": filing
+        # is idempotent on its ref, so a filing that fails (a locked
+        # inbox, a dying process) is simply offered again next run.
+        # Recorded first, the row would read as already told and the
+        # comment would never reach the mind at all.
+        self.note(20, "tiny-terminal/crabs", 21, comment="pulls/comments/31")
+        self.said("/repos/tiny-terminal/crabs/pulls/comments/31", "ana", "nit: rename this")
+        real_add = stimuli.add
+        calls = []
+
+        def flaky(*args, **kwargs):
+            calls.append(1)
+            if len(calls) == 1:
+                raise RuntimeError("the inbox write failed")
+            return real_add(*args, **kwargs)
+
+        with mock.patch.object(stimuli, "add", flaky):
+            with self.assertRaises(RuntimeError):
+                notifications.ingest()
+            out = notifications.ingest()
+        self.assertEqual(out["new"], {"offered": 1})
+        (got,) = self.inbox()
+        self.assertEqual(got["ref"], "tiny-terminal/crabs#21:31")
+        self.assertEqual(notifications.ingest()["new"], {})
+        self.assertEqual(len(self.inbox()), 1)
+
+    def test_a_failed_star_filing_does_not_move_the_baseline(self):
+        self.repos[:] = [{"full_name": "tiny-terminal/crabs", "stargazers_count": 3}]
+        self.assertEqual(notifications.ingest()["stars"], 0)
+        self.repos[0]["stargazers_count"] = 5
+        real_add = stimuli.add
+        calls = []
+
+        def flaky(*args, **kwargs):
+            calls.append(1)
+            if len(calls) == 1:
+                raise RuntimeError("the inbox write failed")
+            return real_add(*args, **kwargs)
+
+        with mock.patch.object(stimuli, "add", flaky):
+            with self.assertRaises(RuntimeError):
+                notifications.ingest()
+            self.assertEqual(notifications.ingest()["stars"], 1)
+        (got,) = self.inbox()
         self.assertEqual(got["text"], "2 new star(s) on tiny-terminal/crabs; it has 5 now.")
         self.assertEqual(notifications.ingest()["stars"], 0)
 

@@ -196,14 +196,12 @@ def _one(gh: GitHubApi, conn: sqlite3.Connection, note: Mapping[str, Any], count
                 status, why, hold_id = "held", verdict.reason, verdict.hold_id
             else:
                 status = "offered"
-    with hand.transaction(conn):
-        conn.execute(
-            "INSERT OR IGNORE INTO gh_notifications (key, thread_id, repo, number, kind, author, status, note, hold_id, at)"
-            " VALUES (?,?,?,?,?,?,?,?,?,?)",
-            (key, str(note.get("id") or ""), repo, number, kind, author, status, why, hold_id, hand.now()),
-        )
-    counts[status] += 1
     if status == "offered":
+        # The stimulus first, the record after: `stimuli.add` is idempotent
+        # on (surface, kind, ref), so filing it before the row that says
+        # "told" costs nothing on a retry, while recording first would
+        # lose the event for good if the filing failed -- the row above
+        # would read as already told and no later run would offer it.
         who = f"@{author}" if author else "someone"
         where = f"{repo}#{number}"
         said = {"issue": "opened an issue", "pr": "opened a pull request", "comment": "commented",
@@ -215,6 +213,13 @@ def _one(gh: GitHubApi, conn: sqlite3.Connection, note: Mapping[str, Any], count
             payload={"repo": repo, "number": number, "url": item.get("html_url"), "type": subject.get("type"),
                      "reason": note.get("reason")},
         )
+    with hand.transaction(conn):
+        conn.execute(
+            "INSERT OR IGNORE INTO gh_notifications (key, thread_id, repo, number, kind, author, status, note, hold_id, at)"
+            " VALUES (?,?,?,?,?,?,?,?,?,?)",
+            (key, str(note.get("id") or ""), repo, number, kind, author, status, why, hold_id, hand.now()),
+        )
+    counts[status] += 1
 
 
 def _cursor(conn: sqlite3.Connection, name: str) -> str | None:
@@ -242,15 +247,20 @@ def stars(gh: GitHubApi, conn: sqlite3.Connection) -> int:
             continue
         full = repo["full_name"]
         row = conn.execute("SELECT stars FROM gh_stars WHERE repo IN (?, ?) ORDER BY at DESC", recorded_slugs(full)).fetchone()
-        with hand.transaction(conn):
-            conn.execute("INSERT INTO gh_stars (repo, stars, at) VALUES (?, ?, ?)"
-                         " ON CONFLICT(repo) DO UPDATE SET stars = excluded.stars, at = excluded.at", (full, count, hand.now()))
         if row is not None and count > row["stars"]:
+            # The stimulus before the baseline moves, for the same reason
+            # as in `_one`: `add` is idempotent on its ref, so a retry
+            # after a failed baseline write files nothing twice, while a
+            # baseline moved first would swallow the stars if the filing
+            # then failed.
             new = count - row["stars"]
             stimuli.add("gh", "star", f"{full}:{count}",
                         f"{new} new star(s) on {full}; it has {count} now.",
                         payload={"repo": full, "stars": count, "new": new})
             added += 1
+        with hand.transaction(conn):
+            conn.execute("INSERT INTO gh_stars (repo, stars, at) VALUES (?, ?, ?)"
+                         " ON CONFLICT(repo) DO UPDATE SET stars = excluded.stars, at = excluded.at", (full, count, hand.now()))
     return added
 
 
