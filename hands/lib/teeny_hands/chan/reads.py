@@ -798,14 +798,20 @@ def thread(board: Any, no: Any, max_posts: int, api: RestApi | None = None) -> J
         # and unredacted by the licence-key table, so a term
         # inside a masked span still drops the post and a
         # term the masking pulled into the clip is decided
-        # on too; only the displayed text is redacted.
+        # on too; only the displayed text is redacted. The
+        # clipped subject is screened too: clipping can cut
+        # the letter that kept a word whole ("nazix" ->
+        # "nazi..."), and what leaves the hand is the
+        # clipped form.
+        clipped_subject = _clip(subject, _TEXT_CHARS)
         if not clean(f"{_screening_plain(post.get('sub'))}\n"
-                     f"{_screening_plain(post.get('com'))}"):
+                     f"{_screening_plain(post.get('com'))}") \
+                or not clean(clipped_subject):
             dropped.screened += 1
             continue
         entry: Json = {"no": post_no, "op": resto == 0}
         if subject:
-            entry["subject"] = subject
+            entry["subject"] = clipped_subject
         entry["text"] = text
         age = _age_hours(post.get("time"))
         if age is not None:

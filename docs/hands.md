@@ -1427,7 +1427,7 @@ country or picture is ever read out. Every answer is `untrusted`.
 |---|---|---|
 | `boards` | R | The boards Teeny may read, each `{board, about, default}`. |
 | `catalog BOARD [--max N]` | R | A board's liveliest threads (15, at most 50), most replies first: `{id, board, no, premise, replies, age_hours, link}`. A premise is the thread's subject and first post on one line, at most 280 characters. |
-| `thread BOARD NO [--max N]` | R | The first post and the first replies (20, at most 100), in order: `{no, op, subject, text, age_hours}`. |
+| `thread BOARD NO [--max N]` | R | The first post and the first replies (20, at most 100), in order: `{no, op, subject, text, age_hours}`. A post's subject is clipped to 1,200 characters like its text, and the clipped subject is screened too, so a word the clip cuts whole drops the post. |
 | `sparks [--boards a,b] [--max N] [--seed S]` | R | N random premises (3, at most 20) across the boards, drawn from each board's 40 liveliest threads, weighted towards the lively ones, never two from one thread. A seed makes the draw repeatable. A board that cannot be read is named in `unavailable` and the rest answer; none readable is an error. |
 
 **Who reads it.** `bin/backroom --wildcard` collides each idea with one

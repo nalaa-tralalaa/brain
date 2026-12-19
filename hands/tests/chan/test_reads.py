@@ -454,6 +454,20 @@ class ThreadTest(Scratch):
         self.assertEqual([p["no"] for p in got["posts"]], [7, 8, 11])
         self.assertEqual(got["dropped"], {"screened": 1, "empty": 1, "pinned": 0, "general": 0})
 
+    def test_a_subject_is_clipped_like_the_text(self):
+        self.thread("x", 7, op(7, sub="fridge " * 700, com="my fridge hums"))
+        got = reads.thread("x", 7, 20)
+        self.assertEqual(len(got["posts"][0]["subject"]), 1201)
+
+    def test_a_subject_whose_clip_would_not_screen_is_dropped(self):
+        # Whole, "nazix" is not the word the guard refuses; clipped at
+        # 1200 chars the x is cut and "nazi..." is. The post is dropped.
+        subject = "fridge " * 170 + "abcde " + "nazix " + "fridge " * 100
+        self.thread("x", 7, op(7, sub=subject, com="my fridge hums"))
+        got = reads.thread("x", 7, 20)
+        self.assertEqual(got["posts"], [])
+        self.assertEqual(got["dropped"]["screened"], 1)
+
     def test_masking_a_key_never_hides_a_term_from_the_guard(self):
         # I decide the drop on the text before my licence-key
         # table runs: a term inside a grouped span that leaves
