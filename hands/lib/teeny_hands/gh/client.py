@@ -420,11 +420,12 @@ def to_repo(got: Any) -> Json:
 
 
 def to_issue(got: Mapping[str, Any]) -> Json:
+    labels = got.get("labels")
     return {
         "number": got.get("number"),
         "title": got.get("title"),
         "user": _login(got.get("user")),
-        "labels": [label.get("name") for label in got.get("labels") or [] if isinstance(label, Mapping)],
+        "labels": [label.get("name") for label in labels if isinstance(label, Mapping)] if isinstance(labels, list) else [],
         "comments": got.get("comments"),
         "created_at": got.get("created_at"),
         "html_url": got.get("html_url"),

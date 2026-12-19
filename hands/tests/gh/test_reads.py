@@ -97,6 +97,15 @@ class ReadsTest(Scratch):
         query = self.gh.requests("GET", "/repos/a/b/issues")[0].query
         self.assertEqual((query["labels"], query["per_page"], query["state"]), ("good first issue", "5", "open"))
 
+    def test_an_issue_whose_labels_are_not_a_list_still_reads(self):
+        self.gh.route(
+            "GET",
+            "/repos/a/b/issues",
+            [{"number": 1, "title": "bug", "labels": 7, "user": {"login": "x"}}],
+        )
+        out = reads.issues("a/b", None, 5)["issues"]
+        self.assertEqual([(i["number"], i["labels"]) for i in out], [(1, [])])
+
     def test_pr(self):
         self.gh.route(
             "GET",
