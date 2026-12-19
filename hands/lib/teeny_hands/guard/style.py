@@ -155,15 +155,27 @@ def truncate_at_boundary(text: str, max_length: int) -> str:
 
     A blunt slice is how "that's OpenHumans" became "that's OpenHum" in a
     published reply, and half a URL is not a shorter receipt, it is a broken
-    one. So the cut falls back to the last whitespace, and if the tail it would
-    leave is a URL, that whole URL goes rather than being published in pieces."""
+    one. So the cut falls back to the last whitespace, and a URL the cut
+    itself slices goes whole rather than being published in pieces. A word
+    or a URL the cut leaves whole, because it lands on the whitespace after
+    it, stays: it fits, and dropping it would lose a receipt that survived."""
     if post_length(text) <= max_length:
         return text
     cut = prefix_units(text, max_length)
+    # A cut that lands on a boundary (it ends in whitespace, or the next
+    # character of the original is whitespace) leaves its last word whole:
+    # a word or a receipt link that fits is kept, not dropped with the
+    # partial word after it.
+    if cut and (cut[-1].isspace() or (len(cut) < len(text) and text[len(cut)].isspace())):
+        return cut.rstrip()
     last_space = next((i for i in range(len(cut) - 1, -1, -1) if cut[i].isspace()), None)
+    if last_space:
+        # The word before that space is whole in the original too, so a
+        # receipt link standing there is complete and stays.
+        return cut[:last_space].rstrip()
     # No whitespace at all: one very long token, and half of it is meaningless.
-    trimmed = cut[:last_space] if last_space else cut
-    return _TRAILING_URL.sub("", trimmed, count=1).rstrip()
+    # A URL cut in pieces is not a shorter receipt, so it goes whole.
+    return _TRAILING_URL.sub("", cut, count=1).rstrip()
 
 
 def apply_house_style(

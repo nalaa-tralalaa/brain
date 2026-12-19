@@ -164,6 +164,19 @@ class TruncateAtBoundaryTest(unittest.TestCase):
         self.assertEqual(cut, "sent! receipt:")
         self.assertNotIn("rh-scan", cut)
 
+    # A receipt link the cut leaves whole is still a receipt: the space
+    # after it proves it ended, so only the partial word after it goes.
+    def test_keeps_a_receipt_link_the_cut_leaves_whole(self):
+        text = "receipt https://example.com/tx/abc and more words here"
+        self.assertEqual(truncate_at_boundary(text, 37), "receipt https://example.com/tx/abc")
+        self.assertEqual(truncate_at_boundary(text, 34), "receipt https://example.com/tx/abc")
+
+    def test_keeps_a_word_that_ends_exactly_at_the_cut(self):
+        self.assertEqual(truncate_at_boundary("we are building together now", 15), "we are building")
+
+    def test_still_drops_a_url_that_is_the_whole_cut_token(self):
+        self.assertEqual(truncate_at_boundary("https://example.com/tx/abcdef", 20), "")
+
     def test_still_cuts_a_single_unbroken_token_since_half_of_it_is_meaningless_anyway(self):
         self.assertEqual(truncate_at_boundary("a" * 50, 10), "a" * 10)
 
