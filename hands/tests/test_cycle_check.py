@@ -449,7 +449,7 @@ class TornJsonFiles(unittest.TestCase):
         self.assertEqual(cycle_check.read_json(path, {}), {})
 
     def test_a_filed_file_that_is_not_a_dict_files_nothing(self):
-        for torn in ('"x"', "5", "[1]", "true"):
+        for torn in ('"x"', "5", "[1]", "true", '{"issues": 5}', '{"issues": {"number": 7}}'):
             self.write("2026-11-09/filed.json", torn)
             self.assertEqual(cycle_check.filed_issues(), {}, torn)
         self.write("2026-11-09/filed.json", '{"issues": [{"number": 7, "title": "t"}]}')
@@ -457,7 +457,8 @@ class TornJsonFiles(unittest.TestCase):
 
     def test_facts_that_are_not_a_dict_saw_nothing(self):
         findings = cycle_check.Findings(None)
-        for torn in ('"x"', "5", '{"findings": [1]}', '{"findings": "x"}'):
+        for torn in ('"x"', "5", '{"findings": [1]}', '{"findings": "x"}',
+                     '{"findings": {"current": 5}}', '{"findings": {"current": {"id": "x"}}}'):
             self.write("2026-11-09/facts/evolve.json", torn)
             self.assertEqual(findings.seen("2026-11-09"), [], torn)
         self.write("2026-11-09/facts/evolve.json",

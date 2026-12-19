@@ -428,7 +428,8 @@ def filed_issues() -> dict[int, Json]:
     out: dict[int, Json] = {}
     for path in sorted(cycles_dir().glob("*/filed.json")):
         got = read_json(path, {})
-        for rec in (got if isinstance(got, dict) else {}).get("issues") or []:
+        issues = (got if isinstance(got, dict) else {}).get("issues")
+        for rec in issues if isinstance(issues, list) else []:
             if isinstance(rec, dict) and isinstance(rec.get("number"), int):
                 out[rec["number"]] = {**rec, "cycle": path.parent.name}
     return out
@@ -460,7 +461,8 @@ class Findings:
         facts = read_json(cycles_dir() / cycle / "facts" / "evolve.json", {})
         facts = facts if isinstance(facts, dict) else {}
         findings = facts.get("findings")
-        current = (findings.get("current") if isinstance(findings, dict) else None) or []
+        current = findings.get("current") if isinstance(findings, dict) else None
+        current = current if isinstance(current, list) else []
         return [str(f.get("id")) for f in current if isinstance(f, dict) and f.get("id")]
 
     def drawn(self, cycle: str) -> list[Any]:
