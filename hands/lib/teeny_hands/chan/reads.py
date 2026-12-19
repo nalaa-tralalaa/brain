@@ -157,7 +157,15 @@ def _take_emails(line: str, scrub_shape: bool = False) -> str:
     word boundary, so an address behind punctuation my
     guard rejects is still taken whole before the
     long-token pass can split it into a placeholder and a
-    standing domain."""
+    standing domain. The local part may be a quoted string
+    ("jane doe"@example.com), spaces, an @ and escaped
+    quotes inside it included: a quote after an even run of
+    backslashes opens it (the backslashes stay standing);
+    after an odd run the quote is itself escaped and opens
+    nothing, so the text is left standing. The quoted run
+    is bounded at the longest real address (254
+    characters), as the unquoted walk is bounded by its
+    run, so the scan stays near-linear."""
     pieces: list[str] = []
     pos = search = 0
     while True:
@@ -169,7 +177,23 @@ def _take_emails(line: str, scrub_shape: bool = False) -> str:
                          or line[local - 1] in _LOCAL_CHARS):
             local -= 1
         start = None
-        if local < at:
+        if at and line[at - 1] == '"':
+            # A quoted local part ends at this @: its opening
+            # quote is the first unescaped quote to the left
+            # (an escaped one has an odd run of backslashes
+            # before it), within the 254 bound, and it opens
+            # only after an even run of backslashes.
+            opener = at - 2
+            while opener >= 0 and at - opener <= 256:
+                if line[opener] == '"':
+                    run = opener
+                    while run and line[run - 1] == "\\":
+                        run -= 1
+                    if (opener - run) % 2 == 0:
+                        start = opener
+                        break
+                opener -= 1
+        if start is None and local < at:
             if scrub_shape:
                 for index in range(local, at):
                     if _word_char(line[index]) and (
