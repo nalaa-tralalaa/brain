@@ -167,6 +167,17 @@ def has(surface: str, kind: str, ref: str) -> bool:
     return row is not None
 
 
+def filed(surface: str, kind: str, prefix: str) -> list[str]:
+    """Refs the inbox already holds under one prefix, whatever their
+    status: a caller whose own record of "told" is a second write that
+    can lag the inbox (gh stars, whose baseline moves after the filing)
+    reads what was actually filed instead of trusting its stale row."""
+    rows = db().execute(
+        "SELECT ref FROM stimuli WHERE surface = ? AND kind = ? AND substr(ref, 1, ?) = ?",
+        (surface, kind.strip(), len(prefix), prefix)).fetchall()
+    return [row["ref"] for row in rows]
+
+
 def again(surface: str, kind: str, ref: str, payload: Mapping[str, Any]) -> bool:
     """Puts a settled stimulus back to pending, in its old place (its `at`),
     with new details: something a beat read and left that is still owed

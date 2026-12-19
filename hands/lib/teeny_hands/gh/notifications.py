@@ -252,12 +252,25 @@ def stars(gh: GitHubApi, conn: sqlite3.Connection) -> int:
             # as in `_one`: `add` is idempotent on its ref, so a retry
             # after a failed baseline write files nothing twice, while a
             # baseline moved first would swallow the stars if the filing
-            # then failed.
-            new = count - row["stars"]
-            stimuli.add("gh", "star", f"{full}:{count}",
-                        f"{new} new star(s) on {full}; it has {count} now.",
-                        payload={"repo": full, "stars": count, "new": new})
-            added += 1
+            # then failed. The baseline is a second write, though, so it
+            # can lag the inbox: a filing that landed before its baseline
+            # write failed leaves the baseline stale, and the next read
+            # would count those stars again under a new ref. The inbox
+            # is the record of what was told, so the count starts from
+            # the highest star count already filed for this repository
+            # (under either of its names), not only from the baseline.
+            told = row["stars"]
+            for slug in dict.fromkeys(recorded_slugs(full)):
+                for ref in stimuli.filed("gh", "star", f"{slug}:"):
+                    tail = ref.rpartition(":")[2]
+                    if tail.isascii() and tail.isdigit():
+                        told = max(told, int(tail))
+            if count > told:
+                new = count - told
+                if stimuli.add("gh", "star", f"{full}:{count}",
+                               f"{new} new star(s) on {full}; it has {count} now.",
+                               payload={"repo": full, "stars": count, "new": new}):
+                    added += 1
         with hand.transaction(conn):
             conn.execute("INSERT INTO gh_stars (repo, stars, at) VALUES (?, ?, ?)"
                          " ON CONFLICT(repo) DO UPDATE SET stars = excluded.stars, at = excluded.at", (full, count, hand.now()))

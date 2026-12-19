@@ -258,6 +258,26 @@ class NotificationsTest(Scratch):
         self.assertEqual(got["text"], "2 new star(s) on tiny-terminal/crabs; it has 5 now.")
         self.assertEqual(notifications.ingest()["stars"], 0)
 
+    def test_a_star_filing_whose_baseline_write_failed_is_not_counted_again(self):
+        # The filing lands, then the baseline write fails: the baseline
+        # still says 3, but the inbox already told the fourth star. The
+        # next read counts from what was filed, so the same count files
+        # nothing and reports no new stimulus, and a later fifth star is
+        # one new star, not two counted again from the stale baseline.
+        self.repos[:] = [{"full_name": "tiny-terminal/crabs", "stargazers_count": 3}]
+        self.assertEqual(notifications.ingest()["stars"], 0)
+        stimuli.add("gh", "star", "tiny-terminal/crabs:4",
+                    "1 new star(s) on tiny-terminal/crabs; it has 4 now.",
+                    payload={"repo": "tiny-terminal/crabs", "stars": 4, "new": 1})
+        self.repos[0]["stargazers_count"] = 4
+        self.assertEqual(notifications.ingest()["stars"], 0)
+        self.assertEqual([s["ref"] for s in self.inbox()], ["tiny-terminal/crabs:4"])
+        self.repos[0]["stargazers_count"] = 5
+        self.assertEqual(notifications.ingest()["stars"], 1)
+        got = [s for s in self.inbox() if s["ref"] == "tiny-terminal/crabs:5"]
+        self.assertEqual([s["text"] for s in got], ["1 new star(s) on tiny-terminal/crabs; it has 5 now."])
+        self.assertEqual(notifications.ingest()["stars"], 0)
+
     def test_off_unless_gh_inbound_is_set(self):
         self.configure(GH_INBOUND=None)
         self.note(13, "tiny-terminal/crabs", 16)
