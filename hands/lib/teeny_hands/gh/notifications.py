@@ -238,7 +238,11 @@ def stars(gh: GitHubApi, conn: sqlite3.Connection) -> int:
         if not isinstance(repo, Mapping) or repo.get("fork") or not isinstance(repo.get("full_name"), str):
             continue
         count = repo.get("stargazers_count")
-        if not isinstance(count, int):
+        # A count is a plain non-negative integer. A bool is an int in
+        # Python (True reads as 1, False as 0) and a negative is no count
+        # at all; storing either would poison the baseline the next real
+        # count is measured against, inventing stars that never arrived.
+        if not isinstance(count, int) or isinstance(count, bool) or count < 0:
             continue
         full = repo["full_name"]
         row = conn.execute("SELECT stars FROM gh_stars WHERE repo IN (?, ?) ORDER BY at DESC", recorded_slugs(full)).fetchone()

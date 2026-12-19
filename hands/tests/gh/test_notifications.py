@@ -209,6 +209,22 @@ class NotificationsTest(Scratch):
         self.assertEqual(got["text"], "2 new star(s) on tiny-terminal/crabs; it has 5 now.")
         self.assertEqual(notifications.ingest()["stars"], 0)
 
+    def test_a_count_that_is_not_a_count_never_becomes_the_baseline(self):
+        # A star count is a plain non-negative integer. `True` is an int
+        # in Python and a negative is no count at all; either one stored
+        # as the baseline would make the next real count invent stars.
+        self.repos[:] = [{"full_name": "tiny-terminal/crabs", "stargazers_count": True}]
+        self.assertEqual(notifications.ingest()["stars"], 0)
+        self.repos[0]["stargazers_count"] = 2
+        # The first real count is the baseline: it says nothing.
+        self.assertEqual(notifications.ingest()["stars"], 0)
+        self.repos[0]["stargazers_count"] = -3
+        self.assertEqual(notifications.ingest()["stars"], 0)
+        self.repos[0]["stargazers_count"] = 5
+        self.assertEqual(notifications.ingest()["stars"], 1)
+        (got,) = self.inbox()
+        self.assertEqual(got["text"], "3 new star(s) on tiny-terminal/crabs; it has 5 now.")
+
     def test_off_unless_gh_inbound_is_set(self):
         self.configure(GH_INBOUND=None)
         self.note(13, "tiny-terminal/crabs", 16)
