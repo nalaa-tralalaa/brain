@@ -20,7 +20,11 @@ def _gh(gh: GitHubApi | None) -> GitHubApi:
 
 def whoami(gh: GitHubApi | None = None) -> Json:
     me = cache.cached("whoami", (), lambda: _gh(gh).whoami())
-    return {**me, "expected": user(), "matches": me["login"].lower() == user().lower()}
+    # A cached answer is whatever JSON the store held; only a text login
+    # can match. Anything else reads as "not Teeny's token", never a crash.
+    login = me.get("login") if isinstance(me, dict) else None
+    return {**(me if isinstance(me, dict) else {}), "expected": user(),
+            "matches": isinstance(login, str) and login.lower() == user().lower()}
 
 
 def repo(value: str, gh: GitHubApi | None = None) -> Json:

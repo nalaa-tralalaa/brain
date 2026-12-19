@@ -4,7 +4,7 @@ log, against the fake GitHub."""
 from __future__ import annotations
 
 from .support import TOKEN, Scratch
-from teeny_hands.gh import contributing, reads
+from teeny_hands.gh import cache, contributing, reads
 from teeny_hands.gh.client import GitHubApi, GitHubError, split_repo, where
 
 
@@ -62,6 +62,19 @@ class ReadsTest(Scratch):
         self.me("someoneelse")
         out = reads.whoami()
         self.assertEqual((out["login"], out["expected"], out["matches"]), ("someoneelse", "tiny-terminal", False))
+
+    def test_whoami_survives_a_cached_answer_without_a_text_login(self):
+        self.me()
+        reads.whoami()  # prime the cache
+        conn = cache.open_db(cache._SCHEMA)
+        try:
+            for corrupt in ('{"login": 7}', "{}", "[]"):
+                conn.execute("UPDATE gh_cache SET value = ? WHERE kind = 'whoami'", (corrupt,))
+                conn.commit()
+                out = reads.whoami()
+                self.assertEqual((out["expected"], out["matches"]), ("tiny-terminal", False))
+        finally:
+            conn.close()
 
     def test_reads_are_cached(self):
         self.me()
