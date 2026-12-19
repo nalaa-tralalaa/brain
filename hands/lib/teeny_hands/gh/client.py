@@ -259,11 +259,27 @@ class GitHubApi:
         return dict(got["data"])
 
     def check_runs(self, owner: str, name: str, ref: str) -> list[Json]:
-        """The check runs on a commit: `{id, name, status, conclusion}` each."""
-        got = self.call("GET", self._path("repos", owner, name, "commits", ref, "check-runs"), [("per_page", "100")])
-        runs = got.get("check_runs") if isinstance(got, Mapping) else None
-        return [{"id": r.get("id"), "name": r.get("name"), "status": r.get("status"), "conclusion": r.get("conclusion")}
-                for r in (runs if isinstance(runs, list) else []) if isinstance(r, Mapping)]
+        """The check runs on a commit: `{id, name, status, conclusion}` each.
+
+        Every page: a commit can carry more than a page of runs (a sharded
+        or matrix suite), and a run past the first page is still a check
+        on this head — stopping at the first hundred would read its
+        failure, or its still running, as no check at all."""
+        out: list[Json] = []
+        seen = 0
+        page = 1
+        while True:
+            got = self.call("GET", self._path("repos", owner, name, "commits", ref, "check-runs"),
+                            [("per_page", "100"), ("page", str(page))])
+            runs = got.get("check_runs") if isinstance(got, Mapping) else None
+            batch = runs if isinstance(runs, list) else []
+            out.extend({"id": r.get("id"), "name": r.get("name"), "status": r.get("status"),
+                        "conclusion": r.get("conclusion")} for r in batch if isinstance(r, Mapping))
+            seen += len(batch)
+            total = got.get("total_count") if isinstance(got, Mapping) else None
+            if not batch or not isinstance(total, int) or isinstance(total, bool) or seen >= total:
+                return out
+            page += 1
 
     def job_log(self, owner: str, name: str, job_id: int) -> str:
         """An Actions job's log (its id is its check run's). GitHub answers

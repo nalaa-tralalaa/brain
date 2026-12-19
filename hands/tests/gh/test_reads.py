@@ -56,6 +56,24 @@ class ClientTest(Scratch):
                 split_repo(bad)
         self.assertEqual(split_repo("tinyhumansai/openhuman"), ("tinyhumansai", "openhuman"))
 
+    def test_check_runs_reads_every_page(self):
+        """A head can carry more than a page of check runs: the run on the
+        second page is still a check on it, so its failure is read, not
+        lost past the first hundred."""
+        path = "/repos/a/b/commits/abc/check-runs"
+        green = [{"id": i, "name": f"shard-{i}", "status": "completed", "conclusion": "success"}
+                 for i in range(100)]
+        late = [{"id": 100, "name": "late", "status": "completed", "conclusion": "failure"}]
+        self.gh.route("GET", path, {"total_count": 101, "check_runs": green},
+                      when=lambda seen: seen.query.get("page") in (None, "1"))
+        self.gh.route("GET", path, {"total_count": 101, "check_runs": late},
+                      when=lambda seen: seen.query.get("page") == "2")
+        runs = GitHubApi.from_settings().check_runs("a", "b", "abc")
+        self.assertEqual(len(runs), 101)
+        self.assertEqual(runs[-1], {"id": 100, "name": "late", "status": "completed", "conclusion": "failure"})
+        pages = [seen.query.get("page") for seen in self.gh.requests("GET", path)]
+        self.assertEqual(pages, ["1", "2"])
+
 
 class ReadsTest(Scratch):
     def test_whoami_says_whether_the_token_is_teenys(self):
