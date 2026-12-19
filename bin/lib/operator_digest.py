@@ -46,6 +46,7 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import json
+import math
 import os
 import sqlite3
 import stat
@@ -104,15 +105,24 @@ class Queue:
 
 
 def _when(value: Any) -> float | None:
-    """Epoch seconds from a number or an ISO time; None when neither."""
+    """Epoch seconds from a number or an ISO time; None when neither: a
+    non-finite or unreadably large number, or a word float() would read as
+    one ("inf", "nan"), is no time a queue started waiting."""
     if isinstance(value, (int, float)) and not isinstance(value, bool):
-        return float(value)
+        try:
+            at = float(value)
+        except OverflowError:
+            return None
+        return at if math.isfinite(at) else None
     if isinstance(value, str) and value.strip():
         text = value.strip()
-        try:
-            return float(text)
-        except ValueError:
-            pass
+        if text.isascii():
+            try:
+                at = float(text)
+            except ValueError:
+                at = None
+            if at is not None:
+                return at if math.isfinite(at) else None
         try:
             parsed = dt.datetime.fromisoformat(text.replace("Z", "+00:00"))
         except ValueError:

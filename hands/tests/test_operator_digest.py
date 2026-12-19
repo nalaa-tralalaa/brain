@@ -195,6 +195,32 @@ class GatherTest(Fixture):
         self.assertEqual(q["issues:needs-operator"].refs, ["#9", "#10"])
         self.assertEqual(q["guard:outbound:links"].refs, ["1-3"])
 
+    def test_a_torn_time_is_no_time_not_a_crash_of_the_digest(self):
+        # A ledger time float() reads as infinity, or an int too large to
+        # read, is no time: the queue still counts, its oldest comes from
+        # the rows beside it, and the digest renders instead of crashing.
+        self.conn.execute(
+            "INSERT INTO browser_tasks (kind, goal, start_url, done_when, status, created_at, finished_at,"
+            " notes, text) VALUES ('signup', ?, 'https://example.com', ?, 'needs_human', ?, ?, ?, ?)",
+            (STRANGER, STRANGER, float("-inf"), float("-inf"), STRANGER, STRANGER))
+        self.conn.execute(
+            "INSERT INTO moltbook_pending (at, kind, content_id, verification_code, challenge_text,"
+            " expires_at, status, note) VALUES (?, 'comment', 'c1', 'code', ?, 'inf', 'needs_verification', ?)",
+            (float("-inf"), STRANGER, STRANGER))
+        q = self.queues()
+        self.assertEqual(q["tasks"].count, 3)
+        self.assertEqual(digest.age(T0 - q["tasks"].oldest), "4d 23h")
+        self.assertEqual(q["moltbook"].count, 2)  # an unreadable expiry is not an expired challenge
+        self.assertEqual(digest.age(T0 - q["moltbook"].oldest), "10m")
+        text = digest.render(list(q.values()), T0, "tiny-terminal/brain")
+        self.assertIn("| Browser tasks that need a person | 3 | 4d 23h |", text)
+        for torn in (float("inf"), float("-inf"), float("nan"), 10**400,
+                     "inf", "-infinity", "nan", "1e999", "١٧٦٥٠٠٠٠٠٠"):
+            self.assertIsNone(digest._when(torn), torn)
+        self.assertEqual(digest._when(T0), T0)
+        self.assertEqual(digest._when(str(int(T0))), T0)
+        self.assertEqual(digest._when(iso(T0)), T0)
+
     def test_without_github_the_github_queues_say_so_and_fresh_audits_still_count(self):
         q = self.queues(gh=False)
         self.assertEqual(q["issues:help wanted"].error, "GitHub was not read")
