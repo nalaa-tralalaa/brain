@@ -13,6 +13,7 @@ import json
 import os
 import sqlite3
 import sys
+import tempfile
 import unittest
 import unittest.mock
 from pathlib import Path
@@ -354,6 +355,16 @@ class Grades(CheckCase):
     def test_a_pr_that_closed_no_cycle_issue_is_not_graded(self):
         self.assertEqual(self.grade([pr(801, self.M, body="Closes #5")])["grades"], [])
 
+    def test_a_torn_grades_file_grades_afresh_not_a_crash(self):
+        self.live()
+        path = cycle_check.check_dir() / "grades.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        nested = "[" * 200_000 + "]" * 200_000
+        for torn in ('"x"', "5", "[1]", '{"801": 3}', nested):
+            path.write_text(torn)
+            got = self.grade([pr(801, self.M, closes=(700,))])
+            self.assertEqual(got["grades"][0]["grade"], "too-early", torn[:20])
+
     def test_the_stage_runs_before_the_audit_and_writes_where_the_audit_reads(self):
         self.readers = {name: getattr(evolve, name) for name in cycle_check.HOST_READERS}
         self.assertLess(cycle.STAGES.index("grade"), cycle.STAGES.index("audit"))
@@ -408,6 +419,58 @@ class Heartbeats(CheckCase):
         self.assertEqual(status, "fail")
         self.assertIn("daily heartbeat is in the future", detail)
         self.assertIn("hourly heartbeat is in the future", detail)
+
+
+class TornJsonFiles(unittest.TestCase):
+    """cycle_check.read_json and the readers that expect a dict from it:
+    a state file torn by a partial write, replaced by a scalar, or nested
+    past the decoder's stack reads as no file, never as a crash that
+    takes the hourly check down before its heartbeat."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        patcher = unittest.mock.patch.object(cycle_check, "cycles_dir", return_value=self.root)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def write(self, rel, text):
+        path = self.root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+        return path
+
+    def test_a_file_nested_too_deeply_reads_as_the_default(self):
+        nested = "[" * 200_000 + "]" * 200_000
+        with self.assertRaises(RecursionError):
+            json.loads(nested)
+        path = self.write("deep.json", nested)
+        self.assertEqual(cycle_check.read_json(path, {}), {})
+
+    def test_a_filed_file_that_is_not_a_dict_files_nothing(self):
+        for torn in ('"x"', "5", "[1]", "true"):
+            self.write("2026-11-09/filed.json", torn)
+            self.assertEqual(cycle_check.filed_issues(), {}, torn)
+        self.write("2026-11-09/filed.json", '{"issues": [{"number": 7, "title": "t"}]}')
+        self.assertEqual(sorted(cycle_check.filed_issues()), [7])
+
+    def test_facts_that_are_not_a_dict_saw_nothing(self):
+        findings = cycle_check.Findings(None)
+        for torn in ('"x"', "5", '{"findings": [1]}', '{"findings": "x"}'):
+            self.write("2026-11-09/facts/evolve.json", torn)
+            self.assertEqual(findings.seen("2026-11-09"), [], torn)
+        self.write("2026-11-09/facts/evolve.json",
+                   '{"findings": {"current": [{"id": "act_failed:x:y"}]}}')
+        self.assertEqual(findings.seen("2026-11-09"), ["act_failed:x:y"])
+
+    def test_a_deeply_nested_doctor_report_is_no_report(self):
+        nested = "[" * 200_000 + "]" * 200_000
+        self.write("doctor.json", nested)
+        with unittest.mock.patch.object(evolve, "state_dir", return_value=self.root):
+            self.assertIsNone(cycle_check.doctor_red())
+            self.write("doctor.json", '{"ok": false, "checks": [{"check": "x", "status": "fail"}]}')
+            self.assertEqual(cycle_check.doctor_red(), "x")
 
 
 if __name__ == "__main__":

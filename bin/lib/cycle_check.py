@@ -158,7 +158,7 @@ def write_json(path: Path, value: Any) -> None:
 def read_json(path: Path, default: Any = None) -> Any:
     try:
         return json.loads(path.read_text())
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return default
 
 
@@ -427,7 +427,8 @@ def filed_issues() -> dict[int, Json]:
     """Every issue my cycles filed (state/cycles/<date>/filed.json), by number."""
     out: dict[int, Json] = {}
     for path in sorted(cycles_dir().glob("*/filed.json")):
-        for rec in (read_json(path, {}) or {}).get("issues") or []:
+        got = read_json(path, {})
+        for rec in (got if isinstance(got, dict) else {}).get("issues") or []:
             if isinstance(rec, dict) and isinstance(rec.get("number"), int):
                 out[rec["number"]] = {**rec, "cycle": path.parent.name}
     return out
@@ -456,8 +457,10 @@ class Findings:
         self._drawn: dict[str, list[Any]] = {}
 
     def seen(self, cycle: str) -> list[str]:
-        facts = read_json(cycles_dir() / cycle / "facts" / "evolve.json", {}) or {}
-        current = ((facts.get("findings") or {}).get("current")) or []
+        facts = read_json(cycles_dir() / cycle / "facts" / "evolve.json", {})
+        facts = facts if isinstance(facts, dict) else {}
+        findings = facts.get("findings")
+        current = (findings.get("current") if isinstance(findings, dict) else None) or []
         return [str(f.get("id")) for f in current if isinstance(f, dict) and f.get("id")]
 
     def drawn(self, cycle: str) -> list[Any]:
@@ -1171,7 +1174,8 @@ def _grade(gh: Gh, dry: bool, publisher: Any, merges: list[Json] | None, cfg: Se
            state: Json | None, now: float) -> Json:
     live_state = state is None
     state = load_state() if state is None else state
-    kept = read_json(check_dir() / "grades.json", {}) or {}
+    kept = read_json(check_dir() / "grades.json", {})
+    kept = kept if isinstance(kept, dict) else {}
     if merges is None:
         merges = fetch_merges(gh, now - cfg.grade_days * DAY, now)
     filed, findings = filed_issues(), Findings(ecfg)
@@ -1182,8 +1186,9 @@ def _grade(gh: Gh, dry: bool, publisher: Any, merges: list[Json] | None, cfg: Se
         if not any(n in filed for n in closes(pr)):
             continue
         n = str(pr["number"])
-        if kept.get(n, {}).get("grade") in FINAL:
-            out["grades"].append(kept[n])
+        entry = kept.get(n)
+        if isinstance(entry, dict) and entry.get("grade") in FINAL:
+            out["grades"].append(entry)
             continue
         cand = cand_of(pr)
         goal = own_goal(pr, filed, findings, ecfg["EVOLVE_OUTCOME_LAST_DAYS"])
