@@ -59,11 +59,21 @@ def _int(value: Any) -> int | None:
         return None
     if isinstance(value, (int, float)):
         cleaned = int(value)
-    elif isinstance(value, str) and value.strip().lstrip("-").isdigit():
-        # lstrip("-") also accepts "--1", which int() rejects; a malformed
-        # karma is left out, never a crash that rolls back the settle.
+    elif isinstance(value, str):
+        # Plain ASCII digits only, with one optional leading minus:
+        # str.isdigit() and int() also accept another script's digits
+        # (Arabic-Indic, fullwidth, Devanagari), so a malformed report
+        # field like "١٣١" fabricated the count 131 and overwrote the
+        # stored karma through the usable-field gate. A superscript
+        # passes isdigit() but int() rejects it, and a digit string
+        # past int()'s conversion limit raises too; every malformed
+        # shape is left out, never a crash that rolls back the settle.
+        text = value.strip()
+        digits = text[1:] if text.startswith("-") else text
+        if not digits or not all("0" <= char <= "9" for char in digits):
+            return None
         try:
-            cleaned = int(value.strip())
+            cleaned = int(text)
         except ValueError:
             return None
     else:

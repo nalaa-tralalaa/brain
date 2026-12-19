@@ -222,6 +222,36 @@ class SettleTest(Scratch):
             conn.close()
         self.assertEqual((row["karma_post"], row["karma_comment"]), (5, 131))
 
+    def test_a_karma_in_another_scripts_digits_is_left_out_not_read_as_a_count(self):
+        # isdigit() and int() accept Arabic-Indic, fullwidth and
+        # Devanagari digits, so a malformed report field like "١٣١"
+        # fabricated the count 131, passed the usable-field gate and
+        # overwrote the stored karma. Karma is read in plain ASCII
+        # digits only, like the counts the other hands read.
+        from teeny_hands.reddit import rules
+
+        for i, bad in enumerate(("١٣١", "１３１", "१३१", "1٣1", "-٤٢")):
+            thread = f"https://www.reddit.com/r/AI_Agents/comments/abc16{i}/how_do_you_retry_tool_calls/"
+            out = actions.comment({"thread": thread, "body": "a comment"})
+            settled = self.finish(out["task_id"], reddit={"handle": "teenydroid",
+                                                          "karma": {"post": bad, "comment": 131 + i}})
+            self.assertEqual(settled["reddit"]["status"], "done")
+            self.assertTrue(settled["reddit"]["account"])
+            conn = rules.db()
+            try:
+                row = dict(conn.execute("SELECT * FROM reddit_account WHERE handle = 'teenydroid'").fetchone())
+            finally:
+                conn.close()
+            self.assertEqual((row["karma_post"], row["karma_comment"]), (5, 131 + i),
+                             "the other-script field is left out, the usable one lands")
+        # A report whose only account field is another script's digits is
+        # a true no-op: no fabricated count moves checked_at.
+        out = actions.comment({"thread": "https://www.reddit.com/r/AI_Agents/comments/abc169/how_do_you_retry_tool_calls/",
+                               "body": "a comment"})
+        settled = self.finish(out["task_id"], reddit={"handle": "teenydroid",
+                                                      "karma": {"post": "١٣١"}})
+        self.assertNotIn("account", settled["reddit"])
+
     def test_a_too_big_karma_field_is_left_out_not_a_crash(self):
         # tiny-terminal on #963: _int turned 10**400, 1e300 or a long
         # numeric string into a Python int sqlite cannot bind, so the
