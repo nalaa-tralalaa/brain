@@ -169,7 +169,7 @@ def truncate_at_boundary(text: str, max_length: int) -> str:
     if cut and (cut[-1].isspace() or (len(cut) < len(text) and text[len(cut)].isspace())):
         return cut.rstrip()
     last_space = next((i for i in range(len(cut) - 1, -1, -1) if cut[i].isspace()), None)
-    if last_space:
+    if last_space is not None:
         # The word before that space is whole in the original too, so a
         # receipt link standing there is complete and stays.
         return cut[:last_space].rstrip()

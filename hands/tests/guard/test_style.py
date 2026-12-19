@@ -174,6 +174,11 @@ class TruncateAtBoundaryTest(unittest.TestCase):
     def test_keeps_a_word_that_ends_exactly_at_the_cut(self):
         self.assertEqual(truncate_at_boundary("we are building together now", 15), "we are building")
 
+    # The only whitespace before the sliced word is the leading space:
+    # falling back to it leaves nothing whole, so half a word is not kept.
+    def test_falls_back_to_a_leading_space_rather_than_keeping_half_a_word(self):
+        self.assertEqual(truncate_at_boundary(" OpenHumans together now", 10), "")
+
     def test_still_drops_a_url_that_is_the_whole_cut_token(self):
         self.assertEqual(truncate_at_boundary("https://example.com/tx/abcdef", 20), "")
 
