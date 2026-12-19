@@ -219,6 +219,14 @@ def snapshot() -> Json:
         except hand.HandError as exc:
             failed[source] = str(exc)
             continue
+        except Exception as exc:  # noqa: BLE001 - a failed source is reported; the others still land
+            # Not every failure is a HandError: a torn ledger row raises
+            # OverflowError/ValueError out of a reader (int() of a stored
+            # score), and a locked ledger sqlite3.Error. Either would
+            # otherwise abort the snapshot and lose every source already
+            # read that day.
+            failed[source] = f"{type(exc).__name__}: {exc}"
+            continue
         if metrics is None:
             skipped[source] = "nothing read yet"
             continue

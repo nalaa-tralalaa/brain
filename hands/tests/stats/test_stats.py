@@ -132,6 +132,20 @@ class StatsTest(unittest.TestCase):
         # The ledger's numbers do not need the profile read.
         self.assertEqual(set(out["written"]), {"x", "moltbook_ledger", "github"})
 
+    def test_a_source_failing_outside_handerror_does_not_stop_the_others(self):
+        # A torn ledger row fails a reader outside HandError (int() of a
+        # stored score: OverflowError), and a locked ledger with
+        # sqlite3.Error. Either used to abort the snapshot and lose every
+        # source already read that day; a failed source is reported and
+        # the others still land.
+        from unittest import mock
+
+        with mock.patch.object(collect, "moltbook_ledger_metrics", side_effect=OverflowError("int too large")):
+            out = collect.snapshot()
+        self.assertIn("OverflowError", out["failed"]["moltbook_ledger"])
+        self.assertEqual(set(out["written"]), {"x", "moltbook", "github"})
+        self.assertIn(("2026-09-14", "x", "followers", 120.0), self.rows())
+
     def test_a_non_finite_or_huge_number_is_left_out_not_stored(self):
         # 1e999 in a JSON answer reads as inf, and a 400-digit count does
         # not fit a float: neither is a number the ledger can hold, and
