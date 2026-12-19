@@ -224,7 +224,7 @@ class GitHubApi:
         if label:
             query.append(("labels", label))
         got = self.call("GET", self._path("repos", owner, name, "issues"), query)
-        return [to_issue(item) for item in (got if isinstance(got, list) else []) if "pull_request" not in item]
+        return [to_issue(item) for item in (got if isinstance(got, list) else []) if isinstance(item, Mapping) and "pull_request" not in item]
 
     def pr(self, owner: str, name: str, number: int) -> Json | None:
         try:

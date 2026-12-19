@@ -97,6 +97,21 @@ class ReadsTest(Scratch):
         query = self.gh.requests("GET", "/repos/a/b/issues")[0].query
         self.assertEqual((query["labels"], query["per_page"], query["state"]), ("good first issue", "5", "open"))
 
+    def test_issues_skip_entries_that_are_not_objects(self):
+        self.gh.route(
+            "GET",
+            "/repos/a/b/issues",
+            [
+                {"number": 1, "title": "bug"},
+                7,
+                "junk",
+                None,
+                {"number": 2, "title": "a pr", "pull_request": {}},
+            ],
+        )
+        out = reads.issues("a/b", None, 5)["issues"]
+        self.assertEqual([i["number"] for i in out], [1])
+
     def test_pr(self):
         self.gh.route(
             "GET",
