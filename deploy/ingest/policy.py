@@ -230,7 +230,11 @@ def _published(info: dict) -> str | None:
         return _dt.datetime.fromtimestamp(stamp, _dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     day = info.get("upload_date")
     if isinstance(day, str) and re.fullmatch(r"20[0-9]{2}[01][0-9][0-3][0-9]", day):
-        return f"{day[:4]}-{day[4:6]}-{day[6:]}T00:00:00Z"
+        try:
+            real = _dt.date(int(day[:4]), int(day[4:6]), int(day[6:]))
+        except ValueError:
+            return None
+        return f"{real.isoformat()}T00:00:00Z"
     return None
 
 

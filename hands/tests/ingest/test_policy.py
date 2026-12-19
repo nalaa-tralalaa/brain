@@ -251,6 +251,14 @@ class ProbeFieldsTest(unittest.TestCase):
         got = policy.probe_fields({"id": "x", "upload_date": "20261117"}, "youtube", "https://youtu.be/x")
         self.assertEqual(got["published_at"], "2026-11-17T00:00:00Z")
 
+    def test_an_upload_date_that_is_not_a_real_day_publishes_no_date(self):
+        for day in ("20261939", "20260230", "20260229", "20260431", "20260010", "20260100", "20261301"):
+            with self.subTest(day=day):
+                got = policy.probe_fields({"id": "x", "upload_date": day}, "youtube", "https://youtu.be/x")
+                self.assertIsNone(got["published_at"])
+        leap = policy.probe_fields({"id": "x", "upload_date": "20240229"}, "youtube", "https://youtu.be/x")
+        self.assertEqual(leap["published_at"], "2024-02-29T00:00:00Z")
+
 
 class ListingEntryTest(unittest.TestCase):
     def test_a_flat_entry_becomes_a_listing_entry(self):
