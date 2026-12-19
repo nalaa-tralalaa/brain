@@ -359,6 +359,37 @@ class ReceiptsTest(ReceiptsCase):
         self.assertEqual(withheld, {"x.post": 1, "x.reply": 1, "github.push": 1, "build.shipped": 1,
                                     "wallet.paid": 1, "github.new-verb": 1})
 
+    def test_a_time_i_cannot_publish_withholds_its_receipt_instead_of_crashing_the_run(self):
+        # A receipt's time is published like every other value, so it passes
+        # a guard too: an infinite, out-of-range, pre-epoch or text time, and
+        # a bounty deadline that is not the whole second it would state, are
+        # withheld whole. float()/int() would parse or truncate them into a
+        # crash in append() (or a second the ledger never held), taking
+        # every other receipt of the run down with it.
+        from teeny_hands.bounty import store as bounty_store
+
+        conn = hand.db()
+        conn.executescript(bounty_store.SCHEMA)
+        conn.close()
+        self.sql("INSERT INTO x_posts VALUES ('101', 'post', 'gm', NULL, NULL, '[]', ?)", AT)
+        self.sql("INSERT INTO x_posts VALUES ('106', 'post', 'gm', NULL, NULL, '[]', ?)", math.inf)
+        self.sql("INSERT INTO x_posts VALUES ('107', 'post', 'gm', NULL, NULL, '[]', ?)", -5.0)
+        self.sql("INSERT INTO x_posts VALUES ('108', 'post', 'gm', NULL, NULL, '[]', 'inf')")
+        bounty = ("INSERT INTO bounties (created_at, title, rules, prize_raw, deadline, channels, x_post_id,"
+                  " public_at) VALUES (?, 't', 'r', 25000000, ?, '[\"x\"]', ?, ?)")
+        self.sql(bounty, AT, AT + 86400.0, "1001", AT)
+        self.sql(bounty, AT, math.inf, "1002", AT)
+        self.sql(bounty, AT, AT + 86400.9, "1003", AT)
+        self.sql(bounty, AT, "1_789_444_800", "1004", AT)
+        actions, withheld = self.gather()
+        for action in actions:  # every gathered time renders: append() cannot die on it
+            receipts._iso(action.at)
+        self.assertEqual({a.kind: a.ref for a in actions},
+                         {"x.post": {"id": "101"},
+                          "bounty.opened": {"id": 1, "prize_raw": 25000000, "deadline": int(AT + 86400),
+                                            "x_post": "1001"}})
+        self.assertEqual(withheld, {"x.post": 3, "bounty.opened": 3})
+
     def test_a_thread_continuation_is_a_receipt_of_its_own_kind(self):
         self.seed()
         self.sql("INSERT INTO x_posts VALUES ('105', 'thread', 'and then', '101', NULL, '[]', ?)", AT + 120)

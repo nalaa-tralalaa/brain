@@ -220,6 +220,38 @@ def _int(value: Any, low: int = 0) -> int:
     return value
 
 
+def _when(at: Any) -> float:
+    """An action's time as a moment the chain can state: a finite epoch
+    second, not before the epoch, that _iso can render. Anything else (an
+    infinite or out-of-range REAL, a text spelling float() would parse) is
+    a time I cannot publish, so its receipt is withheld like any other
+    value that fails its guard, instead of crashing append()."""
+    if isinstance(at, bool) or not isinstance(at, (int, float)):
+        raise Withheld
+    when = float(at)
+    if not math.isfinite(when) or when < 0:
+        raise Withheld
+    try:
+        dt.datetime.fromtimestamp(when, dt.timezone.utc)
+    except (OverflowError, OSError, ValueError):
+        raise Withheld
+    return when
+
+
+def _deadline(value: Any) -> int:
+    """A bounty's deadline as the whole second the receipt states: the
+    ledger holds a REAL epoch, so a finite integral float is that second;
+    a fractional, infinite or text deadline is not a second I can state
+    exactly, and int() must not truncate or spell it into one."""
+    if isinstance(value, bool):
+        raise Withheld
+    if isinstance(value, int):
+        return _int(value)
+    if isinstance(value, float) and math.isfinite(value) and value.is_integer():
+        return _int(int(value))
+    raise Withheld
+
+
 def _repo_and_sha(repo: Any, commit_url: Any) -> Json:
     repo = _match(REPO, repo)
     if not isinstance(commit_url, str):
@@ -295,7 +327,7 @@ def gather(conn: sqlite3.Connection) -> tuple[list[Action], dict[str, int]]:
     def add(kind: str, at: Any, row: sqlite3.Row, build: Callable[[], Json], key: str | None = None) -> None:
         try:
             ref = build()
-            when = float(at)
+            when = _when(at)
         except (Withheld, TypeError, ValueError):
             withheld[kind] = withheld.get(kind, 0) + 1
             return
@@ -394,7 +426,7 @@ def gather(conn: sqlite3.Connection) -> tuple[list[Action], dict[str, int]]:
 
     for r in _rows(conn, "SELECT * FROM bounties WHERE x_post_id IS NOT NULL ORDER BY created_at, id"):
         add("bounty.opened", r["public_at"] or r["created_at"], r, lambda r=r: {
-            "id": _int(r["id"], 1), "prize_raw": _int(r["prize_raw"], 1), "deadline": _int(int(r["deadline"])),
+            "id": _int(r["id"], 1), "prize_raw": _int(r["prize_raw"], 1), "deadline": _deadline(r["deadline"]),
             "x_post": _match(X_ID, r["x_post_id"])})
     for r in _rows(conn, "SELECT * FROM bounties WHERE winner_post_id IS NOT NULL ORDER BY picked_at, id"):
         add("bounty.picked", r["picked_at"] or r["created_at"], r, lambda r=r: {
