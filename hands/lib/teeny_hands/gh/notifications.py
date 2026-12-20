@@ -132,7 +132,8 @@ def _kind(note: Mapping[str, Any], subject_path: str, comment_path: str | None) 
     if comment_path and comment_path != subject_path:
         found = _COMMENT.search(comment_path)
         return "review" if found and found.group(1) == "pulls" else "comment"
-    return "pr" if (note.get("subject") or {}).get("type") == "PullRequest" else "issue"
+    subject = note.get("subject") if isinstance(note.get("subject"), Mapping) else {}
+    return "pr" if subject.get("type") == "PullRequest" else "issue"
 
 
 def _skip_reason(repo_owner: str, note: Mapping[str, Any], author: str | None) -> str | None:

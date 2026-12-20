@@ -109,6 +109,22 @@ class NotificationsTest(Scratch):
         # Another repository's comment, not a mention, is never even fetched.
         self.assertEqual(self.gh.requests("GET", "/repos/someone/else/issues/comments/10"), [])
 
+    def test_a_shapeless_subject_is_skipped_not_a_crash_that_wedges_intake(self):
+        # A notification whose subject is not an object must be skipped
+        # like any other unreadable subject; crashing on it would stop
+        # the cursor before every later notification, on every run.
+        shapeless = self.note(20, "tiny-terminal/crabs", 21, updated="2026-09-14T05:00:00Z")
+        shapeless["subject"] = 7
+        self.note(21, "tiny-terminal/crabs", 22, kind="Issue", updated="2026-09-14T06:00:00Z")
+        self.said("/repos/tiny-terminal/crabs/issues/22", "ana", "still read after the shapeless one")
+        out = notifications.ingest()
+        self.assertEqual(out["new"], {"offered": 1, "skipped": 1})
+        self.assertEqual(out["cursor"], "2026-09-14T06:00:00Z")
+        (got,) = self.inbox()
+        self.assertEqual(got["ref"], "tiny-terminal/crabs#22:opened")
+        rows = {row["repo"] + str(row["number"]): row for row in notifications.recent()["notifications"]}
+        self.assertEqual(rows["tiny-terminal/crabsNone"]["status"], "skipped")
+
     def test_a_url_on_another_host_is_never_fetched(self):
         item = self.note(11, "tiny-terminal/crabs", 14, comment="issues/comments/11")
         item["subject"]["latest_comment_url"] = "https://evil.example/repos/tiny-terminal/crabs/issues/comments/11"
