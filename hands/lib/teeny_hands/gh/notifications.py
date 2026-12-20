@@ -246,7 +246,7 @@ def stars(gh: GitHubApi, conn: sqlite3.Connection) -> int:
         if not isinstance(count, int):
             continue
         full = repo["full_name"]
-        row = conn.execute("SELECT stars FROM gh_stars WHERE repo IN (?, ?) ORDER BY at DESC", recorded_slugs(full)).fetchone()
+        row = conn.execute("SELECT stars, at FROM gh_stars WHERE repo IN (?, ?) ORDER BY at DESC", recorded_slugs(full)).fetchone()
         if row is not None and count > row["stars"]:
             # The stimulus before the baseline moves, for the same reason
             # as in `_one`: `add` is idempotent on its ref, so a retry
