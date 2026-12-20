@@ -310,13 +310,29 @@ def push_branch(git_dir: str | Path, repo: str, branch: str, since: str, gh: Git
     return {"pushed": repo, "branch": ref, "commit": sha}
 
 
+def _open_count(answer: Mapping[str, Any], repo: str, kind: str, rule: str) -> int:
+    """How many of Teeny's open `kind` a search answer proves: only a plain
+    non-negative integer `total_count`, consistent with the items sent,
+    proves anything. A count with no such shape (missing, text, a list, a
+    negative) or items outnumbering it means the search did not answer the
+    question, so the gate refuses, the way it refuses a timed-out search,
+    rather than read the answer as "none open" or crash on it."""
+    count = answer.get("total_count")
+    items = answer.get("items")
+    if (isinstance(count, bool) or not isinstance(count, int) or count < 0
+            or (isinstance(items, list) and len(items) > count)):
+        raise hand.Refused(f"could not tell whether Teeny has an open {kind} in {repo}; try again later",
+                           rule=rule)
+    return count
+
+
 def _check_external(gh: GitHubApi, owner: str, name: str) -> None:
     """The rules for a pull request on somebody else's project, cheapest
     first: the day's cap, one open PR at a time, the project's policy."""
     repo = f"{owner}/{name}"
     _spend_external("pull requests", max_external_prs(), "GH_MAX_EXTERNAL_PRS_PER_DAY", external_prs_today())
     open_prs = gh.search_issues(f"repo:{repo} author:{user()} type:pr state:open", 5)
-    if int(open_prs.get("total_count") or 0) > 0:
+    if _open_count(open_prs, repo, "pull request", "open_pr") > 0:
         raise hand.Refused(f"Teeny already has an open pull request in {repo}; one at a time", rule="open_pr")
     verdict = reads.contributing(owner, name, gh)
     if verdict["forbids_ai"]:
@@ -534,7 +550,7 @@ def _open_external_issue(body: Mapping[str, Any], owner: str, name: str, gh: Git
             # GitHub's search timed out: a zero count proves nothing.
             raise hand.Refused(f"could not tell whether Teeny has an open issue in {repo}; try again later",
                                rule="open_issue")
-        if int(open_issues.get("total_count") or 0) > 0:
+        if _open_count(open_issues, repo, "issue", "open_issue") > 0:
             raise hand.Refused(f"Teeny already has an open issue in {repo}; one at a time", rule="open_issue")
         verdict = reads.contributing(owner, name, gh)
         if verdict["forbids_ai"]:
