@@ -56,6 +56,21 @@ class ClientTest(Scratch):
                 split_repo(bad)
         self.assertEqual(split_repo("tinyhumansai/openhuman"), ("tinyhumansai", "openhuman"))
 
+    def test_a_write_whose_answer_has_no_shape_still_answers(self):
+        # The write has already happened when its answer is read; a success
+        # body that is not an object must come back as unnamed fields, not
+        # crash before the caller records the write.
+        self.gh.route("POST", "/repos/a/b/pulls", [7], status=201)
+        self.gh.route("POST", "/repos/a/b/issues/4/comments", "done", status=201)
+        self.gh.route("POST", "/repos/a/b/issues", 7, status=201)
+        self.gh.route("POST", "/graphql", {"data": {"resolveReviewThread": {"thread": {
+            "id": "t1", "isResolved": True, "comments": {"nodes": {"x": 1}}}}}})
+        gh = GitHubApi.from_settings()
+        self.assertEqual(gh.open_pr("a", "b", "h", "main", "t", "x"), {"number": None, "html_url": None})
+        self.assertEqual(gh.comment("a", "b", 4, "x"), {"id": None, "html_url": None})
+        self.assertEqual(gh.open_issue("a", "b", "t", "x"), {"number": None, "html_url": None})
+        self.assertEqual(gh.resolve_thread("t1"), {"id": "t1", "resolved": True, "last": None})
+
 
 class ReadsTest(Scratch):
     def test_whoami_says_whether_the_token_is_teenys(self):

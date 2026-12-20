@@ -317,7 +317,7 @@ class GitHubApi:
         got = self.call("GET", "/search/commits", [("q", q), ("per_page", str(max_results))])
         return got if isinstance(got, dict) else {}
 
-    # --- raw writes (only teeny_hands.gh.actions calls these) ---------------------------------
+# --- raw writes (only teeny_hands.gh.actions calls these) ---------------------------------
 
     def create_repo(self, name: str, description: str, private: bool) -> Json:
         return to_repo(self.call("POST", "/user/repos", body={"name": name, "description": description, "private": private}))
@@ -326,38 +326,39 @@ class GitHubApi:
         fields: Json = {"title": title, "head": head, "base": base, "body": body}
         if draft:
             fields["draft"] = True
-        got = self.call("POST", self._path("repos", owner, name, "pulls"), body=fields)
+        got = _answer(self.call("POST", self._path("repos", owner, name, "pulls"), body=fields))
         return {"number": got.get("number"), "html_url": got.get("html_url")}
 
     def comment(self, owner: str, name: str, number: int, body: str) -> Json:
-        got = self.call("POST", self._path("repos", owner, name, "issues", str(number), "comments"), body={"body": body})
+        got = _answer(self.call("POST", self._path("repos", owner, name, "issues", str(number), "comments"), body={"body": body}))
         return {"id": got.get("id"), "html_url": got.get("html_url")}
 
     def fork(self, owner: str, name: str) -> Json:
         return to_repo(self.call("POST", self._path("repos", owner, name, "forks"), body={}))
 
     def open_issue(self, owner: str, name: str, title: str, body: str) -> Json:
-        got = self.call("POST", self._path("repos", owner, name, "issues"), body={"title": title, "body": body})
+        got = _answer(self.call("POST", self._path("repos", owner, name, "issues"), body={"title": title, "body": body}))
         return {"number": got.get("number"), "html_url": got.get("html_url")}
 
     def set_status(self, owner: str, name: str, sha: str, state: str, context: str, description: str) -> Json:
-        got = self.call("POST", self._path("repos", owner, name, "statuses", sha),
-                        body={"state": state, "context": context, "description": description})
+        got = _answer(self.call("POST", self._path("repos", owner, name, "statuses", sha),
+                        body={"state": state, "context": context, "description": description}))
         return {"id": got.get("id"), "state": got.get("state"), "context": got.get("context")}
 
     def reply_thread(self, thread_id: str, body: str) -> Json:
         got = self.graphql(
             "mutation($id: ID!, $body: String!) { addPullRequestReviewThreadReply(input: "
             "{pullRequestReviewThreadId: $id, body: $body}) { comment { id url } } }", {"id": thread_id, "body": body})
-        made = (got.get("addPullRequestReviewThreadReply") or {}).get("comment") or {}
+        made = _answer(_answer(got.get("addPullRequestReviewThreadReply")).get("comment"))
         return {"id": made.get("id"), "html_url": made.get("url")}
 
     def resolve_thread(self, thread_id: str) -> Json:
         got = self.graphql(
             "mutation($id: ID!) { resolveReviewThread(input: {threadId: $id}) { thread { id isResolved "
             "comments(last: 1) { nodes { id author { __typename login } } } } } }", {"id": thread_id})
-        thread = (got.get("resolveReviewThread") or {}).get("thread") or {}
-        last = ((thread.get("comments") or {}).get("nodes") or [None])[-1]
+        thread = _answer(_answer(got.get("resolveReviewThread")).get("thread"))
+        nodes = _answer(thread.get("comments")).get("nodes")
+        last = nodes[-1] if isinstance(nodes, list) and nodes else None
         return {"id": thread.get("id"), "resolved": bool(thread.get("isResolved")), "last": last}
 
     def reopen_thread(self, thread_id: str) -> None:
@@ -365,22 +366,22 @@ class GitHubApi:
                      {"id": thread_id})
 
     def edit_pr(self, owner: str, name: str, number: int, fields: Mapping[str, str]) -> Json:
-        got = self.call("PATCH", self._path("repos", owner, name, "pulls", str(number)), body=dict(fields))
+        got = _answer(self.call("PATCH", self._path("repos", owner, name, "pulls", str(number)), body=dict(fields)))
         return {"number": got.get("number"), "html_url": got.get("html_url")}
 
     def close_pr(self, owner: str, name: str, number: int) -> Json:
-        got = self.call("PATCH", self._path("repos", owner, name, "pulls", str(number)), body={"state": "closed"})
+        got = _answer(self.call("PATCH", self._path("repos", owner, name, "pulls", str(number)), body={"state": "closed"}))
         return {"number": got.get("number"), "state": got.get("state"), "html_url": got.get("html_url")}
 
     def edit_issue(self, owner: str, name: str, number: int, fields: Mapping[str, str]) -> Json:
-        got = self.call("PATCH", self._path("repos", owner, name, "issues", str(number)), body=dict(fields))
+        got = _answer(self.call("PATCH", self._path("repos", owner, name, "issues", str(number)), body=dict(fields)))
         return {"number": got.get("number"), "html_url": got.get("html_url")}
 
     def close_issue(self, owner: str, name: str, number: int) -> Json:
-        got = self.call(
+        got = _answer(self.call(
             "PATCH", self._path("repos", owner, name, "issues", str(number)),
             body={"state": "closed", "state_reason": "completed"},
-        )
+        ))
         return {"number": got.get("number"), "state": got.get("state"), "html_url": got.get("html_url")}
 
 
@@ -393,6 +394,14 @@ def _clip(text: Any) -> str | None:
     if not isinstance(text, str):
         return None
     return text if len(text) <= _BODY_CHARS else text[:_BODY_CHARS] + "…"
+
+
+def _answer(got: Any) -> Mapping[str, Any]:
+    """A write's answer as a mapping: GitHub has already done the write by
+    the time this runs, so a success body with no shape (a list, a bare
+    string) must read as "no fields named", never crash the caller before
+    it records the write it just made."""
+    return got if isinstance(got, Mapping) else {}
 
 
 def _login(value: Any) -> str | None:
