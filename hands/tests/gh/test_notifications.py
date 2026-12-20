@@ -115,10 +115,15 @@ class NotificationsTest(Scratch):
         # the cursor before every later notification, on every run.
         shapeless = self.note(20, "tiny-terminal/crabs", 21, updated="2026-09-14T05:00:00Z")
         shapeless["subject"] = 7
+        # A second unreadable subject in the same repo gets its own
+        # ledger row (keyed by thread id), not the first one's
+        # "#None:opened" key, so it is counted too.
+        second = self.note(23, "tiny-terminal/crabs", 24, updated="2026-09-14T05:30:00Z")
+        second["subject"] = "nope"
         self.note(21, "tiny-terminal/crabs", 22, kind="Issue", updated="2026-09-14T06:00:00Z")
         self.said("/repos/tiny-terminal/crabs/issues/22", "ana", "still read after the shapeless one")
         out = notifications.ingest()
-        self.assertEqual(out["new"], {"offered": 1, "skipped": 1})
+        self.assertEqual(out["new"], {"offered": 1, "skipped": 2})
         self.assertEqual(out["cursor"], "2026-09-14T06:00:00Z")
         (got,) = self.inbox()
         self.assertEqual(got["ref"], "tiny-terminal/crabs#22:opened")

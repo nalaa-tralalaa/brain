@@ -165,6 +165,13 @@ def _one(gh: GitHubApi, conn: sqlite3.Connection, note: Mapping[str, Any], count
     number = int(found.group(1)) if found else None
     comment = _COMMENT.search(comment_path or "")
     tail = f"#{number}:{comment.group(2) if comment else 'opened'}"
+    # An unreadable subject has no number, so two of them in one repo
+    # would share the "#None:opened" key and the second would return at
+    # the existing-key check uncounted; the thread id keeps each its own
+    # row. Only a non-empty string id is used: a missing id keeps the
+    # old key rather than collapsing onto "#thread:None".
+    if number is None and isinstance(note.get("id"), str) and note["id"]:
+        tail = f"#thread:{note['id']}"
     key = repo + tail
     # Also the key it had before my account was renamed, so nothing is told
     # twice. Never a later row: that repository is a stranger's.
