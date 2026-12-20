@@ -288,7 +288,10 @@ def _history_changes(git_dir: Path, since: str, head: str) -> list[tuple[str, st
                    "--no-renames", "--diff-merges=remerge", f"{since}..{head}", "--").stdout
     changes: list[tuple[str, str, str, str]] = []
     commit = ""
-    tokens = raw.decode("utf-8", "replace").split("\0")
+    # surrogateescape, not replace: a non-UTF-8 filename must round-trip
+    # byte for byte into the pathspec that selects its patch, or the file
+    # is selected by a name git does not have and scans as empty.
+    tokens = raw.decode("utf-8", "surrogateescape").split("\0")
     index = 0
     while index < len(tokens):
         token = tokens[index].strip("\n")
@@ -342,7 +345,7 @@ def scan_branch(git_dir: Path, since: str, ref: str) -> list[dict[str, str]]:
     pushable however often the branch's history repeats it."""
     head = f"refs/heads/{ref}"
     names = _git_dir(git_dir, "diff", "--name-only", "-z", "--no-renames", "--diff-filter=d",
-                     f"{since}...{head}").stdout.decode("utf-8", "replace")
+                     f"{since}...{head}").stdout.decode("utf-8", "surrogateescape")
     paths = sorted({n for n in names.split("\0") if n})
     findings: dict[str, secretscan.Finding] = {}
     for item in secretscan.scan(paths, {}):
@@ -356,21 +359,55 @@ def scan_branch(git_dir: Path, since: str, ref: str) -> list[dict[str, str]]:
     # reads such files and strips the NULs; so does this).
     changes = _history_changes(git_dir, since, head)
     sizes = _blob_sizes(git_dir, {oid for _, _, old, new in changes for oid in (old, new)})
+    merges: dict[str, bool] = {}
     for commit, path, old, new in changes:
         if set(new) == {"0"}:
             continue  # a deletion adds no lines
-        if sizes.get(old) is None or sizes.get(new) is None or sizes[old] > MAX_SCAN_BYTES or sizes[new] > MAX_SCAN_BYTES:
+        if sizes.get(new) is None or sizes[new] > MAX_SCAN_BYTES:
+            findings.setdefault(path, secretscan.Finding(path, oversize))
+            continue
+        if sizes.get(old) is None:
+            # A remerge old blob lives in git's temporary object store and
+            # is gone by the time cat-file runs, so a clean conflict
+            # resolution reads as unsizable. For a merge commit, scan the
+            # new version's own lines instead: bounded by its sized cap,
+            # it covers every line the resolution could add, and a secret
+            # carried in from a parent was already scanned at the commit
+            # that added it. A non-merge old blob git cannot size is a
+            # genuinely unreadable published object: fail closed.
+            if commit not in merges:
+                parents = _git_dir(git_dir, "rev-list", "--parents", "-n", "1", commit,
+                                   check=False).stdout.decode().split()
+                merges[commit] = len(parents) > 2
+            if not merges[commit]:
+                findings.setdefault(path, secretscan.Finding(path, oversize))
+                continue
+            text = _git_dir(git_dir, "cat-file", "-p", new).stdout.decode("utf-8", "replace")
+            if "\0" in text:
+                text += "\n" + text.replace("\0", "")
+            found = secretscan.content_finding(path, text)
+            if found is not None:
+                findings.setdefault(path, found)
+            continue
+        if sizes[old] > MAX_SCAN_BYTES:
             findings.setdefault(path, secretscan.Finding(path, oversize))
             continue
         patch = _git_dir(git_dir, "show", "--text", "--format=", "--unified=0", "--no-renames",
                          "--remerge-diff", commit, "--", f":(literal){path}").stdout.decode("utf-8", "replace")
         _scan_patch(findings, patch)
     # And the branch's whole change, whatever its history showed, one file
-    # at a time under the same bound on both sides.
+    # at a time under the same bound on both sides. The three-dot diff
+    # starts at merge-base(since, head), so that side is sized too: an
+    # unsized base would emit its removed lines unbounded, and a base git
+    # cannot name fails closed.
+    base = _git_dir(git_dir, "merge-base", since, head, check=False).stdout.decode().strip()
     for path in paths:
         sides: list[int | None] = []
         pointer = False
-        for rev in (since, head):
+        if not base:
+            findings.setdefault(path, secretscan.Finding(path, oversize))
+            continue
+        for rev in (since, base, head):
             done = _git_dir(git_dir, "ls-tree", "-l", rev, "--", f":(literal){path}", check=False)
             fields = done.stdout.decode("utf-8", "replace").split()
             if len(fields) < 4:

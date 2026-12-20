@@ -425,6 +425,40 @@ class PushBranchTest(Scratch):
         findings = {f["path"]: f["rule"] for f in error.detail["findings"]}
         self.assertEqual(findings.get("blob.bin"), "a file over 2 MB")
 
+    def test_a_secret_in_a_non_utf8_filename_is_found(self):
+        """Filenames are decoded losslessly: with replacement decoding a
+        `invalid-\\xff.txt` selects a path git does not have, its patch
+        comes back empty, and its token publishes unscanned."""
+        self.me()
+        name = b"invalid-\xff.txt"
+        (self.clone / name.decode("utf-8", "surrogateescape")).write_bytes(
+            b"t = ghp_" + b"e" * 36 + b"\n")
+        git("-C", str(self.clone), "add", "-A")
+        git("-C", str(self.clone), "-c", "user.name=Teeny", "-c", "user.email=t@e",
+            "commit", "-q", "-m", "oops")
+        error = self.refused("secrets")
+        self.assertIn(name.decode("utf-8", "surrogateescape"),
+                      [f["path"] for f in error.detail["findings"]])
+
+    def test_a_clean_conflict_resolution_is_not_refused_for_its_remerge_blob(self):
+        """A remerge old blob lives in git's temporary object store, so
+        sizing it after the log runs fails and read as oversize: a clean
+        conflict resolution refused as a file over 2 MB. The merge's new
+        version is scanned on its own lines instead."""
+        self.me()
+        git("-C", str(self.clone), "checkout", "-q", "-b", "side", "refs/remotes/origin/main")
+        self.commit({"README.md": "# brain, side\n"}, "side")
+        git("-C", str(self.clone), "checkout", "-q", "teeny/briefer")
+        import subprocess as _sp
+        _sp.run(["git", "-C", str(self.clone), "-c", "user.name=Teeny", "-c", "user.email=t@e",
+                 "merge", "--no-commit", "side"], capture_output=True)  # conflicts; resolved below
+        (self.clone / "README.md").write_text("resolved\n")
+        git("-C", str(self.clone), "add", "-A")
+        git("-C", str(self.clone), "-c", "user.name=Teeny", "-c", "user.email=t@e",
+            "commit", "-q", "-m", "merge side")
+        out = self.push()
+        self.assertEqual(out["pushed"], "tiny-terminal/brain")
+
     def test_a_secret_in_an_earlier_version_is_found_after_the_file_is_cleaned(self):
         """Each version is scanned on its own: cleaning the file in a later
         commit does not hide the secret its earlier version published."""
