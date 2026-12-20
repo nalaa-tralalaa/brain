@@ -170,8 +170,14 @@ def _thread_comments(thread: dict) -> list[dict]:
     """A thread's opening comment (the finding) and its latest replies,
     each once."""
     opening = _nodes(thread, "opening")
-    seen = {c.get("id") for c in opening if c.get("id") is not None}
-    return opening + [c for c in _nodes(thread, "latest") if c.get("id") is None or c.get("id") not in seen]
+    # Only a text id can name the same comment twice. An id in any other
+    # shape (a list from a corrupt answer) is unhashable: it must not
+    # crash the read, and it dedupes nothing.
+    seen = {c.get("id") for c in opening if isinstance(c.get("id"), str)}
+    return opening + [
+        c for c in _nodes(thread, "latest")
+        if not isinstance(c.get("id"), str) or c.get("id") not in seen
+    ]
 
 
 def _said(node: dict, at: str) -> Json:

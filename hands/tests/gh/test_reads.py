@@ -176,6 +176,19 @@ class FeedbackTest(Scratch):
         self.assertEqual([t["path"] for t in out["threads"]], ["b.md"])
         self.assertEqual(out["omitted"]["threads"], 1)
 
+    def test_a_thread_comment_id_that_is_not_text_dedupes_nothing_and_does_not_crash(self):
+        self.gh.route("POST", "/graphql", {"data": {"repository": {"pullRequest": {
+            "number": 4, "state": "OPEN", "headRefName": "teeny/mind-x", "author": {"login": "tiny-terminal"},
+            "reviewThreads": {"totalCount": 1, "nodes": [{
+                "isResolved": False, "isOutdated": False, "path": "a.md", "line": 3,
+                "opening": {"nodes": [{"id": ["x"], "author": {"login": "bot"}, "body": "finding"}]},
+                "latest": {"nodes": [{"id": ["x"], "author": {"login": "bot"}, "body": "reply"},
+                                     {"id": "b", "author": {"login": "bot"}, "body": "second"}]}}]},
+            "reviews": {"nodes": []}, "comments": {"nodes": []}}}}})
+        out = reads.pr_feedback("tiny-terminal/brain", 4)
+        (thread,) = out["threads"]
+        self.assertEqual([c["body"] for c in thread["comments"]], ["finding", "reply", "second"])
+
     def test_no_such_pull_request_or_a_graphql_error(self):
         self.gh.route("POST", "/graphql", {"data": {"repository": {"pullRequest": None}}})
         self.assertIsNone(reads.pr_feedback("tiny-terminal/brain", 4))
