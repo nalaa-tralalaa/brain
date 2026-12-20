@@ -401,6 +401,39 @@ class PushBranchTest(Scratch):
         error = self.refused("secrets")
         self.assertIn("payload.txt", [f["path"] for f in error.detail["findings"]])
 
+    def test_a_clean_file_under_the_cap_is_not_refused_for_repeating_in_history(self):
+        """The 2 MB cap is per file version: a clean 1.1 MB file appears in
+        both its commit's patch and the branch-wide diff, and combining the
+        two before applying the cap refused a pushable branch."""
+        self.me()
+        (self.clone / "data.txt").write_text("x" * 1_100_000 + "\n")
+        git("-C", str(self.clone), "add", "-A")
+        git("-C", str(self.clone), "-c", "user.name=Teeny", "-c", "user.email=t@e",
+            "commit", "-q", "-m", "data")
+        out = self.push()
+        self.assertEqual(out["pushed"], "tiny-terminal/brain")
+
+    def test_an_oversize_binary_is_refused_by_size_before_its_patch_is_read(self):
+        """A binary over the cap is a finding by its blob size: --text would
+        otherwise make git write the whole blob into a buffered patch."""
+        self.me()
+        (self.clone / "blob.bin").write_bytes(b"\0" * (2 * 1024 * 1024 + 1))
+        git("-C", str(self.clone), "add", "-A")
+        git("-C", str(self.clone), "-c", "user.name=Teeny", "-c", "user.email=t@e",
+            "commit", "-q", "-m", "blob")
+        error = self.refused("secrets")
+        findings = {f["path"]: f["rule"] for f in error.detail["findings"]}
+        self.assertEqual(findings.get("blob.bin"), "a file over 2 MB")
+
+    def test_a_secret_in_an_earlier_version_is_found_after_the_file_is_cleaned(self):
+        """Each version is scanned on its own: cleaning the file in a later
+        commit does not hide the secret its earlier version published."""
+        self.me()
+        self.commit({"notes.txt": "t = ghp_" + "d" * 36 + "\n"}, "oops")
+        self.commit({"notes.txt": "clean\n"}, "clean")
+        error = self.refused("secrets")
+        self.assertIn("notes.txt", [f["path"] for f in error.detail["findings"]])
+
     def test_dry_run_pushes_nothing(self):
         self.configure(DRY_RUN="1")
         out = self.push()

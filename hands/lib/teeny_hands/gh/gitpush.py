@@ -259,45 +259,136 @@ def _added_lines(patch: str) -> dict[str, str]:
     return {path: "\n".join(lines) for path, lines in added.items()}
 
 
+def _blob_sizes(git_dir: Path, oids: set[str]) -> dict[str, int | None]:
+    """{blob: bytes} for OIDS, None for a blob git cannot size (a size the
+    scan cannot learn is a size it cannot vouch for). The zero blob (a
+    deletion's other side) is 0. Sizes come from `cat-file -s`, which reads
+    the object header only: learning a blob is oversize never buffers it."""
+    sizes: dict[str, int | None] = {}
+    for oid in oids:
+        if set(oid) == {"0"}:
+            sizes[oid] = 0
+            continue
+        done = _git_dir(git_dir, "cat-file", "-s", oid, check=False)
+        try:
+            sizes[oid] = int(done.stdout.decode().strip()) if done.returncode == 0 else None
+        except ValueError:
+            sizes[oid] = None
+    return sizes
+
+
+def _history_changes(git_dir: Path, since: str, head: str) -> list[tuple[str, str, str, str]]:
+    """(commit, path, old blob, new blob) for every change SINCE..HEAD makes,
+    merges read as the merge git makes by itself (--diff-merges=remerge).
+    --raw names the blobs a change moves between without emitting their
+    contents, so an oversize version is refused before any patch is asked
+    for. -z keeps a path git would quote verbatim: the tokens are the commit
+    line, the raw line, then the path."""
+    raw = _git_dir(git_dir, "log", "--raw", "-z", "--abbrev=40", "--format=commit %H",
+                   "--no-renames", "--diff-merges=remerge", f"{since}..{head}", "--").stdout
+    changes: list[tuple[str, str, str, str]] = []
+    commit = ""
+    tokens = raw.decode("utf-8", "replace").split("\0")
+    index = 0
+    while index < len(tokens):
+        token = tokens[index].strip("\n")
+        index += 1
+        if token.startswith("commit "):
+            commit = token[len("commit "):].strip()
+            continue
+        match = re.match(r":(\d+) (\d+) ([0-9a-f]+) ([0-9a-f]+) ([A-Z])", token)
+        if match is None or index >= len(tokens):
+            continue
+        path = tokens[index]
+        index += 1
+        if match.group(2) == "160000":
+            continue  # a submodule pointer: no file content to publish
+        changes.append((commit, path, match.group(3), match.group(4)))
+    return changes
+
+
+def _scan_patch(findings: dict[str, secretscan.Finding], patch: str) -> None:
+    """Scan one bounded patch (one file version's change): its added lines,
+    raw and NUL-stripped where they carry NULs, as the folder scan does.
+    Stripping alone can remove the word boundary a token rule needs
+    (`x\0ghp_...` matches, `xghp_...` does not), so the stripped form widens
+    the scan, never replaces it. The cap is applied to this version alone:
+    a file whose versions each fit is scanned version by version, however
+    often its history repeats it."""
+    for path, text in _added_lines(patch).items():
+        if len(text.encode("utf-8", "replace")) > MAX_SCAN_BYTES:
+            findings.setdefault(path, secretscan.Finding(path, f"a file over {MAX_SCAN_BYTES // (1024 * 1024)} MB"))
+            continue
+        if "\0" in text:
+            text += "\n" + text.replace("\0", "")
+        found = secretscan.content_finding(path, text)
+        if found is not None:
+            findings.setdefault(path, found)
+
+
 def scan_branch(git_dir: Path, since: str, ref: str) -> list[dict[str, str]]:
     """Every finding in what pushing REF adds to SINCE: the paths it adds or
     changes, and every line any of its commits adds (so a secret added and
     removed again is still found: the history is published too). What SINCE
-    already has is not this push's to vouch for."""
+    already has is not this push's to vouch for.
+
+    A version over the folder scan's per-file cap is a finding of its own
+    and its patch is never requested: --text would make git write the whole
+    blob into a patch the caller buffers, so the size is learned from the
+    blob header first and an oversize version refuses the push unscanned,
+    as an incomplete scan is never treated as clean. Every patch asked for
+    is one file version's change, bounded by the cap on both its sides, and
+    the cap is applied per version: a clean file under the cap stays
+    pushable however often the branch's history repeats it."""
     head = f"refs/heads/{ref}"
     names = _git_dir(git_dir, "diff", "--name-only", "-z", "--no-renames", "--diff-filter=d",
                      f"{since}...{head}").stdout.decode("utf-8", "replace")
-    # A merge commit's own lines, what its resolution added, are shown against
-    # the merge git makes by itself (--diff-merges); `log -p` alone shows none.
-    # --text: a UTF-16 file is binary to git, so without it the patch
-    # holds no lines for it and a secret inside publishes unseen (the
-    # folder scan reads such files and strips the NULs; so does this).
-    patch = _git_dir(git_dir, "log", "-p", "--text", "--diff-merges=remerge", "--format=", "--unified=0", "--no-renames",
-                     f"{since}..{head}",
-                     "--").stdout.decode("utf-8", "replace")
-    # And the branch's whole change, whatever its history showed.
-    patch += "\n" + _git_dir(git_dir, "diff", "--text", "--unified=0", "--no-renames",
-                             f"{since}...{head}").stdout.decode("utf-8", "replace")
-    # Scan the raw added lines and, where they carry NULs, the NUL-stripped
-    # form too, as the folder scan does: stripping alone can remove the
-    # word boundary a token rule needs (`x\0ghp_...` matches, `xghp_...`
-    # does not), so the stripped form must widen the scan, never replace it.
-    # A file whose added lines exceed the folder scan's per-file cap is a
-    # finding of its own rather than an unbounded buffer to scan: an
-    # incomplete scan is never treated as clean.
-    added: dict[str, str] = {}
-    oversize: list[secretscan.Finding] = []
-    for path, text in _added_lines(patch).items():
-        if len(text.encode("utf-8", "replace")) > MAX_SCAN_BYTES:
-            oversize.append(secretscan.Finding(path, f"a file over {MAX_SCAN_BYTES // (1024 * 1024)} MB"))
+    paths = sorted({n for n in names.split("\0") if n})
+    findings: dict[str, secretscan.Finding] = {}
+    for item in secretscan.scan(paths, {}):
+        findings.setdefault(item.path, item)
+    oversize = f"a file over {MAX_SCAN_BYTES // (1024 * 1024)} MB"
+    # Every version the history adds, one bounded patch at a time. A merge
+    # commit's own lines, what its resolution added, are shown against the
+    # merge git makes by itself (--remerge-diff); a plain show shows none.
+    # --text: a UTF-16 file is binary to git, so without it the patch holds
+    # no lines for it and a secret inside publishes unseen (the folder scan
+    # reads such files and strips the NULs; so does this).
+    changes = _history_changes(git_dir, since, head)
+    sizes = _blob_sizes(git_dir, {oid for _, _, old, new in changes for oid in (old, new)})
+    for commit, path, old, new in changes:
+        if set(new) == {"0"}:
+            continue  # a deletion adds no lines
+        if sizes.get(old) is None or sizes.get(new) is None or sizes[old] > MAX_SCAN_BYTES or sizes[new] > MAX_SCAN_BYTES:
+            findings.setdefault(path, secretscan.Finding(path, oversize))
             continue
-        if "\0" in text:
-            text += "\n" + text.replace("\0", "")
-        added[path] = text
-    findings = secretscan.scan(sorted({n for n in names.split("\0") if n}), added)
-    findings.extend(oversize)
-    return [item.as_dict() for item in findings]
-
+        patch = _git_dir(git_dir, "show", "--text", "--format=", "--unified=0", "--no-renames",
+                         "--remerge-diff", commit, "--", f":(literal){path}").stdout.decode("utf-8", "replace")
+        _scan_patch(findings, patch)
+    # And the branch's whole change, whatever its history showed, one file
+    # at a time under the same bound on both sides.
+    for path in paths:
+        sides: list[int | None] = []
+        pointer = False
+        for rev in (since, head):
+            done = _git_dir(git_dir, "ls-tree", "-l", rev, "--", f":(literal){path}", check=False)
+            fields = done.stdout.decode("utf-8", "replace").split()
+            if len(fields) < 4:
+                sides.append(0)  # absent on this side: no bytes to emit
+            elif fields[1] != "blob":
+                pointer = True  # a submodule pointer carries no file content
+                sides.append(0)
+            else:
+                sides.append(int(fields[3]) if fields[3].isdigit() else None)
+        if pointer:
+            continue
+        if any(side is None or side > MAX_SCAN_BYTES for side in sides):
+            findings.setdefault(path, secretscan.Finding(path, oversize))
+            continue
+        patch = _git_dir(git_dir, "diff", "--text", "--unified=0", "--no-renames",
+                         f"{since}...{head}", "--", f":(literal){path}").stdout.decode("utf-8", "replace")
+        _scan_patch(findings, patch)
+    return [item.as_dict() for item in findings.values()]
 
 def push_ref(git_dir: Path, owner: str, name: str, ref: str, token: str, user: str,
              expect: str | None = None) -> str:
