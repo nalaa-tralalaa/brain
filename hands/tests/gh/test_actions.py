@@ -435,13 +435,22 @@ class OpenPrTest(Scratch):
         # the gate or read as zero.
         for answer in ({"total_count": "x", "items": []}, {"total_count": [], "items": []},
                        {"items": []}, {"total_count": -1, "items": []},
-                       {"total_count": 0, "items": [{"number": 1}]}, [7]):
+                       {"total_count": 0, "items": [{"number": 1}]},
+                       {"total_count": 0, "items": "x"}, {"total_count": 0, "items": {"number": 1}},
+                       [7]):
             with self.subTest(answer=answer):
                 self.gh.route("GET", "/search/issues", answer)
                 with self.assertRaises(hand.Refused) as caught:
                     actions.open_pr(self.body())
                 self.assertEqual(caught.exception.detail["rule"], "open_pr")
                 self.assertEqual(self.created_requests(), [])
+
+    def test_an_incomplete_search_does_not_prove_there_is_no_open_pr(self):
+        self.gh.route("GET", "/search/issues", {"total_count": 0, "incomplete_results": True, "items": []})
+        with self.assertRaises(hand.Refused) as caught:
+            actions.open_pr(self.body())
+        self.assertEqual(caught.exception.detail["rule"], "open_pr")
+        self.assertEqual(self.created_requests(), [])
 
     def test_refuses_over_the_daily_cap(self):
         self.configure(GH_MAX_EXTERNAL_PRS_PER_DAY="1")
@@ -724,7 +733,8 @@ class IssueTest(Scratch):
     def test_a_shapeless_search_count_does_not_prove_there_is_no_open_issue(self):
         self.external_issue(open_issues=None)
         for answer in ({"total_count": "x", "items": []}, {"total_count": {}, "items": []},
-                       {"items": []}, {"total_count": 0, "items": [{"number": 1}]}):
+                       {"items": []}, {"total_count": 0, "items": [{"number": 1}]},
+                       {"total_count": 0, "items": "x"}, {"total_count": 0, "items": {"number": 1}}):
             with self.subTest(answer=answer):
                 self.gh.route("GET", "/search/issues", answer)
                 with self.assertRaises(hand.Refused) as caught:

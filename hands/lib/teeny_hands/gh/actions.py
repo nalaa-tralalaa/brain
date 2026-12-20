@@ -314,12 +314,14 @@ def _open_count(answer: Mapping[str, Any], repo: str, kind: str, rule: str) -> i
     """How many of Teeny's open `kind` a search answer proves: only a plain
     non-negative integer `total_count`, consistent with the items sent,
     proves anything. A count with no such shape (missing, text, a list, a
-    negative) or items outnumbering it means the search did not answer the
-    question, so the gate refuses, the way it refuses a timed-out search,
-    rather than read the answer as "none open" or crash on it."""
+    negative), items sent in no list shape, or items outnumbering the
+    count means the search did not answer the question, so the gate
+    refuses, the way it refuses a timed-out search, rather than read the
+    answer as "none open" or crash on it."""
     count = answer.get("total_count")
     items = answer.get("items")
     if (isinstance(count, bool) or not isinstance(count, int) or count < 0
+            or ("items" in answer and not isinstance(items, list))
             or (isinstance(items, list) and len(items) > count)):
         raise hand.Refused(f"could not tell whether Teeny has an open {kind} in {repo}; try again later",
                            rule=rule)
@@ -332,6 +334,10 @@ def _check_external(gh: GitHubApi, owner: str, name: str) -> None:
     repo = f"{owner}/{name}"
     _spend_external("pull requests", max_external_prs(), "GH_MAX_EXTERNAL_PRS_PER_DAY", external_prs_today())
     open_prs = gh.search_issues(f"repo:{repo} author:{user()} type:pr state:open", 5)
+    if open_prs.get("incomplete_results"):
+        # GitHub's search timed out: a zero count proves nothing.
+        raise hand.Refused(f"could not tell whether Teeny has an open pull request in {repo}; try again later",
+                           rule="open_pr")
     if _open_count(open_prs, repo, "pull request", "open_pr") > 0:
         raise hand.Refused(f"Teeny already has an open pull request in {repo}; one at a time", rule="open_pr")
     verdict = reads.contributing(owner, name, gh)
