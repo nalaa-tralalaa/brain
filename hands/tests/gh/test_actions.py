@@ -376,6 +376,11 @@ class PushBranchTest(Scratch):
         error = self.refused("secrets")
         self.assertIn("config.py", [f["path"] for f in error.detail["findings"]])
 
+    def test_a_secret_in_a_commit_message_is_found(self):
+        self.commit({"notes.txt": "clean\n"}, "wip ghp_" + "c" * 36)
+        error = self.refused("secrets")
+        self.assertIn("(commit message)", [f["path"] for f in error.detail["findings"]])
+
     def test_dry_run_pushes_nothing(self):
         self.configure(DRY_RUN="1")
         out = self.push()

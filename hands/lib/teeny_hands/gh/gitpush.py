@@ -276,6 +276,19 @@ def scan_branch(git_dir: Path, since: str, ref: str) -> list[dict[str, str]]:
     patch += "\n" + _git_dir(git_dir, "diff", "--unified=0", "--no-renames",
                              f"{since}...{head}").stdout.decode("utf-8", "replace")
     findings = secretscan.scan(sorted({n for n in names.split("\0") if n}), _added_lines(patch))
+    # The push publishes the commits themselves, messages included: a
+    # token pasted into a commit subject or body is published exactly as
+    # one in a file is, so the messages are scanned too. What SINCE
+    # already has stays out of scope, as with the paths and lines.
+    messages = _git_dir(git_dir, "log", "--format=%B%x00", f"{since}..{head}").stdout.decode(
+        "utf-8", "replace")
+    for message in messages.split("\0"):
+        if not message.strip():
+            continue
+        found = secretscan.content_finding("(commit message)", message)
+        if found is not None:
+            findings.append(found)
+            break
     return [item.as_dict() for item in findings]
 
 
