@@ -275,7 +275,15 @@ def scan_branch(git_dir: Path, since: str, ref: str) -> list[dict[str, str]]:
     # And the branch's whole change, whatever its history showed.
     patch += "\n" + _git_dir(git_dir, "diff", "--unified=0", "--no-renames",
                              f"{since}...{head}").stdout.decode("utf-8", "replace")
-    findings = secretscan.scan(sorted({n for n in names.split("\0") if n}), _added_lines(patch))
+    # The tip diff names only what the branch still holds; the push
+    # publishes its history too, so a secret path added and removed again
+    # (an env file whose contents match no token shape) must be named by
+    # the history, not only by the tip.
+    history = _git_dir(git_dir, "log", "--name-only", "--diff-merges=remerge", "--format=",
+                       "--no-renames", "--diff-filter=d", "-z",
+                       f"{since}..{head}", "--").stdout.decode("utf-8", "replace")
+    paths = sorted({n for n in names.split("\0") if n} | {n for n in history.split("\0") if n})
+    findings = secretscan.scan(paths, _added_lines(patch))
     return [item.as_dict() for item in findings]
 
 

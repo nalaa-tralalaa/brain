@@ -376,6 +376,18 @@ class PushBranchTest(Scratch):
         error = self.refused("secrets")
         self.assertIn("config.py", [f["path"] for f in error.detail["findings"]])
 
+    def test_a_secret_path_added_and_removed_on_the_branch_is_found(self):
+        self.me()
+        # The env file's contents match no token shape, so only its path
+        # can refuse the push; removed before the tip, the tip diff no
+        # longer names it, but the published history still carries it.
+        self.commit({".env": "FOO=bar\n"}, "env")
+        git("-C", str(self.clone), "rm", "-q", ".env")
+        git("-C", str(self.clone), "-c", "user.name=Teeny", "-c", "user.email=t@e",
+            "commit", "-q", "-m", "remove env")
+        error = self.refused("secrets")
+        self.assertIn(".env", [f["path"] for f in error.detail["findings"]])
+
     def test_dry_run_pushes_nothing(self):
         self.configure(DRY_RUN="1")
         out = self.push()
