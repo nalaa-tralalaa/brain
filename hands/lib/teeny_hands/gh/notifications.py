@@ -255,13 +255,16 @@ def stars(gh: GitHubApi, conn: sqlite3.Connection) -> int:
             # then failed. The baseline is a second write, though, so it
             # can lag the inbox: a filing that landed before its baseline
             # write failed leaves the baseline stale, and the next read
-            # would count those stars again under a new ref. The inbox
-            # is the record of what was told, so the count starts from
-            # the highest star count already filed for this repository
-            # (under either of its names), not only from the baseline.
+            # would count those stars again under a new ref. So the
+            # count starts from the highest star count filed for this
+            # repository (under either of its names) after the baseline
+            # row was last written. Filings the baseline has since
+            # moved past do not count: when a decrease was recorded,
+            # the old peak is history, and growth since that decrease
+            # is new stars again, not stars already told.
             told = row["stars"]
             for slug in dict.fromkeys(recorded_slugs(full)):
-                for ref in stimuli.filed("gh", "star", f"{slug}:"):
+                for ref in stimuli.filed("gh", "star", f"{slug}:", row["at"]):
                     tail = ref.rpartition(":")[2]
                     if tail.isascii() and tail.isdigit():
                         told = max(told, int(tail))

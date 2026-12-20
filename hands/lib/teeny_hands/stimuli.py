@@ -167,14 +167,18 @@ def has(surface: str, kind: str, ref: str) -> bool:
     return row is not None
 
 
-def filed(surface: str, kind: str, prefix: str) -> list[str]:
+def filed(surface: str, kind: str, prefix: str, since: float | None = None) -> list[str]:
     """Refs the inbox already holds under one prefix, whatever their
     status: a caller whose own record of "told" is a second write that
     can lag the inbox (gh stars, whose baseline moves after the filing)
-    reads what was actually filed instead of trusting its stale row."""
+    reads what was actually filed instead of trusting its stale row. A
+    `since` cutoff keeps only filings after it: a baseline rewritten
+    after a filing (gh stars recording a decrease) has already
+    committed past that filing, so it must not raise the floor again."""
     rows = db().execute(
-        "SELECT ref FROM stimuli WHERE surface = ? AND kind = ? AND substr(ref, 1, ?) = ?",
-        (surface, kind.strip(), len(prefix), prefix)).fetchall()
+        "SELECT ref FROM stimuli WHERE surface = ? AND kind = ? AND substr(ref, 1, ?) = ?"
+        + ("" if since is None else " AND at > ?"),
+        (surface, kind.strip(), len(prefix), prefix) + (() if since is None else (since,))).fetchall()
     return [row["ref"] for row in rows]
 
 

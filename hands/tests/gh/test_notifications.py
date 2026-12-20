@@ -278,6 +278,22 @@ class NotificationsTest(Scratch):
         self.assertEqual([s["text"] for s in got], ["1 new star(s) on tiny-terminal/crabs; it has 5 now."])
         self.assertEqual(notifications.ingest()["stars"], 0)
 
+    def test_stars_that_fell_and_rose_again_are_told_again(self):
+        # 3 -> 5 files :5; the fall to 3 is recorded; the rise to 4 is
+        # one new star since the last read, even though the inbox
+        # already holds the older :5 filing.
+        self.repos[:] = [{"full_name": "tiny-terminal/crabs", "stargazers_count": 3}]
+        self.assertEqual(notifications.ingest()["stars"], 0)
+        self.repos[0]["stargazers_count"] = 5
+        self.assertEqual(notifications.ingest()["stars"], 1)
+        self.repos[0]["stargazers_count"] = 3
+        self.assertEqual(notifications.ingest()["stars"], 0)
+        self.repos[0]["stargazers_count"] = 4
+        self.assertEqual(notifications.ingest()["stars"], 1)
+        got = [s for s in self.inbox() if s["ref"] == "tiny-terminal/crabs:4"]
+        self.assertEqual([s["text"] for s in got], ["1 new star(s) on tiny-terminal/crabs; it has 4 now."])
+        self.assertEqual(notifications.ingest()["stars"], 0)
+
     def test_off_unless_gh_inbound_is_set(self):
         self.configure(GH_INBOUND=None)
         self.note(13, "tiny-terminal/crabs", 16)
