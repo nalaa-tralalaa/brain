@@ -317,7 +317,7 @@ class GitHubApi:
         got = self.call("GET", "/search/commits", [("q", q), ("per_page", str(max_results))])
         return got if isinstance(got, dict) else {}
 
-# --- raw writes (only teeny_hands.gh.actions calls these) ---------------------------------
+    # --- raw writes (only teeny_hands.gh.actions calls these) ---------------------------------
 
     def create_repo(self, name: str, description: str, private: bool) -> Json:
         return to_repo(self.call("POST", "/user/repos", body={"name": name, "description": description, "private": private}))

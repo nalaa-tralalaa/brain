@@ -71,6 +71,30 @@ class ClientTest(Scratch):
         self.assertEqual(gh.open_issue("a", "b", "t", "x"), {"number": None, "html_url": None})
         self.assertEqual(gh.resolve_thread("t1"), {"id": "t1", "resolved": True, "last": None})
 
+    def test_every_raw_write_survives_a_shapeless_answer(self):
+        # The remaining raw writes: `create_repo`/`fork` answer through
+        # `to_repo`, which already reads a non-mapping as no fields, and the
+        # PATCH writes and `set_status`/`reply_thread` through `_answer`.
+        # Each must still answer in its usual shape, so the caller records
+        # the write GitHub already made.
+        self.gh.route("POST", "/user/repos", [7], status=201)
+        self.gh.route("POST", "/repos/a/b/forks", "done", status=202)
+        self.gh.route("PATCH", "/repos/a/b/pulls/5", 7)
+        self.gh.route("PATCH", "/repos/a/b/issues/6", None)
+        self.gh.route("POST", "/repos/a/b/statuses/abc", [7], status=201)
+        self.gh.route("POST", "/graphql", {"data": {"addPullRequestReviewThreadReply": {"comment": [7]}}})
+        gh = GitHubApi.from_settings()
+        empty_repo = {key: None for key in ("full_name", "description", "private", "fork", "archived",
+                                            "default_branch", "language", "stargazers_count",
+                                            "open_issues_count", "html_url", "pushed_at", "owner")}
+        self.assertEqual(gh.create_repo("hello", "", False), empty_repo)
+        self.assertEqual(gh.fork("a", "b"), empty_repo)
+        self.assertEqual(gh.edit_pr("a", "b", 5, {"title": "t"}), {"number": None, "html_url": None})
+        self.assertEqual(gh.close_issue("a", "b", 6), {"number": None, "state": None, "html_url": None})
+        self.assertEqual(gh.set_status("a", "b", "abc", "success", "ci", "ok"),
+                         {"id": None, "state": None, "context": None})
+        self.assertEqual(gh.reply_thread("t1", "x"), {"id": None, "html_url": None})
+
 
 class ReadsTest(Scratch):
     def test_whoami_says_whether_the_token_is_teenys(self):
