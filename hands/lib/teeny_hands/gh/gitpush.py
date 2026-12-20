@@ -269,13 +269,17 @@ def scan_branch(git_dir: Path, since: str, ref: str) -> list[dict[str, str]]:
                      f"{since}...{head}").stdout.decode("utf-8", "replace")
     # A merge commit's own lines, what its resolution added, are shown against
     # the merge git makes by itself (--diff-merges); `log -p` alone shows none.
-    patch = _git_dir(git_dir, "log", "-p", "--diff-merges=remerge", "--format=", "--unified=0", "--no-renames",
+    # --text: a UTF-16 file is binary to git, so without it the patch
+    # holds no lines for it and a secret inside publishes unseen (the
+    # folder scan reads such files and strips the NULs; so does this).
+    patch = _git_dir(git_dir, "log", "-p", "--text", "--diff-merges=remerge", "--format=", "--unified=0", "--no-renames",
                      f"{since}..{head}",
                      "--").stdout.decode("utf-8", "replace")
     # And the branch's whole change, whatever its history showed.
-    patch += "\n" + _git_dir(git_dir, "diff", "--unified=0", "--no-renames",
+    patch += "\n" + _git_dir(git_dir, "diff", "--text", "--unified=0", "--no-renames",
                              f"{since}...{head}").stdout.decode("utf-8", "replace")
-    findings = secretscan.scan(sorted({n for n in names.split("\0") if n}), _added_lines(patch))
+    added = {path: text.replace("\0", "") for path, text in _added_lines(patch).items()}
+    findings = secretscan.scan(sorted({n for n in names.split("\0") if n}), added)
     return [item.as_dict() for item in findings]
 
 

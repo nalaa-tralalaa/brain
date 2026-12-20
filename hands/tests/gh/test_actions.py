@@ -376,6 +376,18 @@ class PushBranchTest(Scratch):
         error = self.refused("secrets")
         self.assertIn("config.py", [f["path"] for f in error.detail["findings"]])
 
+    def test_a_utf16_secret_on_the_branch_is_found(self):
+        """The branch scan reads patches; git calls a UTF-16 file binary
+        and shows no lines for it, so its secret published unseen. The
+        folder scan already finds this shape (test_a_utf16_secret_is_found)."""
+        self.me()
+        (self.clone / "key.txt").write_bytes(("t = ghp_" + "c" * 36).encode("utf-16"))
+        git("-C", str(self.clone), "add", "-A")
+        git("-C", str(self.clone), "-c", "user.name=Teeny", "-c", "user.email=t@e",
+            "commit", "-q", "-m", "oops")
+        error = self.refused("secrets")
+        self.assertIn("key.txt", [f["path"] for f in error.detail["findings"]])
+
     def test_dry_run_pushes_nothing(self):
         self.configure(DRY_RUN="1")
         out = self.push()
