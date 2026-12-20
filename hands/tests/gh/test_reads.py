@@ -4,7 +4,7 @@ log, against the fake GitHub."""
 from __future__ import annotations
 
 from .support import TOKEN, Scratch
-from teeny_hands.gh import contributing, reads
+from teeny_hands.gh import cache, contributing, reads
 from teeny_hands.gh.client import GitHubApi, GitHubError, split_repo, where
 
 
@@ -140,6 +140,43 @@ class ReadsTest(Scratch):
                                              "date": "2026-09-13", "html_url": None})
         queries = [s.query["q"] for s in self.gh.requests("GET", "/search/issues")]
         self.assertIn("author:tiny-terminal type:pr created:>=2026-09-07", queries)
+
+    def test_activity_survives_a_cached_answer_without_its_lists(self):
+        self.gh.route(
+            "GET",
+            "/search/issues",
+            {"items": [{"number": 3, "title": "fix", "repository_url": "https://api.github.com/repos/a/b",
+                        "pull_request": {"merged_at": "2026-09-13T00:00:00Z"}}]},
+        )
+        self.gh.route("GET", "/search/commits", {"items": []})
+        reads.activity(7)  # prime the cache
+        conn = cache.open_db(cache._SCHEMA)
+        try:
+            for corrupt in ("[]", "{}", '{"prs": 7, "merged": [], "commits": []}',
+                            '{"prs": [7], "merged": [], "commits": []}'):
+                conn.execute("UPDATE gh_cache SET value = ? WHERE kind = 'activity'", (corrupt,))
+                conn.commit()
+                out = reads.activity(7)
+                self.assertEqual([i["number"] for i in out["prs"]], [3])
+                self.assertEqual(out["commits"], [])
+        finally:
+            conn.close()
+
+    def test_contributing_survives_a_cached_answer_without_a_verdict(self):
+        self.file("a/b", "CONTRIBUTING.md", "Run the tests.")
+        self.file("a/b", ".github/AI_POLICY.md", "We don't accept LLM-generated contributions.")
+        reads.contributing("a", "b")  # prime the cache
+        conn = cache.open_db(cache._SCHEMA)
+        try:
+            for corrupt in ("[]", "{}", '{"forbids_ai": "yes", "files": [], "evidence": []}'):
+                conn.execute("UPDATE gh_cache SET value = ? WHERE kind = 'contributing'", (corrupt,))
+                conn.commit()
+                out = reads.contributing("a", "b")
+                self.assertEqual(out["repo"], "a/b")
+                self.assertTrue(out["forbids_ai"])
+                self.assertEqual(out["files"], [".github/AI_POLICY.md", "CONTRIBUTING.md"])
+        finally:
+            conn.close()
 
 
 class FeedbackTest(Scratch):
