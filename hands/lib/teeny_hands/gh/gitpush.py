@@ -278,8 +278,24 @@ def scan_branch(git_dir: Path, since: str, ref: str) -> list[dict[str, str]]:
     # And the branch's whole change, whatever its history showed.
     patch += "\n" + _git_dir(git_dir, "diff", "--text", "--unified=0", "--no-renames",
                              f"{since}...{head}").stdout.decode("utf-8", "replace")
-    added = {path: text.replace("\0", "") for path, text in _added_lines(patch).items()}
+    # Scan the raw added lines and, where they carry NULs, the NUL-stripped
+    # form too, as the folder scan does: stripping alone can remove the
+    # word boundary a token rule needs (`x\0ghp_...` matches, `xghp_...`
+    # does not), so the stripped form must widen the scan, never replace it.
+    # A file whose added lines exceed the folder scan's per-file cap is a
+    # finding of its own rather than an unbounded buffer to scan: an
+    # incomplete scan is never treated as clean.
+    added: dict[str, str] = {}
+    oversize: list[secretscan.Finding] = []
+    for path, text in _added_lines(patch).items():
+        if len(text.encode("utf-8", "replace")) > MAX_SCAN_BYTES:
+            oversize.append(secretscan.Finding(path, f"a file over {MAX_SCAN_BYTES // (1024 * 1024)} MB"))
+            continue
+        if "\0" in text:
+            text += "\n" + text.replace("\0", "")
+        added[path] = text
     findings = secretscan.scan(sorted({n for n in names.split("\0") if n}), added)
+    findings.extend(oversize)
     return [item.as_dict() for item in findings]
 
 

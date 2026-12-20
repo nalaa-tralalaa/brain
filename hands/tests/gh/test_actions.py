@@ -388,6 +388,19 @@ class PushBranchTest(Scratch):
         error = self.refused("secrets")
         self.assertIn("key.txt", [f["path"] for f in error.detail["findings"]])
 
+    def test_a_nul_separated_secret_on_the_branch_is_found(self):
+        """Stripping NULs must not hide a token the raw lines expose: in
+        `x\0ghp_...` the NUL is the word boundary the ghp_ rule needs,
+        and the stripped `xghp_...` has none. The branch scan reads both
+        forms, as the folder scan does."""
+        self.me()
+        (self.clone / "payload.txt").write_bytes(b"z" * 9000 + b"\nx\0ghp_" + b"a" * 36 + b"\n")
+        git("-C", str(self.clone), "add", "-A")
+        git("-C", str(self.clone), "-c", "user.name=Teeny", "-c", "user.email=t@e",
+            "commit", "-q", "-m", "oops")
+        error = self.refused("secrets")
+        self.assertIn("payload.txt", [f["path"] for f in error.detail["findings"]])
+
     def test_dry_run_pushes_nothing(self):
         self.configure(DRY_RUN="1")
         out = self.push()
