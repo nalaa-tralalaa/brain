@@ -76,13 +76,17 @@ def _write(key: str, kind: str, value: Any) -> None:
         print(f"hands/gh: could not cache ({type(exc).__name__})", file=sys.stderr)
 
 
-def cached(kind: str, parts: tuple[Any, ...], fetch: Callable[[], Any]) -> Any:
-    """`fetch()`'s answer, from the store while it is fresh."""
+def cached(kind: str, parts: tuple[Any, ...], fetch: Callable[[], Any],
+           valid: Callable[[Any], bool] | None = None) -> Any:
+    """`fetch()`'s answer, from the store while it is fresh. A stored
+    answer `valid` refuses is a miss: GitHub is asked again and the fresh
+    answer replaces the row, so a torn row costs one read, not every read
+    until it expires."""
     if not hand.flag("GH_CACHE_ENABLED", True):
         return fetch()
     key = _key(kind, parts)
     hit = _read(key)
-    if hit is not _MISS:
+    if hit is not _MISS and (valid is None or valid(hit)):
         return hit
     value = fetch()
     _write(key, kind, value)

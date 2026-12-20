@@ -159,6 +159,11 @@ class ReadsTest(Scratch):
                 out = reads.activity(7)
                 self.assertEqual([i["number"] for i in out["prs"]], [3])
                 self.assertEqual(out["commits"], [])
+                # The fresh log replaced the torn row: reading again
+                # asks GitHub nothing more.
+                asked = len(self.gh.requests("GET", "/search/issues")) + len(self.gh.requests("GET", "/search/commits"))
+                self.assertEqual([i["number"] for i in reads.activity(7)["prs"]], [3])
+                self.assertEqual(len(self.gh.requests("GET", "/search/issues")) + len(self.gh.requests("GET", "/search/commits")), asked)
         finally:
             conn.close()
 
@@ -175,6 +180,11 @@ class ReadsTest(Scratch):
                 self.assertEqual(out["repo"], "a/b")
                 self.assertTrue(out["forbids_ai"])
                 self.assertEqual(out["files"], [".github/AI_POLICY.md", "CONTRIBUTING.md"])
+                # The fresh verdict replaced the torn row: reading again
+                # asks GitHub nothing more.
+                asked = len(self.gh.requests("GET", "/repos/a/b/contents/CONTRIBUTING.md"))
+                self.assertTrue(reads.contributing("a", "b")["forbids_ai"])
+                self.assertEqual(len(self.gh.requests("GET", "/repos/a/b/contents/CONTRIBUTING.md")), asked)
         finally:
             conn.close()
 

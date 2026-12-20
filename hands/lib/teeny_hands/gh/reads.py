@@ -46,18 +46,19 @@ def contributing(owner: str, name: str, gh: GitHubApi | None = None) -> Json:
         client = _gh(gh)
         return policy.read_policy(lambda path: client.file(owner, name, path))
 
-    got = cache.cached("contributing", (owner.lower(), name.lower()), fetch)
     # A cached answer is whatever JSON the store held; a verdict without
-    # the gate's boolean and its lists is no verdict, so ask GitHub again
-    # rather than crash this read (and the action gate reading
-    # ``forbids_ai``) on it.
-    if not (
-        isinstance(got, dict)
-        and isinstance(got.get("forbids_ai"), bool)
-        and isinstance(got.get("files"), list)
-        and isinstance(got.get("evidence"), list)
-    ):
-        got = fetch()
+    # the gate's boolean and its lists is no verdict, so it counts as a
+    # miss (GitHub asked again, the row replaced) rather than crashing
+    # this read, and the action gate reading ``forbids_ai``, on it.
+    def verdict(got: Any) -> bool:
+        return (
+            isinstance(got, dict)
+            and isinstance(got.get("forbids_ai"), bool)
+            and isinstance(got.get("files"), list)
+            and isinstance(got.get("evidence"), list)
+        )
+
+    got = cache.cached("contributing", (owner.lower(), name.lower()), fetch, verdict)
     return {"repo": f"{owner}/{name}", **got}
 
 
@@ -112,18 +113,17 @@ def activity(days: int, gh: GitHubApi | None = None) -> Json:
             "commits": [_commit_item(i) for i in commits if isinstance(i, dict)],
         }
 
-    got = cache.cached("activity", (me.lower(), since), fetch)
     # A cached ship log without its three lists of entries is no ship
-    # log; ask GitHub again rather than crash the read on the spread.
-    if not (
-        isinstance(got, dict)
-        and all(
+    # log; it counts as a miss, so the fresh log replaces the row
+    # instead of crashing the read on the spread.
+    def ship_log(got: Any) -> bool:
+        return isinstance(got, dict) and all(
             isinstance(got.get(key), list)
             and all(isinstance(item, dict) for item in got[key])
             for key in ("prs", "merged", "commits")
         )
-    ):
-        got = fetch()
+
+    got = cache.cached("activity", (me.lower(), since), fetch, ship_log)
     return {"user": me, "since": since, "days": days, **got}
 
 

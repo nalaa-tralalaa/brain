@@ -551,6 +551,10 @@ can have (no component starting with a dot or ending in `.lock`, no
 trailing dot, no leading `-`, at most 200 characters) and a parent sha
 must be 40 lowercase hex digits; such a name is refused before it reaches
 git or the API instead of failing inside them.
+A cached answer whose stored JSON no longer has the shape its read
+spreads (a `contributing` verdict, an `activity` ship log) counts as a
+cache miss: GitHub is asked again and the fresh answer replaces the row,
+so a torn row costs one read, never a crashed one.
 
 | Verb | | Does |
 |---|---|---|
