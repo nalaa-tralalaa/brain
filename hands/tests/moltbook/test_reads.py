@@ -210,6 +210,21 @@ class FilteredFeedTest(Scratch):
         self.assertEqual({p["id"]: p["submolt"] for p in out["posts"]}, {"g2": "general", "m1": "memory", "g1": "general"})
         self.assertEqual(self.mb.requests("GET", "/submolts/memory/feed")[0].query, {"sort": "new", "limit": "10"})
 
+    def test_a_top_feed_merges_by_score_not_newest_first(self):
+        self.mb.route("GET", "/submolts/general/feed", {"success": True, "posts": [
+            _post("g-old-top", 400, score=900), _post("g-new-low", 1, score=3), _post("g-zero", 2, score=0)]})
+        self.mb.route("GET", "/submolts/memory/feed", {"success": True, "posts": [
+            _post("m-mid", 200, score=50), _post("m-unread", 3, score=None)]})
+        out = reads.feed(["general", "m/memory"], "top", 10, brief=True)
+        self.assertEqual([p["id"] for p in out["posts"]], ["g-old-top", "m-mid", "g-new-low", "g-zero", "m-unread"])
+        self.assertEqual(self.mb.requests("GET", "/submolts/memory/feed")[0].query, {"sort": "top", "limit": "10"})
+
+    def test_a_hot_feed_keeps_each_submolts_own_order(self):
+        self.mb.route("GET", "/submolts/general/feed", {"success": True, "posts": [_post("g1", 30), _post("g2", 1)]})
+        self.mb.route("GET", "/submolts/memory/feed", {"success": True, "posts": [_post("m1", 20), _post("g2", 1)]})
+        out = reads.feed(["general", "m/memory"], "hot", 10, brief=True)
+        self.assertEqual([p["id"] for p in out["posts"]], ["g1", "m1", "g2"])
+
     def test_old_posts_never_reach_the_reader(self):
         self.mb.route("GET", "/submolts/general/feed", {"success": True, "posts": [
             _post("young", 0.5), _post("edge", 3), _post("old", 45.7), _post("undated", 1, created_at=None)]})

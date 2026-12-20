@@ -273,6 +273,30 @@ def _newest_first(posts: list[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
     return sorted(posts, key=lambda p: _when(p.get("created_at")) or 0.0, reverse=True)
 
 
+def _score(post: Mapping[str, Any]) -> float | None:
+    value = post.get("score")
+    return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else None
+
+
+def _top_first(posts: list[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
+    """Highest score first; a post whose score could not be read ranks below
+    a measured zero, not tied with it, and the newer first on a tie."""
+    return sorted(posts, key=lambda p: (_score(p) is None, -(_score(p) or 0.0), -(_when(p.get("created_at")) or 0.0)))
+
+
+def _by_rank(lists: list[list[Mapping[str, Any]]]) -> list[Mapping[str, Any]]:
+    """Several feeds merged by each feed's own order: every feed's first
+    post, then every feed's second, and so on, a post named twice once."""
+    out: list[Mapping[str, Any]] = []
+    seen: set[str] = set()
+    for rank in range(max((len(posts) for posts in lists), default=0)):
+        for posts in lists:
+            if rank < len(posts) and str(posts[rank].get("id")) not in seen:
+                seen.add(str(posts[rank].get("id")))
+                out.append(posts[rank])
+    return out
+
+
 FILTERS = ("max_age_hours", "max_author_karma", "min_author_karma", "max_comments", "skip_mine")
 
 
@@ -289,7 +313,10 @@ def feed(
     or ride in a nudge; Moltbook's own answer runs to kilobytes a post.
 
     `submolt` may name several submolts: each is read (one request, cached
-    like any feed) and the posts are merged, newest first. `filters` (any of
+    like any feed) and the posts are merged in the asked sort's order:
+    newest first for `new`, highest score first for `top` (a score that
+    could not be read below a measured zero), and each feed's own order
+    interleaved for `hot` and `rising`. `filters` (any of
     FILTERS) drop posts before the cut: older than `max_age_hours`, by an
     author above `max_author_karma` or below `min_author_karma`, with more
     than `max_comments` comments, and (`skip_mine`) Teeny's own posts and
@@ -327,7 +354,7 @@ def _in(post: Mapping[str, Any], name: str | None) -> Mapping[str, Any]:
 
 def _merged(names: list[str], sort: str, max_results: int, api: RestApi | None, brief: bool, filters: Mapping[str, Any]) -> Json:
     fetch = FILTER_FETCH if filters else max_results
-    posts: list[Any] = []
+    lists: list[list[Mapping[str, Any]]] = []
     errors: list[Json] = []
     for name in names or [None]:
         query = [("sort", sort), ("limit", str(fetch))]
@@ -340,14 +367,23 @@ def _merged(names: list[str], sort: str, max_results: int, api: RestApi | None, 
                 break
             continue
         listed = _pick(got, "posts", "data")
-        posts += [_in(p, name) for p in listed if isinstance(p, Mapping)] if isinstance(listed, list) else []
+        lists.append([_in(p, name) for p in listed if isinstance(p, Mapping)] if isinstance(listed, list) else [])
+    posts = [p for posts in lists for p in posts]
     if errors and not posts:
         raise hand.HandError("; ".join(f"{e['submolt'] or 'all'}: {e['error']}" for e in errors))
     first: dict[str, Mapping[str, Any]] = {}
     for p in posts:
         first.setdefault(str(p.get("id")), p)
     unique = list(first.values())
-    kept = _newest_first(_kept(unique, filters, api) if filters else unique)[:max_results]
+    if filters:
+        lists = [_kept(posts, filters, api) for posts in lists]
+        unique = _kept(unique, filters, api)
+    if sort == "top":
+        kept = _top_first(unique)[:max_results]
+    elif sort == "new":
+        kept = _newest_first(unique)[:max_results]
+    else:  # hot and rising are Moltbook's own orderings; keep each feed's
+        kept = _by_rank(lists)[:max_results]
     out: Json = {"posts": [_brief(p) for p in kept] if brief else kept, "seen": len(unique)}
     if names:
         out["submolts"] = names
