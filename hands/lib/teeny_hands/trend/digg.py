@@ -121,7 +121,13 @@ def _send(url: str, body: bytes | None, what: str) -> bytes:
     request = urllib.request.Request(url, data=body, headers=headers, method="GET" if body is None else "POST")
     try:
         with _OPENER.open(request, timeout=secs) as got:
-            return got.read(MAX_BYTES + 1)[:MAX_BYTES]
+            body = got.read(MAX_BYTES + 1)
+            if len(body) > MAX_BYTES:
+                # Truncating would hand the parsers a torn answer and call
+                # it bad_json; an answer this hand does not read whole is
+                # a failed read, said plainly.
+                raise DiggError("failed", f"{what}: Digg answered more than {MAX_BYTES} bytes, more than this hand reads")
+            return body
     except urllib.error.HTTPError as exc:
         try:
             said = exc.read(2000).decode("utf-8", "replace")
@@ -287,12 +293,20 @@ def _post_row(source: dict) -> dict:
     return row
 
 
+def _source_key(source: dict) -> tuple:
+    url = _text(source.get("url"))
+    if url:
+        return (_text(source.get("kind")), url)
+    return (_text(source.get("kind")), _text(source.get("text")), _text(source.get("publishedAt")), _text(source.get("author")))
+
+
 def posts(cluster: str) -> tuple[dict, list[dict]]:
     """One story's sources, live: (its meta, its rows in Digg's order)."""
     if not CLUSTER.match(cluster):
         raise hand.HandError("a story is named by its clusterId, a UUID")
     story: dict = {}
     sources: list[dict] = []
+    seen_sources: set[tuple] = set()
     truncated = False
     offset = 0
     while True:
@@ -303,7 +317,17 @@ def posts(cluster: str) -> tuple[dict, list[dict]]:
             raise DiggError("bad_json", "digg_get_post: the answer has no story object or no sources array")
         story = page["story"]
         got = [s for s in page["sources"] if isinstance(s, dict)]
-        sources += got
+        # The source list is live and paging is by offset, so a source that
+        # moves between two page reads can arrive twice; counted twice it
+        # takes two of the first posts a reader asked for. A source already
+        # read (same kind and address, or the same words when it has no
+        # address) is not read again.
+        for source in got:
+            key = _source_key(source)
+            if key in seen_sources:
+                continue
+            seen_sources.add(key)
+            sources.append(source)
         truncated = bool(page.get("sourceLimitReached"))
         nxt = page.get("nextSourceOffset")
         # An empty page or an offset that does not advance would loop for ever.

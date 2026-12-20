@@ -69,6 +69,23 @@ class PostsTest(Scratch):
                                 "title": "story 7", "source": "live", "by": "rank", "count": 2,
                                 "sourcesTruncated": False})
 
+    def test_a_source_repeated_across_pages_is_read_once(self):
+        from unittest import mock
+
+        from .support import source
+
+        first = post("Ana", "on x", n=70)
+        second = post("Bo", "also on x", n=71)
+        story = {"id": cluster(3), "url": "https://digg.com/ai/s3", "topic": "ai", "title": "story 3"}
+        pages = [
+            {"story": story, "sources": [source(first), source(second)], "nextSourceOffset": 2, "sourceLimitReached": False},
+            {"story": story, "sources": [source(second)], "nextSourceOffset": None, "sourceLimitReached": False},
+        ]
+        with mock.patch.object(digg, "call", side_effect=pages):
+            meta, got = digg.posts(cluster(3))
+        self.assertEqual([r["body"] for r in got], ["on x", "also on x"])
+        self.assertEqual(meta["count"], 2)
+
     def test_every_source_is_read_a_page_at_a_time(self):
         self.sources(1, *[post(f"P{i}", f"text {i}", n=i) for i in range(45)])
         _, got = digg.posts(cluster(1))
@@ -79,6 +96,16 @@ class PostsTest(Scratch):
         with self.assertRaises(hand.HandError):
             digg.posts("s7")
         self.assertEqual(self.calls(), [])
+
+    def test_an_answer_larger_than_this_hand_reads_is_a_failed_read_not_bad_json(self):
+        from unittest import mock
+
+        from .support import Reply
+
+        with mock.patch("urllib.request.OpenerDirector.open", return_value=Reply(b"x" * (digg.MAX_BYTES + 1))):
+            with self.assertRaises(digg.DiggError) as caught:
+                digg.posts(cluster(2))
+        self.assertEqual(caught.exception.reason, "failed")
 
     def test_a_result_without_its_story_or_sources_is_bad_json(self):
         for shape in ({"sources": []}, {"story": {}}, {"story": {}, "sources": None}, [1]):
